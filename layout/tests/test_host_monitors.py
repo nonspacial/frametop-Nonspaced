@@ -202,6 +202,18 @@ class Sending(unittest.TestCase):
         hm.sync(host, self.said.append, self.request)
         self.assertEqual([b for _, m, _, b, _ in self.sent if m == "POST"], [{"monitors": {}}])
 
+    def test_wait_on_asks_until_the_monitor_is_on(self):
+        """Shown again (Sol, #23 S2): its monitor is on before its stream is asked for."""
+        answers = [{"monitors": [{"id": "eDP-2", "on": False}]}, {"monitors": [{"id": "eDP-2", "on": True}]}]
+        asked = []
+        request = lambda *a, **kw: (asked.append(1), (200, answers[min(len(asked), len(answers)) - 1]))[1]
+        self.assertTrue(hm.wait_on(pc(), ["eDP-2"], self.said.append, request, timeout=2.0, step=0.01))
+        self.assertEqual(len(asked), 2)
+        never = lambda *a, **kw: (200, answers[0])
+        self.assertFalse(hm.wait_on(pc(), ["eDP-2"], self.said.append, never, timeout=0.05, step=0.01))
+        self.assertIn("eDP-2", self.said[-1])
+        self.assertTrue(hm.wait_on(pc(monitors=False), ["eDP-2"], self.said.append, never), "the switch off: not Frametop's")
+
     def test_only_a_host_with_the_switch_on_is_asked(self):
         hm.sync(pc(monitors=False), self.said.append, self.request)
         hm.sync(pc(kind="sunshine"), self.said.append, self.request)

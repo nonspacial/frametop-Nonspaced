@@ -15,6 +15,8 @@ ft_layout sends the plan whenever the panels change (connect, disconnect, set, r
 before it starts their streams). Nothing here stops a stream: a PC that doesn't answer, or
 can't do it, is logged and its panels stream as before.
 """
+import time
+
 import ft_hostapi  # conf/, on ft_layout's path
 
 PATH = "/api/frametop/monitors"
@@ -221,6 +223,29 @@ def sync(host, log, request=None):
             log(f"{name}: {error}")  # taken, and applied now: a size its monitor refused, one kept on
     except (OSError, ValueError) as e:
         log(f"{name}: monitors not changed: {e}")
+
+
+def wait_on(host, ids, log, request=None, timeout=5.0, step=0.5):
+    """Whether the host's monitors `ids` are on, asked until they are or `timeout` seconds have
+    passed: a panel shown again (#23, Sol S2) asks for its monitor's stream only once the plan and the
+    VR layout have it on, else the PC refuses the stream. True at once for a host whose monitors
+    aren't Frametop's (the switch off)."""
+    if not controls(host) or not ids:
+        return True
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            status, answer = ask(host, timeout=3.0, request=request)
+        except (OSError, ValueError):
+            status, answer = 0, None
+        if status == 200 and isinstance(answer, dict):
+            on = {m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("on")}
+            if set(ids) <= on:
+                return True
+        if time.monotonic() >= deadline:
+            log(f"{host.get('name')}: {', '.join(ids)} not on yet; its stream is asked for anyway")
+            return False
+        time.sleep(step)
 
 
 def _drop_plan(host, request=None):
