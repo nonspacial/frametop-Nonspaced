@@ -125,12 +125,9 @@ private:
     std::map<std::string, int> centre_;    // a PC -> its centre panel (-1: Screen 1)
 };
 
-// The panel standing in for centre panel `c` while it's hidden on its own (#23, as decided on #5 point 9: the
-// joined panel nearest the centre point becomes the centre, as the KDE layout makes it primary, until the
-// centre panel is shown again): of the panels in `room` (id -> its centre), the one joined to c through
-// `links` (each join's two panels, either way round; through hidden panels too) nearest c's centre point
-// `at`, then the lower id. -1: none joined in the room.
-inline int StandIn(int c, const std::vector<std::pair<int, int>> &links, const std::map<int, std::array<double, 3>> &room, const double at[3]) {
+// The panels joined to panel `c` through `links` (each join's two panels, either way round), through
+// others too: c itself first.
+inline std::vector<int> Reached(int c, const std::vector<std::pair<int, int>> &links) {
     std::vector<int> reached = {c};
     for (size_t k = 0; k < reached.size(); ++k)
         for (const auto &[a, b] : links) {
@@ -139,15 +136,29 @@ inline int StandIn(int c, const std::vector<std::pair<int, int>> &links, const s
             for (int r : reached) seen = seen || r == other;
             if (!seen) reached.push_back(other);
         }
-    int best = -1;
-    double bestD = 0;
-    for (int id : reached) {
-        const auto p = room.find(id);
-        if (id == c || p == room.end()) continue;
-        const double d = std::hypot(p->second[0] - at[0], p->second[1] - at[1], p->second[2] - at[2]);
-        if (best < 0 || d < bestD - 1e-9 || (d <= bestD + 1e-9 && id < best)) best = id, bestD = d;
+    return reached;
+}
+
+// The panel standing in for centre panel `c` while it's hidden on its own (#23, as decided on #5 point 9: the
+// joined panel nearest the centre point becomes the centre, as the KDE layout makes it primary, until the
+// centre panel is shown again): of the panels in `room` (id -> its centre) joined to c, the one nearest c's
+// centre point `at`, then the lower id; of its own row first (joined side by side, `beside`), as the KDE
+// layout takes it (kde_layout.py's arrange), then through any join (`links`; through hidden panels too).
+// -1: none joined in the room.
+inline int StandIn(int c, const std::vector<std::pair<int, int>> &beside, const std::vector<std::pair<int, int>> &links,
+                   const std::map<int, std::array<double, 3>> &room, const double at[3]) {
+    for (const auto *by : {&beside, &links}) {
+        int best = -1;
+        double bestD = 0;
+        for (int id : Reached(c, *by)) {
+            const auto p = room.find(id);
+            if (id == c || p == room.end()) continue;
+            const double d = std::hypot(p->second[0] - at[0], p->second[1] - at[1], p->second[2] - at[2]);
+            if (best < 0 || d < bestD - 1e-9 || (d <= bestD + 1e-9 && id < best)) best = id, bestD = d;
+        }
+        if (best >= 0) return best;
     }
-    return best;
+    return -1;
 }
 
 // ft-screens' `centre HOST C M...` (vrcmd.h checked M are screen numbers from 1): C (0: none, kKeep: keep)

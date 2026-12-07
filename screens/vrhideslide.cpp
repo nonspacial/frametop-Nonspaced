@@ -8,7 +8,8 @@
 // monitor's panel, else Screen 1), and the centre panel hidden, both sides close in by half its width, its
 // centre point staying. Rows above and below ride along where their row has room. A panel standing on the
 // hidden one stays where it is, its join kept for when it's back. Nothing moves the hidden panel itself, so
-// shown again it comes back where it was and its row opens back out round it.
+// shown again it comes back where it was and its row opens back out round it. A PC monitor's panel put away
+// while it's hidden (its stream stopped, ft_hostmonitors.put_away) is a ghost where ft-screens parked it.
 //   ft-layout hears the changed joins once (KeepJoins), and the KDE layout follows at once, whether or not
 // anything slid: the Frame's desktop (ArrangeDesktopSoon), or the PC of a display panel (ArrangeAfterMove:
 // `ft-layout remote pc-layout`), which turns that panel's monitor off or on (ft_pclayout).
@@ -17,6 +18,7 @@
 #include "joinslide.h"
 
 #include <cstdio>
+#include <map>
 #include <vector>
 
 namespace ftvr {
@@ -46,7 +48,10 @@ void SlideHidden(int index, bool shown) {
     double eye[3], centreAt[3];
     if (HeadPoint(eye)) {
         const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt, false);   // (a hidden centre panel itself)
-        const auto r = joinslide::HideSlide(FreePanels(-1), HiddenPanels(), JoinsNow(), index, shown, centres, centreAt, eye);
+        std::map<int, edgesnap::Join> joins = JoinsNow();
+        std::vector<SnapPanel> hidden = HiddenPanels();
+        for (const SnapPanel &p : ParkedHidden(&joins)) hidden.push_back(p);   // (a PC monitor's, put away)
+        const auto r = joinslide::HideSlide(FreePanels(-1), hidden, joins, index, shown, centres, centreAt, eye);
         std::vector<int> changed;
         for (int i : r.changed) {
             const auto o = g_screens.find(i);

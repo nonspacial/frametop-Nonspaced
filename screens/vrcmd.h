@@ -184,7 +184,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     // the joined rows close up or open out (#23); a profile's or desktopless mode's slides nothing
     if (!std::strncmp(cmd, "conceal ", 8) || !std::strncmp(cmd, "reveal ", 7)) {
         char extra[16] = {}, more = 0;
-        const int got = std::sscanf(cmd + (cmd[0] == 'c' ? 8 : 7), "%15s %15s %c", c.word, extra, &more);
+        const int got = std::sscanf(std::strchr(cmd, ' ') + 1, "%15s %15s %c", c.word, extra, &more);
         c.slide = got == 2 && !std::strcmp(extra, "slide");
         if (got == 1 || c.slide) return ConcealReveal;
     }

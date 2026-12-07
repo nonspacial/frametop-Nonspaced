@@ -794,8 +794,7 @@ def set_hidden(which, hidden):
             for num in [i + 1 for i in picked] + picked_remote:
                 sock.ask(f"reveal {num} slide")
     except RuntimeError as e:
-        log(f"saved; not applied now: {e}")
-        return
+        log(f"saved; not applied now: {e}")   # (the PCs still follow what's saved: Sol, #23 round 1)
     if hosts and hidden:
         sync_monitors(hosts)
     if hosts:

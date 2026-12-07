@@ -6534,8 +6534,28 @@ struct Parked {
     recentre::Stood from;        // Screen's
     double curveSet;             // its curve radius set by hand (Screen's: the curve above is at it)
     edgesnap::Join join;         // its edge snap's join (a PC monitor's panel hidden: its stream stops, #23)
+    double height;               // metres high, as it was shown (a joined row closes over it while it's hidden)
 };
 std::map<int, Parked> g_parked;
+
+extern "C++" {
+namespace ftvr {
+// The remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden, its stream
+// stopped, #23): ghosts where they were for a joined row (vrhideslide.cpp, vrjoins.cpp), their joins added
+// to *joins.
+std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins) {
+    std::vector<edgesnap::Panel<Mat>> out;
+    for (const auto &[i, k] : g_parked) {
+        if (!k.alone || k.pinned != kNone || k.dashWait || g_screens.count(i)) continue;
+        edgesnap::Panel<Mat> p;
+        p.id = i, p.pose = k.pose, p.width = k.metres, p.height = k.height, p.curve = k.curve;
+        out.push_back(p);
+        if (joins && k.join.on()) (*joins)[i] = k.join;
+    }
+    return out;
+}
+}  // namespace ftvr
+}
 
 bool ft_vr_remote_create(int index, const char *label, double metres, bool *restored) {
     *restored = false;
@@ -6631,7 +6651,8 @@ void ft_vr_screen_destroy(int index) {
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
-                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet, s.join};
+                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet, s.join,
+                                                        s.heightMetres()};
     TileGone(index);
     ForgetAppScale(index);
     g_chromePool.Release(index);

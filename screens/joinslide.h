@@ -373,11 +373,11 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         }
     }
     std::vector<int> stayed;
-    const auto real = [&] {
+    const auto restoreWidths = [&] {
         for (auto &p : panels)
             if (width.count(p.id)) p.width = width[p.id];
     };
-    if (!o.needRoom) return real(), stayed;
+    if (!o.needRoom) return restoreWidths(), stayed;
     // a unit's panels: its rows and those past it
     const auto within = [&](int id, int unit) {
         for (int u = unitOf.count(id) ? unitOf[id] : -1; u >= 0; u = parent[u])
@@ -424,7 +424,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         }
     }
     std::sort(stayed.begin(), stayed.end());
-    real();
+    restoreWidths();
     return stayed;
 }
 

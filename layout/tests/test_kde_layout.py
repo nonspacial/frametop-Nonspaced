@@ -725,6 +725,9 @@ class Hidden(Layouts):
         through = kde_layout.arrange(ms + [monitor("X", (1920, 1080), panel(-95.0, 0.0, 1.6, 0.9))], EYE, "C",
                                      joins={"X": ("C", "left", "centre")})
         self.assertEqual(through["primary"], "X", "joined, if further than one that isn't")
+        up = kde_layout.arrange(ms + [monitor("U", (1920, 1080), panel(0.0, 1.0, 1.6, 0.9))], EYE, "C",
+                                joins={"L": ("C", "left", "centre"), "U": ("C", "above", "centre")})
+        self.assertEqual(up["primary"], "L", "of the centre row first, not the one joined above it (Sol, #23 round 1)")
 
     def test_nothing_shown(self):
         result = kde_layout.arrange(self.row({"L", "C", "R"}), EYE, "C")

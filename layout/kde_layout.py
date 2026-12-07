@@ -34,8 +34,8 @@ the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout
   monitor or another, where it overlaps nothing; a later claim never moves an earlier one.
 - A monitor whose panel is hidden, or that has no panel, is off, and the rest close up. With the
   centre panel hidden, the shown panel joined to it in VR (`joins`, through others too) nearest the
-  centre point takes its place, as the primary, until it's shown again (#23); none joined, the
-  shown panel nearest the centre point.
+  centre point takes its place, as the primary, until it's shown again (#23): one joined beside it
+  first, then any; none joined, the shown panel nearest the centre point.
 
 A snap point given for a panel (`snaps`: "top", "centre" or "bottom" beside its neighbour in the
 centre row, "left", "centre" or "right" for the row above or below one, given for the panel of it
@@ -487,8 +487,10 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
         return {"positions": {}, "off": off, "primary": None, "snaps": {}}
     first = items.get(centre) if c and c.get("panel") else items[with_panel[0]["name"]]
     if first not in shown:   # the centre panel hidden: the joined one nearest its centre point, else the nearest (#23)
-        linked = joined(first["name"], joins or {})
-        near = [p for p in shown if p["name"] in linked] or [p for p in shown if same_row(p, first)] or shown
+        beside = {a: j for a, j in (joins or {}).items() if j[1] in ("left", "right")}
+        near = ([p for p in shown if p["name"] in joined(first["name"], beside)]   # (of its row first: Sol, #23 round 1)
+                or [p for p in shown if p["name"] in joined(first["name"], joins or {})]
+                or [p for p in shown if same_row(p, first)] or shown)
         first = min(near, key=lambda p: (abs(_mid_x(p) - _mid_x(first)), abs(_mid_y(p) - _mid_y(first)), _name(p)))
     out = {}
     centre_row = row_of(first, shown)

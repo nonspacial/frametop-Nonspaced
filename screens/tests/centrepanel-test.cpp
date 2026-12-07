@@ -29,14 +29,22 @@ static void standIn() {
     // point, not joined
     const std::vector<std::pair<int, int>> links = {{1, 0}, {2, 0}, {3, 2}};
     std::map<int, P> room = {{1, {-1.3, 1.6, -2}}, {2, {1.4, 1.6, -2}}, {3, {2.6, 1.6, -2}}, {4, {0, 1.6, -2.05}}};
-    check("the centre panel hidden: the joined panel nearest its centre point stands in", centrepanel::StandIn(0, links, room, at) == 1);
-    check("...not a nearer one that isn't joined", centrepanel::StandIn(0, {{3, 2}}, room, at) == -1);
+    check("the centre panel hidden: the joined panel nearest its centre point stands in", centrepanel::StandIn(0, links, links, room, at) == 1);
+    check("...not a nearer one that isn't joined", centrepanel::StandIn(0, {{3, 2}}, {{3, 2}}, room, at) == -1);
     room.erase(1);
-    check("...L hidden too: A", centrepanel::StandIn(0, links, room, at) == 2);
+    check("...L hidden too: A", centrepanel::StandIn(0, links, links, room, at) == 2);
     room.erase(2);
-    check("...A hidden as well: D, joined through it", centrepanel::StandIn(0, links, room, at) == 3);
+    check("...A hidden as well: D, joined through it", centrepanel::StandIn(0, links, links, room, at) == 3);
+    // U (7) joined above C, its middle nearer C's than L's is: still L, of C's own row (Sol, #23 round 1: the
+    // KDE layout's stand-in is of the centre row, so it doesn't turn the row above into the centre row)
+    std::map<int, P> withUp = {{1, {-1.3, 1.6, -2}}, {2, {1.4, 1.6, -2}}, {7, {0, 2.4, -2}}};
+    const std::vector<std::pair<int, int>> beside = {{1, 0}, {2, 0}};
+    std::vector<std::pair<int, int>> all = beside;
+    all.push_back({7, 0});
+    check("of its own row first: L, not U above it", centrepanel::StandIn(0, beside, all, withUp, at) == 1);
+    check("...none in its row: U", centrepanel::StandIn(0, {}, {{7, 0}}, withUp, at) == 7);
     std::map<int, P> tie = {{5, {1, 1.6, -2}}, {6, {-1, 1.6, -2}}};
-    check("as near: the lower id", centrepanel::StandIn(0, {{6, 0}, {0, 5}}, tie, at) == 5);
+    check("as near: the lower id", centrepanel::StandIn(0, {{6, 0}, {0, 5}}, {{6, 0}, {0, 5}}, tie, at) == 5);
 }
 
 int main() {

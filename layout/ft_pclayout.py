@@ -39,7 +39,7 @@ neither placed nor off, so it stays as it is. A panel the user hides puts its mo
 close up, the joined panel nearest its place standing in for it as the centre if it was the centre
 panel (kde_layout); a virtual one is left out, its stream stopped so the PC lets it go. Shown again,
 both come back where they were. With the switch off a hidden real monitor's panel is laid out as if
-shown (its stream goes on, slowly), and so is any desktopless mode hides.
+shown (its stream goes on, slowly), and so is a panel desktopless mode hides.
 
 ft_layout sends it once the panels are placed (connect, profile and desktop start, the headset
 back on, a switch or size change), and when a PC display panel's move ends (ft-screens' "arrange
