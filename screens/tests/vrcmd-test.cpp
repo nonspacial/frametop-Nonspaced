@@ -50,7 +50,7 @@ int main() {
         {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock}, {"join 2 1 right top", Join}, {"join 2 none", Join},
         {"joins", Joins}, {"kdespot 2 1 above right", KdeSpotSet}, {"kdespot 2 none", KdeSpotSet},
         {"kdespot 2 1 above right gen 3", KdeSpotSet}, {"kdespot 2 none gen 3", KdeSpotSet},
-        {"tilt 4 15", Tilt}, {"tilt 4 face", Tilt},
+        {"tilt 4 15", Tilt}, {"tilt 4 face", Tilt}, {"centre 192.0.2.7:0 102 101 102 103", Centre}, {"centre pc none 111 112", Centre}, {"centre pc keep", Centre},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -191,6 +191,15 @@ int main() {
     { Cmd t; check("kdespot: the screen, the one under it, above or below, the snap point",
                    Parse("kdespot 2 1 above right", t) == KdeSpotSet && t.n == 2 && t.to == 1 && !std::strcmp(t.word, "above") && !std::strcmp(t.hand, "right")); }
     { Cmd t; check("kdespot none", Parse("kdespot 2 none", t) == KdeSpotSet && t.to == -1 && t.seq == -1); }
+    { Cmd t; check("centre: the PC, its centre panel, then its display panels", Parse("centre 192.0.2.7:0 102 101 102 103", t) == Centre &&
+                   !std::strcmp(t.host, "192.0.2.7:0") && t.n == 102 && t.rest && !std::strcmp(t.rest, "101 102 103")); }
+    { Cmd t; check("centre none: Screen 1", Parse("centre pc none 111 112", t) == Centre && t.n == 0 && t.rest && !std::strcmp(t.rest, "111 112")); }
+    { Cmd t; check("centre keep: the PC didn't answer, its panels alone (none: no panels)", Parse("centre pc keep 111", t) == Centre &&
+                   t.n == centrepanel::kKeep && !std::strcmp(t.rest, "111") && Parse("centre pc keep", t) == Centre && !*t.rest); }
+    check("centre: a PC, a screen, none or keep, and screen numbers", V("centre 102 101") == Unknown && V("centre pc 102") == Unknown &&
+          V("centre pc x 101") == Unknown && V("centre pc 0 101") == Unknown && V("centre pc 102 101 x") == Unknown &&
+          V("centre pc 102 -1") == Unknown && V("centrex pc 1 2") == Unknown && V("centre") == Unknown && V("centre pc") == Unknown &&
+          V("centre pc 102 100001") == Unknown && V("centre pc 100001 101") == Unknown && V("centre p/c none 101") == Unknown);
     { Cmd t; check("kdespot: the question's generation, said back", Parse("kdespot 2 1 below left gen 12", t) == KdeSpotSet && t.to == 1 &&
                                                                          !std::strcmp(t.hand, "left") && t.seq == 12 &&
                                                                          Parse("kdespot 2 none gen 13", t) == KdeSpotSet && t.to == -1 && t.seq == 13); }

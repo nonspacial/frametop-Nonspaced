@@ -1,9 +1,10 @@
 // Placing joined panels again from the centre panel outward (GLOSSARY.md: joined, centre panel, centre row),
 // for a swap (#21, panelswap.h) and a resize (#22, as decided on #6 point 7). Each joined group is placed
-// from its root, the centre panel (or, of a group without it, its panel nearest the centre point), each
-// panel by its join to the one placed before it (or that one's join to it, the other way round:
-// edgesnap::Place), so where a panel changed size its neighbours slide away from the centre panel to stay
-// joined. A panel whose join still holds where it is stays exactly there (nothing re-faces the head).
+// from its root, its centre panel (Screen 1, or a PC's primary monitor's panel: Centres, centrepanel.h; or,
+// of a group without one, its panel nearest the centre point), each panel by its join to the one placed
+// before it (or that one's join to it, the other way round: edgesnap::Place), so where a panel changed size
+// its neighbours slide away from the centre panel to stay joined. A panel whose join still holds where it
+// is stays exactly there (nothing re-faces the head).
 //   Rows go first: a row of side-by-side joins is placed whole before the rows above and below it, which
 // go outward from the centre row a row at a time. With `needRoom` (a resize), a row above or below rides
 // along only where it has room: moved, none of its panels may come to collide with a panel it didn't
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "centrepanel.h"
 #include "edgesnap.h"
 
 namespace joinslide {
@@ -247,6 +249,12 @@ M Turned(const M &facing, const double e[3], bool stacked, double a) {
     return posemath::TurnAbout(facing, e, turn);
 }
 
+// The centre panels a re-placing goes by (GLOSSARY.md: centre panel; centrepanel.h): each joined group's
+// root is the first of them it holds, and a group holding none goes by its panel nearest the centre point
+// (own's). So a PC's row goes from that PC's primary monitor's panel and the Frame's desktop from Screen 1,
+// in one swap or slide (#50).
+using centrepanel::Centres;
+
 template <class M>
 struct Options {
     std::vector<int> movers;  // the panels resized (two, a grab between them): placed again on their joins even
@@ -257,14 +265,14 @@ struct Options {
     std::map<int, edgesnap::Panel<M>> before;
 };
 
-// The joined groups of `starts` placed again outward from their roots (above); `c` is the centre point
-// (a group without `centre` goes by its panel nearest it). Moves the panels in `panels` (those in the room)
+// The joined groups of `starts` placed again outward from their roots (above): the first of `centres` in
+// the group, else its panel nearest the centre point `c`. Moves the panels in `panels` (those in the room)
 // and gives back the ones that stayed for want of room. A panel placed again keeps its turn from facing
 // about the shared edge (EdgeTurn: a tilted row stays tilted, #24), as it was on its neighbour before the
 // change; where that join didn't hold before (it's new: a swap's), it faces the head.
 template <class M>
-std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, const std::vector<int> &starts, int centre,
-                         const double c[3], const double head[3], const Options<M> &o = {}) {
+std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, const std::vector<int> &starts,
+                         const Centres &centres, const double c[3], const double head[3], const Options<M> &o = {}) {
     std::map<int, size_t> at = IndexOf(panels);
     std::map<int, M> was;
     for (const auto &p : panels) was[p.id] = p.pose;
@@ -310,12 +318,15 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
             for (int n : near[group[k]])
                 if (!in[n]) in[n] = true, group.push_back(n);
         int root = -1;
+        for (int id : group)
+            if (centres.Rank(id) >= 0 && (root < 0 || centres.Rank(id) < centres.Rank(root))) root = id;
         double rootD = 0;
-        for (int id : group) {
-            const M &p = panels[at[id]].pose;
-            const double d = id == centre ? -1 : std::hypot(p.m[0][3] - c[0], p.m[1][3] - c[1], p.m[2][3] - c[2]);
-            if (root < 0 || d < rootD - 1e-9 || (d <= rootD + 1e-9 && id < root)) root = id, rootD = d;
-        }
+        if (root < 0)
+            for (int id : group) {
+                const M &p = panels[at[id]].pose;
+                const double d = std::hypot(p.m[0][3] - c[0], p.m[1][3] - c[1], p.m[2][3] - c[2]);
+                if (root < 0 || d < rootD - 1e-9 || (d <= rootD + 1e-9 && id < root)) root = id, rootD = d;
+            }
         placed[root] = true, unitOf[root] = int(parent.size()), parent.push_back(-1);
         std::deque<int> row = {root};
         std::deque<std::pair<int, int>> across;   // stacked joins out to the next rows, (from, to)
@@ -446,21 +457,22 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
 }
 
 // Panels `movers` resized together (#22: one, or both of a grab between two): `panels` the panels in the
-// room, each resized one at its new size where the resize left it; `joins` every panel's join; `centre` the
-// centre panel (-1: none), `centreAt` its centre point when it isn't in `panels` (hidden); `before`, each
-// resized one as it was before the resize (its pose and size; one not in it: as it comes in). Their joined
-// groups placed again from the centre panel outward in one go, each on its join too (where it's not the
-// root), with its turn from facing as it was (a tilted row stays tilted), measured on all of them as they
-// were together (Sol, #22 round 2), rows above and below riding along where their row has room. Not joined
-// to a panel in the room: nothing moves.
+// room, each resized one at its new size where the resize left it; `joins` every panel's join; `centres` the
+// centre panels (Centres: own, the resized panel's), `centreAt` own's centre point when it isn't in `panels`
+// (hidden); `before`, each resized one as it was before the resize (its pose and size; one not in it: as it
+// comes in). Their joined groups placed again from their centre panels outward in one go, each on its join
+// too (where it's not the root), with its turn from facing as it was (a tilted row stays tilted), measured
+// on all of them as they were together (Sol, #22 round 2), rows above and below riding along where their
+// row has room. Not joined to a panel in the room: nothing moves.
 template <class M>
-Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, const std::vector<int> &movers, int centre,
-                  const double centreAt[3], const double head[3], const std::map<int, edgesnap::Panel<M>> &before = {}) {
+Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, const std::vector<int> &movers,
+                  const Centres &centres, const double centreAt[3], const double head[3],
+                  const std::map<int, edgesnap::Panel<M>> &before = {}) {
     std::map<int, M> was;
     double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
     for (const auto &p : panels) {
         was[p.id] = p.pose;
-        if (p.id == centre)
+        if (p.id == centres.own)
             for (int i = 0; i < 3; ++i) c[i] = p.pose.m[i][3];
     }
     Options<M> o;
@@ -473,18 +485,18 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
     o.needRoom = true;
     for (const auto &[id, p] : before)
         if (Has(o.movers, id)) o.before[id] = p, o.before[id].id = id;
-    const std::vector<int> stayed = Outward(panels, on, o.movers, centre, c, head, o);
+    const std::vector<int> stayed = Outward(panels, on, o.movers, centres, c, head, o);
     Placed<M> out = Settle(panels, was, joins, on, {}, o.movers, head);
     out.stayed = stayed;
     return out;
 }
 // ...one panel resized.
 template <class M>
-Placed<M> Resized(const std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, int mover, int centre, const double centreAt[3],
-                  const double head[3], const edgesnap::Panel<M> *before = nullptr) {
+Placed<M> Resized(const std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, int mover, const Centres &centres,
+                  const double centreAt[3], const double head[3], const edgesnap::Panel<M> *before = nullptr) {
     std::map<int, edgesnap::Panel<M>> b;
     if (before) b[mover] = *before;
-    return Resized(panels, joins, std::vector<int>{mover}, centre, centreAt, head, b);
+    return Resized(panels, joins, std::vector<int>{mover}, centres, centreAt, head, b);
 }
 
 // The joins a swap or a resize left to judge (Placed::deferred), judged once both their ends are in

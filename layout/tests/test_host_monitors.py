@@ -385,12 +385,16 @@ class Layout(unittest.TestCase):
         self.synced.clear()
         self.m.remote_command(["set", "pc-edp", "scale=1.25"])
         self.assertEqual(self.host()["displays"][0]["scale"], 1.25)
-        self.assertEqual(self.synced, ["PC"], "the plan is sent; no start: the stream goes on")
+        self.assertEqual(self.plans(), ["PC"], "the plan is sent; no start: the stream goes on")
         self.m.remote_command(["set", "pc-edp", "scale=own"])
         self.assertNotIn("scale", self.host()["displays"][0])
         for bad in ("scale=5", "scale=0.1", "scale=big"):
             with self.assertRaises(RuntimeError):
                 self.m.remote_command(["set", "pc-edp", bad])
+
+    def plans(self):
+        """self.synced without ft-screens' `centre` words (its PC's panels, told with each layout: #50)."""
+        return [e for e in self.synced if not e.startswith("centre ")]
 
     def with_screens(self):
         """ft-screens as a stand-in: what's started and stopped goes in self.synced, in order with
@@ -413,12 +417,12 @@ class Layout(unittest.TestCase):
         self.synced.clear()
         self.m.remote_command(["disconnect", "pc-edp"])
         self.assertTrue(self.host()["displays"][0]["off"])
-        self.assertEqual([e for e in self.synced if not e.startswith("remote ")], ["PC"])
+        self.assertEqual([e for e in self.plans() if not e.startswith("remote ")], ["PC"])
         self.assertTrue(self.synced[0].startswith("remote ") and self.synced[0].endswith(" stop"),
                         "the stream stops before its monitor goes off")
         self.synced.clear()
         self.m.remote_command(["connect", "pc-edp"])
-        self.assertEqual(self.synced, ["PC", "start pc-edp"], "its monitor comes back before the stream starts")
+        self.assertEqual(self.plans(), ["PC", "start pc-edp"], "its monitor comes back before the stream starts")
 
     def test_remove_sends_the_plan(self):
         self.m.remote_command(["host", "PC", "monitors=on"])

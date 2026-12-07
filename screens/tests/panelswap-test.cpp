@@ -134,6 +134,30 @@ static double CentreAt(const P &p, double out[3]) {
     return 0;
 }
 
+// A PC's row (#50): DP-2's panel Q (1.2 m) - the primary's P (1.6 m) - a virtual monitor's V (1.2 m), joined
+// to P at its centres; B (1.0 m), another virtual monitor's, on its own up and to the left; Screen 1 off to
+// the right. B dropped on V: the row goes by the PC's primary monitor's panel, not Screen 1.
+static void pcPrimary() {
+    const P s1 = Facing(0, -120, 2, 0, 1.6, 0.9), p = Facing(102, 0, 2, 0, 1.6, 0.9);
+    const P q = JoinedTo(Facing(101, 40, 2, 0, 1.2, 0.675), p, Rel::Left, Point::Centre);
+    const P v = JoinedTo(Facing(103, -40, 2, 0, 1.2, 0.675), p, Rel::Right, Point::Centre);
+    const P b = Facing(104, 45, 2, 0.9, 1.0, 0.5625);
+    const std::map<int, Join> joins = {{101, {102, Rel::Left, Point::Centre}}, {103, {102, Rel::Right, Point::Centre}}};
+    const std::vector<P> room = {s1, q, p, v, b};
+    double at[3];
+    CentreAt(p, at);
+    const Swapped<M> r = Swap(room, joins, 104, 103, centrepanel::Centres(102, {0}), at, kHead);
+    check("a PC's row: B swapped for V", r.ok && JoinAfter(r, 104) == (Join{102, Rel::Right, Point::Centre}));
+    check("...the PC's primary monitor's panel stays still", !r.poses.count(102));
+    check("...B on its right edge, at its own size", CornerGap(With(b, PoseAfter(r, b)), -0.5, 0, p, 0.8, 0) < 1e-3 && Holding(r, b, p));
+    check("...DP-2's panel and Screen 1 stay", !r.poses.count(101) && !r.poses.count(0));
+    double s1At[3];
+    CentreAt(s1, s1At);
+    const Swapped<M> old = Swap(room, joins, 104, 103, 0, s1At, kHead);
+    check("(with Screen 1 its centre, as before #50, the primary would have slid the 0.1 m B is narrower)", old.ok && old.poses.count(102) &&
+                                                                                   near(Apart(old.poses.at(102), p.pose), 0.1, 0.02));
+}
+
 static void unjoined() {
     const P a = Facing(1, 0, 2, 0, 1.6, 0.9), b = Facing(2, 50, 2.5, 0.3, 1.0, 0.5625);
     double c[3];
@@ -397,6 +421,7 @@ int main() {
     unjoined();
     inARow();
     centrePanel();
+    pcPrimary();
     stackedAndBroken();
     tracked();
     droppedPlaced();

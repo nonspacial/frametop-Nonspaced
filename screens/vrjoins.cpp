@@ -1,5 +1,6 @@
 // What edge snapping's joins share between a swap (vrpanelswap.cpp) and a resize's slide
-// (vrresizeslide.cpp): where the head is, the panels they go by, the centre panel, and the joins either
+// (vrresizeslide.cpp): where the head is, the panels they go by, each panel's centre panel (centrepanel.h:
+// a PC's display panel's is its PC's primary monitor's, as ft-layout tells it, #50), and the joins either
 // left to judge because one end was hidden (joinslide.h's Placed::deferred), judged once both are shown.
 
 #include "vrpanel.h"
@@ -15,6 +16,8 @@ namespace {
 // Joins a swap re-pointed, or a resize's slide moved one end of, with the other end hidden: judged once
 // both are shown (JudgeDeferred, each tick while there are any).
 std::map<int, edgesnap::Join> g_deferred;
+// Each PC's display panels' centre panel, as ft-layout tells it (`centre`); every other panel's is Screen 1.
+centrepanel::Table g_centres;
 }  // namespace
 
 bool HeadPoint(double out[3]) {
@@ -33,15 +36,33 @@ std::vector<edgesnap::Panel<Mat>> FreePanels(int index) {
     return out;
 }
 
-// Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or not; a PC's panels
-// too until ft-screens knows the PC's primary monitor (#19).
-int CentrePanelAt(const double eye[3], double out[3]) {
+// Panel index's centre panel, hidden or not: a PC's display panel's, its PC's primary monitor's panel
+// (ft-layout's `centre`, from the PC's GET /api/frametop/monitors); any other's (or a PC's with no primary
+// monitor's panel here), Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1). Then the
+// other layouts' centre panels, for a group joined across two (centrepanel::Table::For).
+centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = eye[k];
-    const auto c = g_screens.find(0);
+    const centrepanel::Centres o = g_centres.For(index, [](int id) { return g_screens.count(id) > 0; });
+    const auto c = g_screens.find(o.own);
     Mat cp;
     if (c != g_screens.end() && ScreenPose(c->second, &cp))
         for (int k = 0; k < 3; ++k) out[k] = cp.m[k][3];
-    return c != g_screens.end() ? 0 : -1;
+    return o;
+}
+
+void TellCentre(const std::string &host, int centre, const std::vector<int> &members) {
+    if (!g_centres.Tell(host, centre, members)) return;
+    if (centre >= 0) std::printf("%s: screen %d its centre panel (its primary monitor's)\n", host.c_str(), centre + 1);
+    else if (centre == -1) std::printf("%s: no primary monitor's panel here: its panels go by Screen 1\n", host.c_str());
+    else std::printf("%s: its display panels told, its centre panel not asked\n", host.c_str());
+    std::fflush(stdout);
+}
+
+// A PC's display panel's stream gone live (remote.c): its PC's centre panel asked again if no one has said
+// it yet (the PC asleep when its layout went: Sol, #50 round 1).
+void CentreLive(int index) {
+    if (g_centres.Known(index)) return;
+    RunLayout(std::vector<std::string>{"remote", "pc-centre", std::to_string(index + 1)});
 }
 
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred) {

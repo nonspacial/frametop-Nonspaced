@@ -20,6 +20,7 @@ import ft_hostmonitors as hm  # noqa: E402
 import ft_pclayout  # noqa: E402
 
 SEQ = 1000
+KEY = "PC.36f780fd"   # ft-layout's name for the PC in ft-screens' `centre` (ft_layout.pc_key): "PC" and its hash
 
 EYE = (0.0, 1.2, 0.0)
 UHD = {"width": 3840, "height": 2160, "refresh_mhz": 60000}
@@ -67,7 +68,7 @@ class Screens:
     """ft-screens: the head at EYE facing ahead, and each remote panel where PLACES has it once
     it's placed (`placed`: screen numbers; None, all of them)."""
     def __init__(self, events, gets=True):
-        self.events, self.gets, self.placed = events, gets, None
+        self.events, self.gets, self.placed, self.told = events, gets, None, []
 
     def ask(self, text, timeout=10.0):
         words = text.split()
@@ -82,6 +83,8 @@ class Screens:
             return get_reply(ids[int(words[1])])
         if words[0] == "remote" and words[2] == "start":
             self.events.append(f"start {words[1]}")
+        if words[0] == "centre":
+            self.told.append(text)
         return "ok"
 
 
@@ -90,11 +93,12 @@ class FakePC:
     and timeout), POSTs are kept in order with the rest. `during_post` runs inside each POST."""
     def __init__(self, events, reply=None):
         self.events, self.reply, self.posted, self.asked, self.during_post = events, reply or answer(), [], [], None
+        self.status = 200   # the GET's (0: the PC didn't answer)
 
     def __call__(self, address, method, path, body=None, timeout=2.0, port=0, **kw):
         if method == "GET":
             self.asked.append((address, timeout))
-            return 200, self.reply
+            return self.status, self.reply if self.status == 200 else None
         if self.during_post:
             self.during_post()
         self.posted.append((path, body, address))
@@ -420,6 +424,38 @@ class SolRound3(unittest.TestCase):
         self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 1000, "y": -1200}})
 
 
+class CentrePanel(unittest.TestCase):
+    """Which of a PC's panels is its centre panel (GLOSSARY.md), for ft-screens' swaps and slides (#50)."""
+
+    def test_the_panel_of_the_pcs_primary_monitor(self):
+        self.assertEqual(ft_pclayout.centre_panel(pc(), answer()), ("pc-s90d", ["pc-dp2", "pc-s90d", "pc-v1", "pc-v2"]))
+
+    def test_no_primary_monitors_panel_here_goes_by_screen_1(self):
+        host = pc()
+        host["displays"][1]["off"] = True   # the S90D's panel disconnected
+        self.assertEqual(ft_pclayout.centre_panel(host, answer()), (None, ["pc-dp2", "pc-v1", "pc-v2"]))
+        reply = answer()
+        for m in reply["monitors"]:
+            m["primary"] = False
+        self.assertEqual(ft_pclayout.centre_panel(pc(), reply)[0], None, "no primary on the PC")
+        only_virtual = pc()
+        only_virtual["displays"] = only_virtual["displays"][2:]
+        self.assertEqual(ft_pclayout.centre_panel(only_virtual, answer()), (None, ["pc-v1", "pc-v2"]), "only virtual monitors")
+
+    def test_a_hidden_primary_panel_is_still_the_centre(self):
+        """Hiding the centre panel hands KDE's primary on (#23); the centre panel stays its own."""
+        host = pc()
+        host["displays"][1]["hidden"] = True
+        self.assertEqual(ft_pclayout.centre_panel(host, answer())[0], "pc-s90d")
+
+    def test_of_two_panels_of_the_primary_the_shown_one(self):
+        host = pc()
+        host["displays"][1]["hidden"] = True
+        host["displays"].append({"id": "pc-s90d-b", "client": "frametop-pc-5", "app": "display:HDMI-A-1", "size": [1920, 1080],
+                                 "screen": 105})
+        self.assertEqual(ft_pclayout.centre_panel(host, answer())[0], "pc-s90d-b")
+
+
 class WhenItIsSent(unittest.TestCase):
     """ft-layout's senders, with ft-screens and the PCs as stand-ins."""
 
@@ -461,6 +497,108 @@ class WhenItIsSent(unittest.TestCase):
         self.m.remote_command(["pc-layout", "104"])
         self.assertEqual(self.sent(), [unnumbered(USERS)])
         self.assertEqual(self.events, ["layout"], "the layout alone: no plan, no stream")
+
+    def test_ft_screens_is_told_the_pcs_centre_panel(self):
+        """With the layout, ft-screens hears which panel is the PC's centre panel (the S90D's, 102) and
+        which panels go by it, before a swap or a slide needs it (#50)."""
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} 102 101 102 103 104"])
+        self.assertEqual(self.sent(), [unnumbered(USERS)])
+
+    def test_a_pc_without_its_primarys_panel_is_told_screen_1(self):
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"][1]["off"] = True
+        self.m.save_layout(layout)
+        self.m.remote_command(["pc-layout"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} none 101 103 104"])
+
+    def test_an_older_ft_screens_holds_up_nothing(self):
+        ask = self.screens.ask
+
+        def before_50(text, timeout=10.0):
+            if text.startswith("centre"):
+                raise RuntimeError("error unknown command")
+            return ask(text, timeout)
+        self.screens.ask = before_50
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.sent(), [unnumbered(USERS)])
+        self.assertTrue(any("centre" in x for x in self.said), self.said)
+
+    def test_not_a_kde_pc_still_tells_its_centre(self):
+        """The centre panel is the panel of the PC's primary whatever its desktop: swaps and slides on a
+        Hyprland PC's panels go from it too, though it gets no KDE layout."""
+        self.pc.reply = dict(answer(), backend="hyprland")
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} 102 101 102 103 104"])
+        self.assertEqual(self.sent(), [])
+
+    def test_s2_a_pc_asleep_keeps_its_panels_centre_untold(self):
+        """A PC that doesn't answer (asleep): ft-screens hears its panels but not its primary, so the
+        centre it had stays, or stays unknown until a stream goes live (Sol, #50 round 1)."""
+        self.pc.status = 0
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} keep 101 102 103 104"])
+        self.assertEqual(self.sent(), [])
+
+    def test_s2_a_stream_going_live_asks_the_pcs_centre_again(self):
+        """ft-screens runs `ft-layout remote pc-centre N` when a display panel whose PC's centre it doesn't
+        know goes live (the PC awake now): the PC's primary asked and told, and nothing else sent."""
+        self.m.remote_command(["pc-centre", "103"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} 102 101 102 103 104"])
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.events, [], "no plan, no stream, no layout")
+
+    def test_s3_a_display_panel_set_to_another_app_leaves_its_pcs_centre(self):
+        """`remote set ID app=APP` makes a display panel an app's (a regular streamed app): its PC's next
+        word leaves it out, so ft-screens drops it from the PC (Sol, #50 round 1)."""
+        self.m.remote_command(["set", "pc-v2", "app=Desktop"])
+        self.assertEqual(self.screens.told[-1], f"centre {KEY} 102 101 102 103")
+
+    def test_s3_the_pcs_last_display_panel_set_to_another_app(self):
+        """With no display panel of its monitors left, the PC gets no layout, but ft-screens still hears
+        it has no panels, unasked."""
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"] = [dict(layout["hosts"][0]["displays"][3], app="Desktop")]
+        self.m.save_layout(layout)
+        self.m.remote_command(["pc-layout"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} keep"])
+        self.assertEqual(self.pc.asked, [])
+
+    def test_s3_the_pcs_key_is_its_own_whatever_its_displays(self):
+        """ft-screens knows a PC by one name, whatever displays it has left: a custom port on its
+        last display, the display set to another app, or none at all (Sol, #50 round 2)."""
+        host = pc()
+        for d in host["displays"]:
+            d["port"] = 48089
+        self.assertEqual(self.m.pc_key(host), KEY)
+        host["displays"] = [dict(host["displays"][0], app="Desktop")]
+        self.assertEqual(self.m.pc_key(host), KEY)
+        host["displays"] = []
+        self.assertEqual(self.m.pc_key(host), KEY)
+        other = dict(pc(), name="PC 2")
+        self.assertNotEqual(self.m.pc_key(other), KEY, "another PC, another name")
+
+    def test_s3_the_last_display_on_a_custom_port_set_to_an_app(self):
+        """Its PC's last display panel (on a custom port) set to another app: ft-screens hears the PC has
+        no display panels, under the name it registered them by."""
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"] = [dict(layout["hosts"][0]["displays"][1], port=48089)]
+        self.m.save_layout(layout)
+        self.m.remote_command(["pc-layout"])
+        self.assertTrue(self.screens.told[0].startswith(f"centre {KEY} "), self.screens.told)
+        self.m.remote_command(["set", "pc-s90d", "app=Desktop"])
+        self.assertEqual(self.screens.told[-1], f"centre {KEY} keep")
+
+    def test_s3_the_last_display_removed(self):
+        """Its PC's last display panel removed: ft-screens hears the PC has none, so a panel made at its
+        number later doesn't go by the old PC's centre."""
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"] = layout["hosts"][0]["displays"][1:2]
+        self.m.save_layout(layout)
+        self.m.run_stream = lambda *a, **kw: (0, "unpaired", "")
+        with mock.patch.object(self.m.time, "sleep"):
+            self.m.remote_command(["remove", "pc-s90d"])
+        self.assertEqual(self.screens.told[-1], f"centre {KEY} keep")
 
     def test_a_drop_goes_only_to_that_panels_pc(self):
         other = pc()

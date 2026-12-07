@@ -1,0 +1,144 @@
+// Each panel's centre panel (GLOSSARY.md: centre panel): the panel its layout is centred on, which a joined
+// group's re-placing goes out from (a swap, a resize's slide: joinslide.h). A PC's display panel's is the
+// panel of that PC's primary monitor, as ft-layout tells it once the PC has said which monitor is primary
+// (`centre`, ft_pclayout.centre_panel, #50); every other panel's (the Frame's desktop screens, a floating
+// window, a PC's window or app panel, the panels of a PC with no primary monitor's panel here) is Screen 1.
+//   Each word names its PC and replaces that PC's panels whole: one left out (set to another app, removed)
+// isn't the PC's any more, and a centre panel that isn't leaves its PC's centre unknown. A word that
+// couldn't ask the PC (asleep) keeps the centre it had while its panels are the same, else leaves it
+// unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
+// pc-centre). Nothing else changes them: a panel stopped and made again at its number (a route change,
+// new settings) is still its PC's, with the same centre (Sol, #50 round 1).
+// Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
+#pragma once
+
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace centrepanel {
+
+constexpr int kScreen1 = 0;   // Screen 1's index: the Frame's desktop's centre panel, and the default
+constexpr int kKeep = -2;     // a word's centre when ft-layout couldn't ask the PC: as it was
+
+// The centre panels a re-placing from one panel goes by (joinslide.h's Outward): `own`, that panel's (-1:
+// none, or not in the room), then `others`, the other layouts' in the room, each once. A joined group's
+// root is the first of them it holds. One id converts to it: one layout's centre panel alone.
+struct Centres {
+    int own = -1;
+    std::vector<int> others;
+    Centres(int id = -1) : own(id) {}   // (implicit)
+    Centres(int id, std::vector<int> rest) : own(id), others(std::move(rest)) {}
+    // id's place in the order (-1: not a centre panel)
+    int Rank(int id) const {
+        if (id < 0) return -1;
+        if (id == own) return 0;
+        for (size_t k = 0; k < others.size(); ++k)
+            if (others[k] == id) return int(k) + 1;
+        return -1;
+    }
+};
+
+class Table {
+public:
+    // PC `host`'s display panels are `members` (ft-screens' indices), replacing those it had (but one another
+    // PC has taken since), centred on `centre`, one of them (-1: no primary monitor's panel here, so Screen
+    // 1; kKeep: the centre it had, unknown if never told, or if its panels changed: a centre, none
+    // included, holds only for the panels the PC was asked with). True: that changed any panel's.
+    bool Tell(const std::string &host, int centre, const std::vector<int> &members) {
+        bool mine = false;   // this PC's panels changed
+        for (auto it = pc_.begin(); it != pc_.end();) {
+            const bool keep = it->second != host || Has(members, it->first);
+            mine = mine || !keep;
+            it = keep ? std::next(it) : pc_.erase(it);
+        }
+        for (int m : members) {
+            auto [it, made] = pc_.insert({m, host});
+            mine = mine || made || it->second != host;
+            it->second = host;
+        }
+        bool changed = mine;
+        // its panels changed with the PC not asked (asleep): the centre it had may not hold (its primary's
+        // panel back after a `none`, say), so unknown: asked again when one goes live (Sol, #50 round 3)
+        if (centre == kKeep && mine) centre_.erase(host);
+        if (centre != kKeep) {
+            const auto c = centre_.find(host);
+            changed = changed || c == centre_.end() || c->second != centre;
+            centre_[host] = centre;
+        }
+        // a centre panel no longer its PC's (left out with keep: set to another app while the PC slept; or
+        // another PC's now): that PC's centre unknown, asked again when one of its panels goes live (Sol,
+        // #50 round 2)
+        for (auto it = centre_.begin(); it != centre_.end();) {
+            const auto p = it->second >= 0 ? pc_.find(it->second) : pc_.end();
+            const bool gone = it->second >= 0 && (p == pc_.end() || p->second != it->first);
+            changed = changed || gone;
+            it = gone ? centre_.erase(it) : std::next(it);
+        }
+        return changed;
+    }
+    // Panel `index`'s centre panel.
+    int Of(int index) const {
+        const int c = PcCentre(index);
+        return c >= 0 ? c : kScreen1;
+    }
+    // Whether panel `index` is a PC's display panel whose centre that PC has said (false: Screen 1, unasked).
+    bool Known(int index) const {
+        const auto p = pc_.find(index);
+        return p != pc_.end() && centre_.count(p->second);
+    }
+    // What a re-placing from panel `index` goes by, of the panels `in(id)` says are in the room: its own
+    // centre panel, then Screen 1 and every PC's (a group that holds its own goes from it; one joined across
+    // two layouts without it, from the other's).
+    template <class In>
+    Centres For(int index, In in) const {
+        Centres out;
+        const int own = Of(index);
+        if (in(own)) out.own = own;
+        const auto add = [&](int c) {
+            if (c < 0 || c == own || !in(c) || Has(out.others, c)) return;
+            out.others.push_back(c);
+        };
+        add(kScreen1);
+        for (const auto &[m, host] : pc_) add(PcCentre(m));
+        return out;
+    }
+
+private:
+    static bool Has(const std::vector<int> &v, int x) {
+        for (int y : v)
+            if (y == x) return true;
+        return false;
+    }
+    // index's PC's centre panel (-1: not a PC's panel, its centre unknown, or none here)
+    int PcCentre(int index) const {
+        const auto p = pc_.find(index);
+        if (p == pc_.end()) return -1;
+        const auto c = centre_.find(p->second);
+        return c == centre_.end() ? -1 : c->second;
+    }
+    std::map<int, std::string> pc_;        // a PC's display panel -> its PC
+    std::map<std::string, int> centre_;    // a PC -> its centre panel (-1: Screen 1)
+};
+
+// ft-screens' `centre HOST C M...` (vrcmd.h checked M are screen numbers from 1): C (0: none, kKeep: keep)
+// and M as indices, in *centre (-1: Screen 1, kKeep) and *members. False: the centre panel isn't one of its
+// PC's panels.
+inline bool FromWord(int c, const char *numbers, int *centre, std::vector<int> *members) {
+    members->clear();
+    for (const char *q = numbers;;) {
+        char *end = nullptr;
+        const long m = std::strtol(q, &end, 10);
+        if (end == q) break;
+        members->push_back(int(m) - 1), q = end;
+    }
+    *centre = c == kKeep ? kKeep : c > 0 ? c - 1 : -1;
+    if (*centre < 0) return true;
+    for (int m : *members)
+        if (m == *centre) return true;
+    return false;
+}
+
+}  // namespace centrepanel
