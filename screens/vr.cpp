@@ -1875,8 +1875,10 @@ vr::TrackedDeviceIndex_t WristOnLaser(const Screen &s, const Mat &d, const Mat &
     return kNone;
 }
 
-// A resize starts: a floating window in the room remembers how it meets the head now (FaceAfterResize).
+// A resize starts: a floating window in the room remembers how it meets the head now (FaceAfterResize),
+// and its size is kept (a joined panel slides its neighbours only if this resize changed it: vrresizeslide.cpp).
 void BeginResizeFacing(Screen &s, const Mat &p) {
+    ResizeBegan(s, ScreenIndexOf(s));
     Mat head;
     s.resizeFacing = s.floating && s.pinned == kNone && DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head);
     if (s.resizeFacing) s.resizeTurn = FacingTurn(p, head);
@@ -4614,6 +4616,7 @@ void UpdateFarStretch(int64_t t) {
         }
         fh_event("screens", "far-stretch", "done", -1, i + 1, "far stretch: screen %d, both fists", i + 1);
         g_far.panel = i, g_far.sep0 = g_far.sep = sep, g_far.w0 = s->metres;
+        ResizeBegan(*s, i);
         g_far.px0 = s->stretchW > 0 ? s->stretchW : PictureW(*s), g_far.py0 = s->stretchW > 0 ? s->stretchH : PictureH(*s);
         g_far.held.clear();
         g_grabMoves.erase(i);
@@ -7165,13 +7168,13 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && IsWindowPanel(s) && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
+                ResizeWheeled(s, index);   // (joined: its neighbours slide once it rests, if its size changed)
                 ScaleWindowPanel(s, ev.data.scroll.ydelta);
-                ResizeWheeled(s, index);   // (joined: its neighbours slide once it rests)
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && s.floating && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
                 s.keepX = s.cornerX, s.keepY = s.cornerY;   // (this corner stays put: the tab stays under the laser)
-                SendFloat("density " + std::to_string(index + 1) + (ev.data.scroll.ydelta > 0 ? " 1" : " -1"));
                 ResizeWheeled(s, index);   // (its new size comes with ft-floatd's answer)
+                SendFloat("density " + std::to_string(index + 1) + (ev.data.scroll.ydelta > 0 ? " 1" : " -1"));
             }
         }
         BarHold(s);

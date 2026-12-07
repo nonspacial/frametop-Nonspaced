@@ -562,11 +562,13 @@ std::vector<edgesnap::Panel<Mat>> FreePanels(int index);
 int CentrePanelAt(const double eye[3], double out[3]);
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
 void JudgeDeferred();
-// vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeLetGo, a user's
-// resize let go (FinishDrag, the fists' stretch): true when it's joined to a panel in the room, and its
-// group slides on the next tick (so the caller doesn't turn it to face you: the slide does). ResizeWheeled,
-// a wheel's step of its size: it slides once that rests. A size still settling (an answer, a picture) is
-// watched, and slides again once it rests. UpdateResizeSlide, each tick.
+// vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
+// resize starting (its size then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch): true
+// when it changed the size of a joined panel, whose group slides on the next tick (so the caller doesn't
+// turn it to face you: the slide does). ResizeWheeled, before a wheel's step of its size: it slides once
+// that rests, if the size changed. A size still settling (an answer, a picture) is watched, and slides
+// again once it rests and differs. UpdateResizeSlide, each tick.
+void ResizeBegan(const Screen &s, int index);
 bool ResizeLetGo(Screen &s, int index);
 void ResizeWheeled(Screen &s, int index);
 void UpdateResizeSlide();

@@ -322,6 +322,63 @@ static void overlap() {
           Collide(curvedA, Facing(10, -20, 1.9, 0, 0.4, 0.3), kHead));
 }
 
+// Sol, #22 round 1: each row is judged against what's in its own way. A panel only beside where the SECOND
+// row above goes holds that row back, not the first: the first rides along, joined to the row below it,
+// and the second stays, its join to the first broken.
+static void rowByRow() {
+    const Row w;
+    const P u = JoinedTo(Facing(6, -80, 2, 0.8, 1.0, 0.5625), w.d, Rel::Above, Point::Left);
+    const P t = JoinedTo(Facing(7, -80, 2, 1.4, 0.8, 0.45), u, Rel::Above, Point::Centre);
+    // (beside T at its top, 0.15 m clear of U's row: not joined)
+    const P v = JoinedTo(Facing(9, -110, 2, 1.4, 0.533, 0.3), t, Rel::Right, Point::Top);
+    std::map<int, Join> joins = w.joins;
+    joins[6] = {3, Rel::Above, Point::Left}, joins[7] = {6, Rel::Above, Point::Centre};
+    double at[3];
+    CentreOf(w.c, at);
+    std::vector<P> room = w.with(Resize(w.a, 2.0, -1, 1));
+    room.insert(room.end(), {u, t, v});
+    const R r = Resized(room, joins, 2, 1, at, kHead);
+    check("a panel in the second row's way: the first row above still rides along, joined",
+          r.poses.count(6) && Holding(r, u, w.d) && !Has(r.stayed, 6) && !Has(r.changed, 6));
+    check("...the second stays, its join to the first broken", !r.poses.count(7) && Has(r.stayed, 7) && !JoinAfter(r, 7).on() && Has(r.changed, 7));
+    check("...the panel in its way doesn't move", !r.poses.count(9));
+}
+
+// A panel turned 50 degrees, 0.4 m behind the moved one's middle: 0.4 m apart there, but its near side
+// comes within a few centimetres of it elsewhere in where they overlap (Sol, #22 round 1): they collide.
+static void angled() {
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9);
+    P b = Facing(2, 0, 2.4, 0, 1.0, 0.5625);
+    const double t = 50 * M_PI / 180;
+    M turn = posemath::Identity<M>();
+    turn.m[0][0] = float(std::cos(t)), turn.m[0][2] = float(std::sin(t)), turn.m[2][0] = float(-std::sin(t)), turn.m[2][2] = float(std::cos(t));
+    b.pose = posemath::Mul(b.pose, turn);
+    check("turned, 0.4 m behind its middle, its near side close: they collide", Collide(a, b, kHead));
+    check("...turned the same but 1 m behind: they don't", !Collide(a, Along(b, 0, 0, -0.6), kHead));
+}
+
+// The mover's only neighbour hidden (Sol, #22 round 1): nothing slides, and the join is left to judge.
+static void onlyNeighbourHidden() {
+    const Row w;
+    double at[3];
+    CentreOf(w.c, at);
+    const P big = Resize(w.d, 1.6, -1, 1);
+    const std::map<int, Join> joins = {{3, {2, Rel::Right, Point::Centre}}};
+    const R r = Resized(std::vector<P>{w.c, big}, joins, 3, 1, at, kHead);   // (A hidden: not in the room)
+    check("its only neighbour hidden: nothing moves", r.ok && r.poses.empty());
+    check("...its join kept, left to judge once A's shown", JoinAfter(r, 3) == (Join{2, Rel::Right, Point::Centre}) && r.deferred.count(3));
+}
+
+// A few millimetres' resize (Sol, #22 round 1): the neighbour goes back corner to corner, not left
+// within the drop's looser tolerance.
+static void millimetres() {
+    const Row w;
+    const P big = Resize(w.a, 1.608, -1, 0);   // (8 mm wider, about its left edge's middle)
+    const R r = w.resized(big);
+    const P a2 = After(r, big), d2 = After(r, w.d);
+    check("8 mm wider: D back corner to corner on A's edge, within a millimetre", r.poses.count(3) && CornerGap(d2, -0.6, 0, a2, 0.804, 0) < 1e-3);
+}
+
 int main() {
     growRight();
     shrinkRight();
@@ -333,6 +390,10 @@ int main() {
     unjoined();
     hidden();
     overlap();
+    rowByRow();
+    angled();
+    onlyNeighbourHidden();
+    millimetres();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

@@ -5,11 +5,12 @@
 // edgesnap::Place), so where a panel changed size its neighbours slide away from the centre panel to stay
 // joined. A panel whose join still holds where it is stays exactly there (nothing re-faces the head).
 //   Rows go first: a row of side-by-side joins is placed whole before the rows above and below it, which
-// go outward from the centre row a row at a time. With `needRoom` (a resize), a row above or below, and the
-// rows past it, ride along only where their own row has room: moved, none of them may come to collide with
-// a panel it didn't collide with before (Collide: over it seen from the head, and near its depth there, not
-// a panel far behind or in front that only lines up with it). Where one would, that row and those past it
-// stay where they were, and their joins are judged like any others (Settle: those that don't hold break,
+// go outward from the centre row a row at a time. With `needRoom` (a resize), a row above or below rides
+// along only where it has room: moved, none of its panels may come to collide with a panel it didn't
+// collide with before (Collide: over it seen from the head, and near its depth somewhere there, not a panel
+// far behind or in front that only lines up with it). Each row is judged on its own, inner rows first:
+// where one would collide, that row and those past it stay where they were (the rows nearer the centre
+// row still go), and their joins are judged like any others (Settle: those that don't hold break,
 // as a drop's do: edgesnap.h). The resized panel's own rows always go.
 //   Settle then says which panels moved and which joins changed. Header only, no OpenVR, so its test runs
 // anywhere (screens/tests/joinslide-test.cpp).
@@ -72,32 +73,39 @@ bool Seen(const edgesnap::Panel<M> &p, const double head[3], const double fwd[3]
     }
     return true;
 }
-// Whether a and b overlap seen from the head, by more than `touch` (metres, at the nearer one's
-// distance) every way: the two corner outlines, each convex, overlap past `touch` along every one of
-// their edges' normals (separating axes). `ray`, if given: the way from the head through the middle of
-// where they overlap (of the two outlines' bounds' overlap).
+// Two panels seen from the head: a frame looking between them (fwd, right, up), each one's corner outline
+// on the plane square to fwd a metre out, and the nearer one's distance. False: no telling (over 150
+// degrees apart, straight above or below the head, a corner behind it).
+struct View {
+    double fwd[3], right[3], up[3];
+    double pa[4][2], pb[4][2];
+    double near = 0;
+};
 template <class M>
-bool Overlap(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double touch = kTouch, double ray[3] = nullptr) {
-    double da[3], db[3], fwd[3], right[3], up[3];
+bool Look(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], View *v) {
+    double da[3], db[3];
     for (int i = 0; i < 3; ++i) da[i] = a.pose.m[i][3] - head[i], db[i] = b.pose.m[i][3] - head[i];
     const double la = edgesnap::Len(da), lb = edgesnap::Len(db);
     if (la < 1e-6 || lb < 1e-6) return false;
-    for (int i = 0; i < 3; ++i) fwd[i] = da[i] / la + db[i] / lb;
-    const double lf = edgesnap::Len(fwd);
-    if (lf < 0.5) return false;   // (over 150 degrees apart: never)
-    for (double &v : fwd) v /= lf;
+    for (int i = 0; i < 3; ++i) v->fwd[i] = da[i] / la + db[i] / lb;
+    const double lf = edgesnap::Len(v->fwd);
+    if (lf < 0.5) return false;
+    for (double &x : v->fwd) x /= lf;
     const double worldUp[3] = {0, 1, 0};
-    edgesnap::Cross(fwd, worldUp, right);
-    const double lr = edgesnap::Len(right);
-    if (lr < 1e-6) return false;   // (straight above or below the head: no telling)
-    for (double &v : right) v /= lr;
-    edgesnap::Cross(right, fwd, up);
-    double pa[4][2], pb[4][2];
-    if (!Seen(a, head, fwd, right, up, pa) || !Seen(b, head, fwd, right, up, pb)) return false;
-    const double tol = touch / std::max(0.1, std::min(la, lb));
-    for (const auto *poly : {&pa, &pb})
+    edgesnap::Cross(v->fwd, worldUp, v->right);
+    const double lr = edgesnap::Len(v->right);
+    if (lr < 1e-6) return false;
+    for (double &x : v->right) x /= lr;
+    edgesnap::Cross(v->right, v->fwd, v->up);
+    v->near = std::min(la, lb);
+    return Seen(a, head, v->fwd, v->right, v->up, v->pa) && Seen(b, head, v->fwd, v->right, v->up, v->pb);
+}
+// Whether the two outlines overlap by more than `tol` (on the plane a metre out) along every one of their
+// edges' normals (separating axes: both are convex).
+inline bool Apart(const double pa[4][2], const double pb[4][2], double tol) {
+    for (const auto *poly : {pa, pb})
         for (int k = 0; k < 4; ++k) {
-            const double *p0 = (*poly)[k], *p1 = (*poly)[(k + 1) % 4];
+            const double *p0 = poly[k], *p1 = poly[(k + 1) % 4];
             double n[2] = {p0[1] - p1[1], p1[0] - p0[0]};
             const double ln = std::hypot(n[0], n[1]);
             if (ln < 1e-9) continue;
@@ -107,21 +115,29 @@ bool Overlap(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const dou
                 const double x = pa[q][0] * n[0] + pa[q][1] * n[1], y = pb[q][0] * n[0] + pb[q][1] * n[1];
                 amin = std::min(amin, x), amax = std::max(amax, x), bmin = std::min(bmin, y), bmax = std::max(bmax, y);
             }
-            if (std::min(amax, bmax) - std::max(amin, bmin) <= tol) return false;   // apart, or only touching, along it
+            if (std::min(amax, bmax) - std::max(amin, bmin) <= tol) return true;   // apart, or only touching, along it
         }
-    if (ray) {
-        double mid[2];
-        for (int x = 0; x < 2; ++x) {
-            double alo = 1e9, ahi = -1e9, blo = 1e9, bhi = -1e9;
-            for (int q = 0; q < 4; ++q)
-                alo = std::min(alo, pa[q][x]), ahi = std::max(ahi, pa[q][x]), blo = std::min(blo, pb[q][x]), bhi = std::max(bhi, pb[q][x]);
-            mid[x] = (std::max(alo, blo) + std::min(ahi, bhi)) / 2;
-        }
-        for (int i = 0; i < 3; ++i) ray[i] = fwd[i] + mid[0] * right[i] + mid[1] * up[i];
-        const double lr2 = edgesnap::Len(ray);
-        for (int i = 0; i < 3; ++i) ray[i] /= lr2;
+    return false;
+}
+// Whether point (x, y) is inside a convex outline (either way round).
+inline bool Inside(const double poly[4][2], double x, double y) {
+    int sign = 0;
+    for (int k = 0; k < 4; ++k) {
+        const double *p0 = poly[k], *p1 = poly[(k + 1) % 4];
+        const double c = (p1[0] - p0[0]) * (y - p0[1]) - (p1[1] - p0[1]) * (x - p0[0]);
+        const int s = c > 1e-12 ? 1 : c < -1e-12 ? -1 : 0;
+        if (s && sign && s != sign) return false;
+        if (s) sign = s;
     }
     return true;
+}
+
+// Whether a and b overlap seen from the head, by more than `touch` (metres, at the nearer one's
+// distance) every way.
+template <class M>
+bool Overlap(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double touch = kTouch) {
+    View v;
+    return Look(a, b, head, &v) && !Apart(v.pa, v.pb, touch / std::max(0.1, v.near));
 }
 
 // How far from the head, along `ray` (a unit direction), it meets panel p's surface: its plane, then
@@ -143,15 +159,37 @@ double DepthAlong(const edgesnap::Panel<M> &p, const double head[3], const doubl
     return t;
 }
 
-// Whether a and b collide: they overlap seen from the head (Overlap), and where they do their surfaces
-// are within `depth` of each other along the line from the head. One far behind the other only lines up
-// with it.
+// Whether a and b collide: they overlap seen from the head (Overlap), and somewhere in where they do their
+// surfaces are within `depth` of each other along the line from the head. The lines go through a grid
+// over the overlap (kGrid by kGrid over the outlines' shared bounds, those inside both), the nearest taken:
+// one line alone misses a panel turned so its near side comes close elsewhere (Sol, #22). One far behind
+// the other only lines up with it.
+constexpr int kGrid = 7;
 template <class M>
 bool Collide(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double depth = kDepth) {
-    double ray[3];
-    if (!Overlap(a, b, head, kTouch, ray)) return false;
-    const double ta = DepthAlong(a, head, ray), tb = DepthAlong(b, head, ray);
-    return ta > 0 && tb > 0 && std::fabs(ta - tb) <= depth;
+    View v;
+    if (!Look(a, b, head, &v) || Apart(v.pa, v.pb, kTouch / std::max(0.1, v.near))) return false;
+    double lo[2], hi[2];
+    for (int x = 0; x < 2; ++x) {
+        double alo = 1e9, ahi = -1e9, blo = 1e9, bhi = -1e9;
+        for (int q = 0; q < 4; ++q)
+            alo = std::min(alo, v.pa[q][x]), ahi = std::max(ahi, v.pa[q][x]), blo = std::min(blo, v.pb[q][x]), bhi = std::max(bhi, v.pb[q][x]);
+        lo[x] = std::max(alo, blo), hi[x] = std::min(ahi, bhi);
+    }
+    double nearest = 1e9;
+    for (int i = 0; i < kGrid; ++i)
+        for (int k = 0; k < kGrid; ++k) {
+            // (the grid's lines just inside the bounds' edges, so a corner's line is one)
+            const double x = lo[0] + (hi[0] - lo[0]) * (0.02 + 0.96 * i / (kGrid - 1)), y = lo[1] + (hi[1] - lo[1]) * (0.02 + 0.96 * k / (kGrid - 1));
+            if (!Inside(v.pa, x, y) || !Inside(v.pb, x, y)) continue;
+            double ray[3];
+            for (int j = 0; j < 3; ++j) ray[j] = v.fwd[j] + x * v.right[j] + y * v.up[j];
+            const double len = edgesnap::Len(ray);
+            for (double &r : ray) r /= len;
+            const double ta = DepthAlong(a, head, ray), tb = DepthAlong(b, head, ray);
+            if (ta > 0 && tb > 0) nearest = std::min(nearest, std::fabs(ta - tb));
+        }
+    return nearest <= depth;
 }
 
 struct Options {
@@ -249,20 +287,23 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
     };
     std::vector<bool> keep(parent.size(), false);   // never held back: a root's rows, the resized panel's
     for (size_t u = 0; u < parent.size(); ++u) keep[u] = parent[u] < 0 || (unitOf.count(o.mover) && within(o.mover, int(u)));
+    // each row against what's in its own way, inner rows first (a unit's parent is numbered before it): one
+    // with no room stays, with the rows past it; the rows nearer the centre row go on as they were (Sol, #22)
+    std::vector<bool> held(parent.size(), false);
     for (bool again = true; again;) {
         again = false;
         for (size_t u = 0; u < parent.size(); ++u) {
-            if (keep[u]) continue;
-            std::vector<size_t> mine, others;
+            if (keep[u] || held[u]) continue;
+            std::vector<size_t> own, others;
             bool moved = false;
             for (size_t k = 0; k < panels.size(); ++k) {
-                const bool in = within(panels[k].id, int(u));
-                (in ? mine : others).push_back(k);
+                const bool in = unitOf.count(panels[k].id) && unitOf[panels[k].id] == int(u);
+                (in ? own : others).push_back(k);
                 moved = moved || (in && !SamePose(panels[k].pose, was[panels[k].id]));
             }
             if (!moved) continue;
             bool fits = true;
-            for (size_t a : mine)
+            for (size_t a : own)
                 for (size_t b : others) {
                     if (!fits) break;
                     edgesnap::Panel<M> a0 = panels[a], b0 = panels[b];
@@ -270,9 +311,13 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
                     fits = !Collide(panels[a], panels[b], head) || Collide(a0, b0, head);
                 }
             if (fits) continue;
-            for (size_t a : mine)   // no room: it stays, and the rows past it
-                if (!SamePose(panels[a].pose, was[panels[a].id])) panels[a].pose = was[panels[a].id], stayed.push_back(panels[a].id);
-            again = true;
+            for (size_t k = 0; k < panels.size(); ++k)   // no room: it stays, and the rows past it
+                if (within(panels[k].id, int(u))) {
+                    const int id = panels[k].id;
+                    if (unitOf.count(id)) held[unitOf[id]] = true;
+                    if (!SamePose(panels[k].pose, was[id])) panels[k].pose = was[id], stayed.push_back(id);
+                }
+            again = true;   // (back where it was, it may be in another row's way)
         }
     }
     std::sort(stayed.begin(), stayed.end());

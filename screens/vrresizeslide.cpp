@@ -10,7 +10,9 @@
 // what it shows.
 //   Nothing slides while the resize goes on: the laser's point on the panel sets its size, and a panel
 // moving under it feeds back (DEE-336). Let go (ResizeLetGo), the slide runs on the next tick; the wheel's
-// once it has rested a moment (ResizeWheeled). A size that settles later (a floating window's answer, a PC
+// once it has rested a moment (ResizeWheeled). Only a size that changed slides: a press and let-go of the
+// handle, or a wheel back where it began, moves nothing (Sol, #22). A panel whose only joined neighbour is
+// hidden slides nothing, but that join is left to judge once it's shown (JudgeLater). A size that settles later (a floating window's answer, a PC
 // window's picture at its new size, a desktop screen's stretch given up) is watched until then, and slides
 // again if it changed. ft-layout hears the changed joins once a tick (KeepJoins), and the KDE layout follows
 // (ArrangeDesktopSoon). The centre panel is Screen 1 for now, as a swap's (CentrePanelAt, vrjoins.cpp, until #19).
@@ -32,21 +34,30 @@ using SnapPanel = edgesnap::Panel<Mat>;
 constexpr int64_t kQuietMs = 300;       // the wheel, or a size settling: no change this long, it slides
 constexpr int64_t kTailMs = 1500;       // after a slide, its size watched this long (a floating window's answer)
 constexpr int64_t kWatchMs = 35000;     // ...and never past this (a PC window's picture: up to 30 s)
+constexpr double kChanged = 0.001;      // metres: a size this far from the one its group was placed at changed
+
+struct Size {
+    double w = 0, h = 0;
+};
+bool Differs(const Size &a, const Size &b) { return std::fabs(a.w - b.w) > kChanged || std::fabs(a.h - b.h) > kChanged; }
+Size SizeOf(const Screen &s) { return {s.metres, s.heightMetres()}; }
 
 struct Watch {
-    double w = 0, h = 0;      // its size when last slid (or told)
-    int64_t dueMs = -1;       // slide at (-1: not due)
+    Size placed;              // the size its group was placed at (the resize's start, or the last slide)
+    Size seen;                // its size when last looked at
+    int64_t dueMs = -1;       // slide at, if the size differs from `placed` (-1: not due)
     int64_t lastMs = 0, startMs = 0;
 };
 std::map<int, Watch> g_watch;
+std::map<int, Size> g_began;   // a resize under way: its panel's size when it started
 
-// Shown and joined to a panel that is (one a hand has too: both of a grab between two are let go together).
-bool JoinedToShown(int index) {
+// Shown, and joined to any panel (one a hand has too: both of a grab between two are let go together; or
+// a hidden one: nothing slides then, but the join is left to judge when it's shown: Sol, #22).
+bool JoinedShown(int index) {
     const std::vector<SnapPanel> shown = SnapOthers(-1);
-    const std::map<int, size_t> at = joinslide::IndexOf(shown);
-    if (!at.count(index)) return false;
+    if (!joinslide::IndexOf(shown).count(index)) return false;
     for (const auto &[owner, j] : JoinsNow())
-        if ((owner == index && at.count(j.to)) || (j.to == index && at.count(owner))) return true;
+        if (owner == index || j.to == index) return true;
     return false;
 }
 
@@ -82,17 +93,27 @@ void Slide(int index, std::vector<int> *changed, bool *desktop) {
 }
 }  // namespace
 
+void ResizeBegan(const Screen &s, int index) { g_began[index] = SizeOf(s); }
+
 bool ResizeLetGo(Screen &s, int index) {
-    if (!JoinedToShown(index)) return false;
+    const auto b = g_began.find(index);
+    if (b == g_began.end()) return false;
+    const Size from = b->second;
+    g_began.erase(b);
+    // pressed and let go without a change of size: nothing (it would only turn to face the head again, and
+    // its neighbours with it, wherever the head has gone since: Sol, #22)
+    if (!Differs(SizeOf(s), from) || !JoinedShown(index)) return false;
     const int64_t now = NowMs();
-    g_watch[index] = {s.metres, s.heightMetres(), now, now, now};   // (the next tick: its drag's over everywhere then)
+    g_watch[index] = {from, SizeOf(s), now, now, now};   // (the next tick: its drag's over everywhere then)
     return true;
 }
 
 void ResizeWheeled(Screen &s, int index) {
-    if (!g_watch.count(index) && !JoinedToShown(index)) return;
+    const auto it = g_watch.find(index);
+    if (it == g_watch.end() && !JoinedShown(index)) return;
     const int64_t now = NowMs();
-    g_watch[index] = {s.metres, s.heightMetres(), now + kQuietMs, now, now};
+    const Size placed = it == g_watch.end() ? SizeOf(s) : it->second.placed;   // (before this step)
+    g_watch[index] = {placed, SizeOf(s), now + kQuietMs, now, now};
 }
 
 void UpdateResizeSlide() {
@@ -108,11 +129,11 @@ void UpdateResizeSlide() {
         }
         Screen &s = sit->second;
         Watch &w = it->second;
-        const double W = s.metres, H = s.heightMetres();
-        if (std::fabs(W - w.w) > 1e-3 || std::fabs(H - w.h) > 1e-3) w.w = W, w.h = H, w.dueMs = now + kQuietMs;   // settling: once it rests
+        const Size size = SizeOf(s);
+        if (Differs(size, w.seen)) w.seen = size, w.dueMs = now + kQuietMs;   // settling: once it rests
         if (w.dueMs >= 0 && now >= w.dueMs) {
             w.dueMs = -1, w.lastMs = now;
-            Slide(it->first, &changed, &desktop);
+            if (Differs(size, w.placed)) w.placed = size, Slide(it->first, &changed, &desktop);   // (back as it was: nothing)
         }
         const bool settling = s.stretchW > 0 || w.dueMs >= 0 || now - w.lastMs < kTailMs;
         it = settling && now - w.startMs < kWatchMs ? std::next(it) : g_watch.erase(it);
