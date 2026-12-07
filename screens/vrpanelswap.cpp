@@ -2,14 +2,18 @@
 // (the ones that snap: the laser drag, the hand pinch, the 3D mouse, Meta+A's carry) asks SwapHover from
 // SnapMove: over another panel's inner half the edge snap holds off, and after half a second there a swap
 // is armed and the target glows dim in the snap glow's colour (SNAP_GLOW_COLOR) over its whole face.
-// Leaving it, a two-hand turn or Alt's turn cancels it. Nothing turns or moves a panel while the hand has
-// it (DEE-336): the swap happens on the drop.
+// Leaving it, a two-hand turn or Alt's turn cancels it, and carry-all arms none. Nothing turns or moves a
+// panel while the hand has it (DEE-336): the swap happens on the drop, and only a drop: a throw, a push or
+// Tab's next panel in Meta+A's carry cancels it (SwapForget before FinishDrag).
 //   Dropped armed (FinishDrag: in the room, not onto a wrist, the head or a screen), the two swap: each
 // keeps its size and takes the other's place, snap point and joins; their joined neighbours are placed
-// again from the centre panel (Screen 1) outward, sliding where the sizes differ. The joins go to
+// again from the centre panel outward, sliding where the sizes differ. The centre panel is the PC's primary
+// monitor's panel, or Screen 1 (GLOSSARY.md); ft-screens doesn't know a PC's primary yet, so here it's
+// Screen 1 for every panel, a PC's included (to follow with #19). The joins go to
 // ft-layout in one run (KeepJoins), and the KDE layout follows (ArrangeDesktopSoon).
 
 #include "vrpanel.h"
+#include "vrcarry.h"
 #include "overlaytex.h"
 #include "panelswap.h"
 
@@ -24,13 +28,9 @@ namespace ftvr {
 namespace {
 using SnapPanel = edgesnap::Panel<Mat>;
 
-// A hand's move of one panel, while it lasts (SwapForget at its end): where it was when the hand took it,
-// and what it's over.
-struct SwapDrag {
-    Mat from{};
-    panelswap::Hover hover;
-};
-std::map<int, SwapDrag> g_drags;
+// A hand's move of one panel, while it lasts (SwapForget at its end, or the panel's gone): its drag's
+// generation (Screen::dragGen), where it was when the hand took it, and what it's over.
+std::map<int, panelswap::Held<Mat>> g_drags;
 
 bool HeadAt(double out[3]) {
     Mat head;
@@ -50,18 +50,14 @@ std::vector<SnapPanel> Swappable(int index) {
 }  // namespace
 
 bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw) {
-    if (s.drag != Drag::Move) return false;   // (a let-go's settle: SnapSettle, after the drop)
-    auto it = g_drags.find(index);
-    if (it == g_drags.end()) {
-        Mat p;   // (the first move: SetAbsolute hasn't moved it yet)
-        if (!ScreenPose(s, &p)) return false;
-        it = g_drags.emplace(index, SwapDrag{p, {}}).first;
-    }
+    Mat p;   // (this drag's first move: SetAbsolute hasn't moved it yet)
+    if (s.drag != Drag::Move || !ScreenPose(s, &p)) return false;   // (a let-go's settle: SnapSettle, after the drop)
+    panelswap::Hover &h = panelswap::Track(g_drags, index, s.dragGen, p).hover;
+    // not in carry-all: the panels follow the head, so where this one began is stale (review, #21)
     int over = -1;
     double head[3];
-    if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && s.dockOn < 0 && !TileAnchored(index) && HeadAt(head))
+    if (edgesnap::Snaps(how) && !CarryAllOn() && s.pinned == kNone && s.glueTo < 0 && s.dockOn < 0 && !TileAnchored(index) && HeadAt(head))
         over = panelswap::Over(SnapPanelAt(index, s, raw), Swappable(index), head);
-    panelswap::Hover &h = it->second.hover;
     const int64_t now = NowMs();
     const int was = panelswap::Armed(h, now);
     panelswap::Step(h, over, now);
@@ -107,7 +103,8 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     b->curve = FittedCurveAt(bt->second, d.from, head);
     const double bCurve = b->curve;
     panels.push_back(a);
-    // the centre panel: Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or not
+    // the centre panel: Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or
+    // not; a PC's panels too until ft-screens knows the PC's primary monitor (#19)
     double centreAt[3] = {eye[0], eye[1], eye[2]};
     const auto c = g_screens.find(0);
     Mat cp;

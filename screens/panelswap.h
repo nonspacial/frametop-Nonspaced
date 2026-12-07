@@ -8,7 +8,9 @@
 // (every join to or from one becomes the other's). The joined panels are then placed again from the
 // centre panel outward, each by its join (edgesnap::Place), so where the sizes differ its neighbours slide
 // away from the centre panel to stay joined; the centre panel goes where the other was, and the centre
-// point with it. A joined group without the centre panel goes by its panel nearest the centre point.
+// point with it. A joined group without the centre panel goes by its panel nearest the centre point. The
+// centre panel is the PC's primary monitor's panel, or Screen 1 (GLOSSARY.md): the caller says which
+// (vrpanelswap.cpp: Screen 1 for now, a PC's panels included, until ft-screens knows a PC's primary: #19).
 //   Over, Step and Swap are the rules; vrpanelswap.cpp hooks them into the hand's moves (vredgesnap.cpp's
 // SnapMove) and the drop (vr.cpp's FinishDrag), and draws the glow. Header only, no OpenVR, so its test
 // runs anywhere (screens/tests/panelswap-test.cpp).
@@ -71,6 +73,23 @@ inline void Step(Hover &h, int over, int64_t now) {
 }
 // Armed now: the target to swap with, or -1 (not armed, or no move for kGapMs: the hand's moves stopped).
 inline int Armed(const Hover &h, int64_t now) { return h.armed && h.target >= 0 && now - h.last <= kGapMs ? h.target : -1; }
+
+// One hand's move of one panel, as the hover tracks it: the drag's generation (each drag's its own: a new
+// drag, or a panel made again at the same index, never takes an old one's), where the panel was when the
+// hand took it, and what it's over.
+template <class M>
+struct Held {
+    uint64_t gen = 0;
+    M from{};
+    Hover hover;
+};
+// Panel `index`'s entry in `drags` for its drag `gen`: the one kept, or a new one from `now` (where it is).
+template <class M>
+Held<M> &Track(std::map<int, Held<M>> &drags, int index, uint64_t gen, const M &now) {
+    auto it = drags.find(index);
+    if (it == drags.end() || it->second.gen != gen) it = drags.insert_or_assign(index, Held<M>{gen, now, {}}).first;
+    return it->second;
+}
 
 template <class M>
 struct Swapped {
@@ -159,8 +178,8 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
         }
     }
     std::map<int, bool> moved;
-    for (const auto &p : panels)
-        if (!SamePose(p.pose, was[p.id])) out.poses[p.id] = p.pose, moved[p.id] = true;
+    for (const auto &p : panels)   // (the dropped one always: it's where the hand let it go, not at was[a])
+        if (p.id == a || !SamePose(p.pose, was[p.id])) out.poses[p.id] = p.pose, moved[p.id] = true;
     // joins that don't hold where they are now break
     for (auto it = out.joins.begin(); it != out.joins.end();) {
         const int owner = it->first;

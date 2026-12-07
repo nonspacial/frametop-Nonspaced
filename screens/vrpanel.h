@@ -230,6 +230,7 @@ struct Screen {
     // it has now and the KDE layout's snap point on the panel under it (the glow's).
     edgesnap::Join join, snapNow, kdeSpot;
     Mat snapRaw{};                // ...while snapNow is on: where the hand has it (a re-grab starts there: GripPose)
+    uint64_t dragGen = 0;         // each drag's own number (StartDrag, StartHandDrag): a swap's hover is one drag's (vrpanelswap.cpp)
     int carryMode = 0;
     double carryDist = 0, carryAt[3] = {};
     double carryEye[3] = {};      // the sphere's centre (no modifier): the eyes when the carry or this mode began
@@ -519,7 +520,8 @@ void KeepJoins(const std::vector<int> &changed);
 // vrpanelswap.cpp: swapping two panels (panelswap.h). SwapHover, from SnapMove on each hand's move: true
 // while the panel is over another's inner half (no edge snap then), arming a swap after half a second;
 // SwapArmed, the panel it would swap with now (-1: none). SwapTake as a move is let go (before EndDrag,
-// whose SwapForget forgets the drag's hover), and SwapDropped after it: the two swapped and their joined
+// whose SwapForget forgets the drag's hover; a throw or Tab's next panel calls it first: no swap), and
+// SwapDropped after it: the two swapped and their joined
 // neighbours placed again (false: no swap, dropped as it is). UpdateSwapGlow (from UpdateSnapGlow): the
 // target's dim glow.
 struct SwapDrop {

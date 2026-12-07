@@ -1895,6 +1895,7 @@ void BeginResizeFacing(Screen &s, const Mat &p) {
 }
 
 bool HandRay(uint32_t d);
+uint64_t g_dragGen = 0;   // the last drag's number (Screen::dragGen)
 void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
     if (mode == Drag::Resize && (s.glueTo >= 0 || s.sizeLocked)) return;   // (sized by what it's glued to, or its size locked: UpdateCorner)
     if (s.layoutHeld) return;   // (Move All Windows has it till it's let go: another laser on its corner or bar)
@@ -1912,6 +1913,7 @@ void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
     }
     s.drag = mode;
     s.dragDevice = dev;
+    s.dragGen = ++g_dragGen;
     if (mode == Drag::Resize) BeginResizeFacing(s, p);
     else s.resizeFacing = false;
     // A hand ray carrying it by the bar keeps it facing you (user, 2026-10-13: "the display should remain
@@ -3691,6 +3693,7 @@ void StartHandDrag(Screen &s, int side, handinput::Zone zone) {
     }
     s.drag = mode;
     s.dragDevice = kHandHolder[side];
+    s.dragGen = ++g_dragGen;
     if (mode == Drag::Resize) BeginResizeFacing(s, p);
     else s.resizeFacing = false;
     s.onWrist = kNone;
@@ -5699,8 +5702,10 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
     // settles, once, so one join is kept (Sol, #20)
     std::map<int, Mat> rewound;
     std::set<int> settled;
+    std::set<int> throwing;   // (thrown or pushed as it's let go: not a drop, so no swap)
     for (const handinput::Event &e : g_handInput.events())
         if (e.type == handinput::Event::Settle) rewound[e.panel] = e.to;
+        else if (e.type == handinput::Event::Throw) throwing.insert(e.panel);
     for (const handinput::Event &e : g_handInput.events()) {
         if (e.type == handinput::Event::Spin) {   // the lazy susan by hand: swept left, the panel on the right comes (next)
             char reply[96];
@@ -5803,6 +5808,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                         SnapRewound(s, e.panel, r->second);   // (where it settles, snapped there or not: the drop's)
                         settled.insert(e.panel);
                     }
+                    if (throwing.count(e.panel)) SwapForget(e.panel);
                     FinishDrag(s, e.panel);
                     letGo.insert(e.panel);
                 }
@@ -6591,6 +6597,7 @@ void ft_vr_screen_destroy(int index) {
     auto it = g_screens.find(index);
     if (it == g_screens.end()) return;
     if (g_cutterState == 1) g_cutter.DropPanel(index);
+    SwapForget(index);   // (a swap it was over: one made again at this index starts afresh)
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,

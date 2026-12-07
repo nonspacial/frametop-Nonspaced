@@ -257,6 +257,7 @@ static void CarryCycle(int step) {
     Screen &old = g_screens[ci], &s = g_screens[next];
     const vr::TrackedDeviceIndex_t dev = old.dragDevice;
     std::printf("screen %d: carry_toggle: %s to screen %d\n", ci + 1, step > 0 ? "Tab" : "Shift+Tab", next + 1);
+    SwapForget(ci);   // (going on to the next isn't a drop: no swap)
     FinishDrag(old, ci), ForgetIfPlacedFar(ci, old);
     Mat p;
     if (g_carryFollow.on && ScreenPose(old, &p)) g_carryFollow.rel[ci] = Mul(inv, p);

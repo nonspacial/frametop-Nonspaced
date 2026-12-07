@@ -218,6 +218,29 @@ static void stackedAndBroken() {
     check("a join of a panel not in the room to one swapped breaks", !JoinAfter(s, 9).on() && Changed(s, 9));
 }
 
+// The drag a hover belongs to (review, #21): a new drag, or a panel made again at the same index (a remote
+// display back), starts afresh from where it is now, never from an old drag's start.
+static void tracked() {
+    std::map<int, Held<M>> drags;
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9), there = Facing(1, 60, 2, 0, 1.6, 0.9);
+    Held<M> &first = Track(drags, 1, 7, a.pose);
+    for (int64_t t = 0; t <= 600; t += 100) Step(first.hover, 2, t);
+    check("a drag's start, kept through it", SamePose(Track(drags, 1, 7, there.pose).from, a.pose) && Armed(drags.at(1).hover, 600) == 2);
+    const Held<M> &next = Track(drags, 1, 8, there.pose);
+    check("the next drag of that index: from where it is now, nothing armed", SamePose(next.from, there.pose) && next.gen == 8 &&
+                                                                                    Armed(next.hover, 600) == -1);
+    check("...one entry per panel", drags.size() == 1);
+}
+
+// The dropped panel is always placed (review, #21): where it goes may be where its drag began.
+static void droppedPlaced() {
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9), b = Facing(2, 0, 2, 0, 1.0, 0.5625);   // (b where a began)
+    double c[3];
+    CentreAt(a, c);
+    const Swapped<M> r = Swap(std::vector<P>{a, b}, {}, 1, 2, 1, c, kHead);
+    check("dropped where it goes is where its drag began: placed all the same", r.ok && r.poses.count(1) && SamePose(r.poses.at(1), a.pose));
+}
+
 static void face() {
     const auto px = FaceTexture(32, 18, edgesnap::kCyan);
     const uint8_t *mid = &px[(9 * 32 + 16) * 4], *corner = &px[0];
@@ -233,6 +256,8 @@ int main() {
     inARow();
     centrePanel();
     stackedAndBroken();
+    tracked();
+    droppedPlaced();
     face();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
