@@ -124,6 +124,16 @@ check("a resend the socket had no room for: no busy loop on the RESEND it's past
       (s.due(t0 + 0.001), round(s.timeout(t0 + 0.001), 3)), (None, round(tm.RETRY - 0.001, 3)))
 check("...then again", s.due(t0 + tm.RETRY), "touch a")
 s.delivered(t0 + tm.RETRY)
+
+# A set ft-screens had no room for, and then what's wanted is what it has already (A touched, then
+# pressed: out): nothing is due, the retry is off, nothing waits (no zero wait, no queue held back).
+r = tm.TouchSet()
+r.touch({"a"}, 0.0)
+check("touch a due", r.due(tm.DEBOUNCE), "touch a")
+r.failed(tm.DEBOUNCE)
+r.press("a")
+check("A pressed: wanted is what was said (nothing): nothing due, even past RETRY",
+      (r.due(tm.DEBOUNCE + 2 * tm.RETRY), r.waiting(), r.timeout(tm.DEBOUNCE + 2 * tm.RETRY)), (None, False, 3600.0))
 s.touch(set(), 2.0)
 check("let go: at once", s.due(2.0), "touch")
 s.failed(2.0)

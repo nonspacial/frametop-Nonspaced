@@ -65,11 +65,13 @@ class TouchSet:
         """The datagram ft-screens should get now: on a change, and every RESEND while not empty. It
         counts as said only once delivered() says it went: until then it's due again."""
         self.tick(now)
-        if self.retry_at is not None and now < self.retry_at - 1e-6:
-            return None
         cur = self.current()
         if cur == self.sent and not (cur and self.sent_at is not None and now - self.sent_at >= RESEND - 1e-6):
-            self.due_set = None
+            # ft-screens has what's wanted already (a set that didn't go was taken back): nothing is
+            # due, and nothing waits for a retry
+            self.due_set = self.retry_at = None
+            return None
+        if self.retry_at is not None and now < self.retry_at - 1e-6:
             return None
         self.due_set = cur
         return " ".join(["touch", *(b for b in FACE if b in cur)])

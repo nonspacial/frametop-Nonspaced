@@ -2109,10 +2109,22 @@ def touch_modifiers():
     full.full = False
     time.sleep(0.2)
     check("touch: ...the cancel goes, then the action, in order", typed(), ["touch b", "key 30 1", "key 30 0"])
+    # A touched while the socket is full, then pressed: what's wanted (A out) is what ft-screens has, so
+    # no touch set goes, and the mapping doesn't wait for one.
+    touch()
+    sets()
+    full.full = True
+    touch("a")
+    to_relay("vrbtn right/a 1")
+    to_relay("vrbtn right/a 0")
+    time.sleep(0.1)
+    full.full = False
+    time.sleep(0.2)
+    check("touch: A's touch never delivered, A pressed: its mapping goes all the same", typed(), ["key 30 1", "key 30 0"])
     r.screens_sock = full.sock
-    touch("b")
+    touch("b")   # (A let go: B touched alone)
     touch("a", "b")
-    check("touch: let go and touched again: back", sets(), ["touch a b"])
+    check("touch: let go and touched again: back", sets(), ["touch b", "touch a b"])
     to_relay("vrtouch right a b press b")  # the reader saw B's click (a button that isn't mapped)
     time.sleep(0.05)
     check("touch: the reader saw B pressed: out too", sets(), ["touch a"])

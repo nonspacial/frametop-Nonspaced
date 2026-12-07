@@ -22,9 +22,9 @@
               go of it there when the laser goes elsewhere or the touch ends. The keyboard's Shift
               goes where typing goes. A key is down on a target while either holds it there
               (struct ft_holds). A remote display typing leaves lets go of the keys' keys there,
-              not the touch's, on a Moonlight stream (r1: blur keep); another backend (r2: a Mac,
-              a KWin window, a Together panel) lets go of every key, and the touch presses its own
-              again. A VR game shuts the touch out in ft-screens itself
+              not the touch's (r1: a Moonlight stream's "blur keep", or a KWin window's or a
+              Together panel's releases of the other keys alone); a Mac (r2) lets go of every key,
+              and the touch presses its own again. A VR game shuts the touch out in ft-screens itself
               (g_gameRunning), whatever a new relay thinks. A laser's click reaches its panel only
               after ft-screens has put the touch where the laser is (FT_TOUCH_SYNC).
               The seat's focus and its owed releases are left out here: the other kinds check them.
@@ -62,7 +62,7 @@ VARIABLES
   bareUp       \* the touch's key came up on its target some other way than the touch's (a bare Alt-up)
 
 Places == {"desktop", "r1", "r2"}
-Keeps == {"r1"}   \* the remote displays whose backend knows "blur keep" (ft_touch_blur_message)
+Keeps == {"r1"}   \* the remote displays that keep a touch's keys as typing leaves (ft_touch_blur)
 Sources == {"keys", "touch"}
 TVars == <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp>>
 vars == <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,

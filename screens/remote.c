@@ -39,7 +39,6 @@
 // $XDG_RUNTIME_DIR/frametop-remote-<N>.log.
 #define _GNU_SOURCE
 #include "remote.h"
-#include "touchmods.h"
 
 #include "child.h"
 
@@ -419,13 +418,14 @@ void ft_remote_focus(int index) {
     if (r) say(r, "focus");
 }
 
-bool ft_remote_blur(int index, const uint32_t *keep, unsigned n) {
+void ft_remote_blur(int index, const uint32_t *keep, unsigned n) {
     struct remote *r = find(index);
-    if (!r) return false;
-    char msg[200];
-    const bool kept = ft_touch_blur_message(r->app, keep, n, msg, sizeof msg);   // (which backends know "blur keep")
-    say(r, "%s", msg);
-    return kept;
+    if (!r) return;
+    char words[160] = "";
+    for (unsigned i = 0, at = 0; i < n && at < sizeof words - 12; ++i)
+        at += (unsigned)snprintf(words + at, sizeof words - at, " %u", keep[i]);
+    if (n) say(r, "blur keep%s", words);
+    else say(r, "blur");
 }
 
 void ft_remote_pad(int index, const char *msg) {

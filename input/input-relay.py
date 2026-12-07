@@ -2187,17 +2187,17 @@ class Relay:
         while a VR game runs."""
         self.touch.block(self.pause.paused or self.pause.game)
         msg = self.touch.due(now)
-        if msg is None:
-            return
-        try:
-            self.screens_sock.sendto(msg.encode(), SCREENS)
-        except BlockingIOError:
-            self.touch.failed(now)  # its socket is full: due again after touchmods.RETRY, a let-go included
-            return
-        except OSError:
-            pass  # ft-screens not running: nothing of theirs is down there
-        self.touch.delivered(now)
-        # The mapped buttons that waited behind it (a press's cancel), in order.
+        if msg is not None:
+            try:
+                self.screens_sock.sendto(msg.encode(), SCREENS)
+            except BlockingIOError:
+                self.touch.failed(now)  # its socket is full: due again after touchmods.RETRY, a let-go included
+                return
+            except OSError:
+                pass  # ft-screens not running: nothing of theirs is down there
+            self.touch.delivered(now)
+        # The mapped buttons that waited behind a touch set (a press's cancel), in order, once ft-screens
+        # has what's wanted: just sent, or had already (the set that didn't go was taken back).
         while self.touch_after and not self.touch.waiting():
             button, value = self.touch_after.pop(0)
             self.vr_action(button, value, now)

@@ -213,7 +213,7 @@ static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const str
 // keys:, Full Keyboard) and a touch. A key goes down on a target with the first to hold it there and
 // comes up with the last; a source's own press or release of it otherwise changes nothing there.
 enum { FT_BY_KEYS = 1, FT_BY_TOUCH = 2 };
-#define FT_HOLDS_MAX 32   // the eight modifiers on four targets
+#define FT_HOLDS_MAX 32   // the modifiers, and on a remote screen every key held there
 
 struct ft_hold { int target; uint32_t code; unsigned by; };
 struct ft_holds {
@@ -256,11 +256,28 @@ static inline bool ft_holds_by(const struct ft_holds *h, int target, uint32_t co
     return i >= 0 && (h->h[i].by & by);
 }
 
-// A source other than `by` holds some key on `target` (they're all modifiers).
+// One of the eight modifiers.
+static inline bool ft_touch_modifier(uint32_t code) {
+    static const uint32_t mods[] = {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,
+                                    KEY_LEFTALT,  KEY_RIGHTALT,  KEY_LEFTMETA,  KEY_RIGHTMETA};
+    for (unsigned i = 0; i < sizeof mods / sizeof *mods; ++i)
+        if (mods[i] == code) return true;
+    return false;
+}
+
+// A source other than `by` holds a modifier on `target`.
 static inline bool ft_holds_other_mods(const struct ft_holds *h, int target, unsigned by) {
     for (unsigned i = 0; i < h->n; ++i)
-        if (h->h[i].target == target && (h->h[i].by & ~by)) return true;
+        if (h->h[i].target == target && (h->h[i].by & ~by) && ft_touch_modifier(h->h[i].code)) return true;
     return false;
+}
+
+// The keys `by` alone holds on `target`, into out (FT_HOLDS_MAX of room): how many.
+static inline unsigned ft_holds_only(const struct ft_holds *h, int target, unsigned by, uint32_t *out) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < h->n; ++i)
+        if (h->h[i].target == target && h->h[i].by == by) out[n++] = h->h[i].code;
+    return n;
 }
 
 // Source `by` let go of everything on `target` (a remote display's typing blur: the keys'): what
@@ -293,26 +310,25 @@ static inline void ft_holds_clear(struct ft_holds *h) { h->n = 0; }
 // Alt on a target a touch holds Alt on sends nothing. A key that is sent there is input after the touch
 // modifiers down there: their release is no tap (ft_touch_input); one deduplicated away isn't.
 static inline bool ft_touch_route_key(struct ft_touch *t, struct ft_holds *h, int target, uint32_t code, int value) {
-    static const uint32_t mods[] = {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,
-                                    KEY_LEFTALT,  KEY_RIGHTALT,  KEY_LEFTMETA,  KEY_RIGHTMETA};
-    bool modifier = false;
-    for (unsigned i = 0; i < sizeof mods / sizeof *mods; ++i) modifier |= mods[i] == code;
-    if (modifier && !(value ? ft_holds_press(h, target, code, FT_BY_KEYS) : ft_holds_release(h, target, code, FT_BY_KEYS)))
+    // (every key on a remote screen, so a blur that keeps the touch's can let go of the rest: FT_BLUR_KEYS)
+    if ((target >= 0 || ft_touch_modifier(code)) &&
+        !(value ? ft_holds_press(h, target, code, FT_BY_KEYS) : ft_holds_release(h, target, code, FT_BY_KEYS)))
         return false;
     ft_touch_input(t, target);
     return true;
 }
 
-// The message for a remote display's backend as typing leaves it (app: its "display:...", "window:...",
-// "apple:...", "kwin:..." or "peer:..."), into out, with the n touch modifiers held there: true if the
-// backend keeps them (false: they come up there). ft-stream's Moonlight streams (display:, window:) know "blur keep 42 56" and let go of
-// every key but those; ft-appless (a Mac), KWin Window Stream and a Together panel know plain "blur",
-// which lets go of them too, and the touch presses them again.
-static inline bool ft_touch_blur_message(const char *app, const uint32_t *keep, unsigned n, char *out, int size) {
-    const bool keeps = strncmp(app, "apple:", 6) && strncmp(app, "kwin:", 5) && strncmp(app, "peer:", 5);
-    int at = snprintf(out, (size_t)size, keeps && n ? "blur keep" : "blur");
-    for (unsigned i = 0; keeps && i < n && at > 0 && at < size; ++i) at += snprintf(out + at, (size_t)(size - at), " %u", keep[i]);
-    return keeps;
+// What a remote display's backend gets as typing leaves it (app: its "display:...", "window:...",
+// "apple:...", "kwin:..." or "peer:..."), with n touch modifiers held there:
+//   FT_BLUR_PLAIN  "blur": every key there comes up. With none held there, or on a Mac (ft-appless),
+//                  where a bare Option tap opens nothing; the touch presses its own again.
+//   FT_BLUR_KEEP   "blur keep 42 56": ft-stream's Moonlight streams let go of every key but those.
+//   FT_BLUR_KEYS   no blur (KWin Window Stream and a Together panel know plain "blur" alone): only the
+//                  keys the relay's keys alone hold there come up (ft_holds_only), one by one.
+enum ft_blur { FT_BLUR_PLAIN, FT_BLUR_KEEP, FT_BLUR_KEYS };
+static inline enum ft_blur ft_touch_blur(const char *app, unsigned n) {
+    if (!n || !strncmp(app, "apple:", 6)) return FT_BLUR_PLAIN;
+    return !strncmp(app, "kwin:", 5) || !strncmp(app, "peer:", 5) ? FT_BLUR_KEYS : FT_BLUR_KEEP;
 }
 
 // What the right laser's event is to the touch modifiers. A click or a scroll has them where the laser

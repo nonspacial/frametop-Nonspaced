@@ -1324,18 +1324,31 @@ static const char *peer_command(struct server *s, const char *words) {
 // Typing leaves remote screen `index` (ft-stream's "blur"): every key the relay's keys hold there comes
 // up, but not a touch modifier's on a Moonlight stream, which the right laser may still hold there: it
 // comes up only the touch's way (the laser leaving, the gate closing, the thumb lifting), with its F24
-// guard. Other backends let go of every key (ft_touch_blur_message).
+// guard. A KWin window or a Together panel gets no blur then, only the other keys' releases; a Mac lets
+// go of every key (ft_touch_blur).
 static void touch_forget(struct server *s, int target) {
     for (unsigned i = 0; s->touch.on == target && i < s->touch.n; ++i) ft_vr_touch_key(s->touch.down[i].code, 0, FT_TOUCH_NONE);
     ft_touch_forget(&s->touch, target);
 }
 static void remote_blur(struct server *s, int index) {
-    uint32_t keep[FT_HOLDS_MAX];
-    if (ft_remote_blur(index, keep, ft_holds_codes(&s->holds, index, FT_BY_TOUCH, keep))) {
-        ft_holds_drop_by(&s->holds, index, FT_BY_KEYS);
-    } else {  // a backend that knows plain "blur" alone let go of them all: the touch presses its own again
-        touch_forget(s, index);
-        ft_holds_drop(&s->holds, index);
+    uint32_t keep[FT_HOLDS_MAX], only[FT_HOLDS_MAX];
+    const unsigned n = ft_holds_codes(&s->holds, index, FT_BY_TOUCH, keep);
+    const char *app = ft_remote_app(index);
+    switch (ft_touch_blur(app ? app : "", n)) {
+        case FT_BLUR_KEEP:   // ft-stream lets go of every key but the touch's
+            ft_remote_blur(index, keep, n);
+            ft_holds_drop_by(&s->holds, index, FT_BY_KEYS);
+            break;
+        case FT_BLUR_KEYS:   // no blur: only what the relay's keys alone hold there comes up
+            for (unsigned i = 0, m = ft_holds_only(&s->holds, index, FT_BY_KEYS, only); i < m; ++i)
+                ft_remote_key(index, only[i], false);
+            ft_holds_drop_by(&s->holds, index, FT_BY_KEYS);
+            break;
+        case FT_BLUR_PLAIN:  // every key comes up there (a Mac, or none of the touch's): it presses its own again
+            ft_remote_blur(index, NULL, 0);
+            touch_forget(s, index);
+            ft_holds_drop(&s->holds, index);
+            break;
     }
 }
 

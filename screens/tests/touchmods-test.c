@@ -254,17 +254,31 @@ int main(void) {
     // ...and one sent elsewhere isn't (typing on another target)
     assert(ft_touch_route_key(&t, &h, D, SH, 1) && ft_touch_route_key(&t, &h, D, SH, 0) && h.n == 0);
 
-    // Leaving typing on a remote display: only ft-stream's Moonlight streams keep a touch's keys
-    // ("blur keep"); a Mac (ft-appless), a KDE PC's window (KWin Window Stream) and a Together
-    // panel know plain "blur" alone, and let go of them (the touch presses them again).
-    char msg[64];
-    const uint32_t two[] = {SH, AL};
-    assert(ft_touch_blur_message("display:X", two, 2, msg, sizeof msg) && !strcmp(msg, "blur keep 42 56"));
-    assert(ft_touch_blur_message("window:0x1", two, 2, msg, sizeof msg) && !strcmp(msg, "blur keep 42 56"));
-    assert(!ft_touch_blur_message("apple:mac", two, 2, msg, sizeof msg) && !strcmp(msg, "blur"));
-    assert(!ft_touch_blur_message("kwin:{1}", two, 2, msg, sizeof msg) && !strcmp(msg, "blur"));
-    assert(!ft_touch_blur_message("peer:x", two, 2, msg, sizeof msg) && !strcmp(msg, "blur"));
-    assert(ft_touch_blur_message("display:X", two, 0, msg, sizeof msg) && !strcmp(msg, "blur"));
+    // Leaving typing on a remote display that a touch holds keys on: ft-stream's Moonlight streams keep
+    // them through "blur keep"; a KWin window (KWin Window Stream) and a Together panel know plain "blur"
+    // alone, so they get no blur, only the releases of the keys the relay's keys alone hold there; a Mac
+    // (ft-appless) gets plain "blur" (a bare Option tap opens nothing there). Holding nothing: "blur".
+    assert(ft_touch_blur("display:X", 2) == FT_BLUR_KEEP && ft_touch_blur("window:0x1", 1) == FT_BLUR_KEEP);
+    assert(ft_touch_blur("kwin:{1}", 1) == FT_BLUR_KEYS && ft_touch_blur("peer:x", 2) == FT_BLUR_KEYS);
+    assert(ft_touch_blur("apple:mac", 2) == FT_BLUR_PLAIN);
+    assert(ft_touch_blur("display:X", 0) == FT_BLUR_PLAIN && ft_touch_blur("kwin:{1}", 0) == FT_BLUR_PLAIN);
+    // ...and the keys the relay's keys alone hold there, every key on a remote screen (a letter too)
+    {
+        struct ft_holds g = {0};
+        struct ft_touch u;
+        ft_touch_init(&u);
+        assert(ft_touch_route_key(&u, &g, 101, KEY_A, 1));        // a letter, tracked on a remote screen
+        assert(ft_touch_route_key(&u, &g, 101, SH, 1));
+        ft_holds_press(&g, 101, SH, FT_BY_TOUCH);
+        ft_holds_press(&g, 101, AL, FT_BY_TOUCH);
+        uint32_t only[FT_HOLDS_MAX];
+        assert(ft_holds_only(&g, 101, FT_BY_KEYS, only) == 1 && only[0] == KEY_A);   // (Shift: the touch's too)
+        assert(!ft_holds_other_mods(&g, 102, FT_BY_TOUCH) && ft_holds_other_mods(&g, 101, FT_BY_TOUCH));
+        ft_holds_release(&g, 101, SH, FT_BY_KEYS);
+        assert(!ft_holds_other_mods(&g, 101, FT_BY_TOUCH));   // (a letter held there is no modifier)
+        // ...a desktop letter isn't tracked (KWin's seat keeps its own)
+        assert(ft_touch_route_key(&u, &g, D, KEY_B, 1) && !ft_holds_by(&g, D, KEY_B, FT_BY_KEYS));
+    }
 
     // The laser's own moves (onto a panel, off it, onto its popup) wait for the poll's end, so a leave
     // and an enter queued together don't let go and press again; a click or a scroll has the touch first.
