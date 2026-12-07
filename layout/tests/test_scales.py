@@ -64,7 +64,7 @@ class Scales(unittest.TestCase):
              patch.object(self.m, "load_layout", return_value=self.layout), \
              patch.object(self.m, "screens_socket", return_value=sock), \
              patch.object(self.m, "primary_screen", return_value=0), \
-             patch.object(self.m, "arrangement", return_value=[[0], [1]]), \
+             patch.object(self.m, "arrangement", return_value={0: (0, 0), 1: (1920, 0)}), \
              patch.object(self.m, "outputs", side_effect=outputs), \
              patch.object(self.m.subprocess, "run", side_effect=doctor), \
              patch.object(self.m.time, "sleep") as sleep:

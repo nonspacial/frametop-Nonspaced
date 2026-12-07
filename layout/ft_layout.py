@@ -244,6 +244,7 @@ import ft_store  # noqa: E402  (JSON files read and written safely)
 import ftipc  # noqa: E402  (questions to the datagram sockets)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import layout_geometry  # noqa: E402  (where the screens go, as pure math)
+import kde_layout  # noqa: E402  (the KDE layout from where the panels are, as pure math)
 import host_input  # noqa: E402  (a host's "input": which of its keyboard and mouse it lends)
 import ft_remotekeys  # noqa: E402  (a Mac display's kb_layout and keymap, for ft-appless)
 import ft_routes  # noqa: E402  (a remote display's own stream settings per route)
@@ -2218,37 +2219,24 @@ def outputs(env):
 KSCREEN_ROTATION = {1: "normal", 2: "left", 4: "inverted", 8: "right"}  # kscreen-doctor -j "rotation"
 
 
-def arrangement(count):
-    """The screens as you see them from where you are: columns left to right, each top to
-    bottom (0-based screen indices), for KWin's output positions. Screens pinned to a
-    wrist come last. None when there's nothing to go by (gamescope, no ft-screens)."""
+def arrangement(sizes, layout=None):
+    """KWin's output positions for the screens of logical `sizes` [(w, h)], by the KDE layout rule
+    (kde_layout.py) from where they are around you, centred on Screen 1 (the centre panel):
+    {0-based index: (x, y)}. Hidden screens and those pinned to a wrist are left out of it and go
+    after it, at its right end. None when there's nothing to go by (gamescope, no ft-screens)."""
     if backend() != "screens":
         return None
+    layout = layout or load_layout()
     try:
         sock = screens_socket()
-        f = sock.ask("head").split()
-        eye, heading = tuple(map(float, f[1:4])), float(f[4])
-        gets = [parse_get(sock.ask(f"get {i + 1}")) for i in range(count)]
+        eye = tuple(map(float, sock.ask("head").split()[1:4]))
+        gets = [parse_get(sock.ask(f"get {i + 1}")) for i in range(len(sizes))]
     except (RuntimeError, ValueError, IndexError):
         return None
-    seen, pinned = [], []
-    for i, g in enumerate(gets):
-        if g["hand"] != "none":
-            pinned.append(i)
-            continue
-        rel = turn_yaw(tuple(c - e for c, e in zip(g["center"], eye)), -heading)
-        yaw, pitch = yaw_pitch(rel)
-        half = math.degrees(math.atan2(g["metres"] / 2, max(0.1, math.sqrt(dot(rel, rel)))))
-        seen.append({"i": i, "x": -yaw, "pitch": pitch, "half": half})  # x grows to the right
-    seen.sort(key=lambda b: b["x"])
-    columns = []
-    for b in seen:
-        # One above the other: centres closer sideways than half the narrower screen.
-        if columns and abs(b["x"] - columns[-1][-1]["x"]) < min(b["half"], columns[-1][-1]["half"]):
-            columns[-1].append(b)
-        else:
-            columns.append([b])
-    return [[b["i"] for b in sorted(c, key=lambda b: -b["pitch"])] for c in columns] + [[i] for i in pinned]
+    monitors = [{"name": i, "size": sizes[i], "panel": g if g["hand"] == "none" else None,
+                 "hidden": bool(screen_entry(layout, i).get("hidden"))} for i, g in enumerate(gets)]
+    got = kde_layout.arrange(monitors, eye, 0)
+    return kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
 
 
 def send_layout_scales(layout, count):
@@ -2316,8 +2304,8 @@ def apply_scales():
             args.append(f"output.{p['id']}.priority.1")
     if args:
         subprocess.run(["kscreen-doctor", *args], capture_output=True, env=env, timeout=20)
-    # Laid out as you see the screens around you (arrangement), centred on one line, so
-    # the pointer and dragged windows cross to the screen you see next to this one.
+    # Laid out as you see the screens around you (arrangement: the KDE layout rule), so the
+    # pointer and dragged windows cross to the screen you see next to this one.
     outs = outputs(env)
     # KWin's scale isn't read back for ft-screens. From 6.6 kscreen-doctor shows a nested
     # output's stored scale setting, 1 whatever its scale is, and ft-screens would give KWin
@@ -2332,23 +2320,19 @@ def apply_scales():
         # (rounded up, as KWin does: logical_size)
         sizes.append((math.ceil(w / s - 1e-6), math.ceil(h / s - 1e-6)) if w and h else logical_size(o))
     if len(sizes) == len(outs) and outs:
-        columns = arrangement(len(outs))
-        if not columns or sorted(i for c in columns for i in c) != list(range(len(outs))):
-            # Nothing to go by (no head pose with the headset off, say): keep KWin's order.
-            columns = [[i] for i in sorted(range(len(outs)), key=lambda i: (outs[i].get("pos", {}).get("x", 0),
-                                                                            outs[i].get("pos", {}).get("y", 0)))]
-        widths = [max(sizes[i][0] for i in c) for c in columns]
-        heights = [sum(sizes[i][1] for i in c) for c in columns]
-        tallest, x, moves = max(heights), 0, []
-        for c, cw, ch in zip(columns, widths, heights):
-            y = (tallest - ch) // 2
-            for i in c:
-                want = (x + (cw - sizes[i][0]) // 2, y)
-                y += sizes[i][1]
-                o = outs[i]
-                if (o.get("pos", {}).get("x"), o.get("pos", {}).get("y")) != want:
-                    moves.append(f"output.{o['id']}.position.{want[0]},{want[1]}")
-            x += cw
+        want = arrangement(sizes, layout)
+        if not want or sorted(want) != list(range(len(outs))):
+            # Nothing to go by (no head pose with the headset off, say): keep KWin's order, in
+            # one row, each centred on the tallest.
+            tallest, x, want = max(h for _, h in sizes), 0, {}
+            for i in sorted(range(len(outs)), key=lambda i: (outs[i].get("pos", {}).get("x", 0),
+                                                            outs[i].get("pos", {}).get("y", 0))):
+                want[i] = (x, (tallest - sizes[i][1]) // 2)
+                x += sizes[i][0]
+        moves = []
+        for i, o in enumerate(outs):
+            if (o.get("pos", {}).get("x"), o.get("pos", {}).get("y")) != tuple(want[i]):
+                moves.append(f"output.{o['id']}.position.{want[i][0]},{want[i][1]}")
         if moves:
             subprocess.run(["kscreen-doctor", *moves], capture_output=True, env=env, timeout=20)
             args += moves

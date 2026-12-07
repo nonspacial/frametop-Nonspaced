@@ -1,0 +1,404 @@
+"""The KDE layout rule (layout/kde_layout.py; issue #5, "The rule from VR placement to KDE layout"):
+every case decided there, on made-up panels round an eye at the origin, and the Frame's own desktop
+laid out by it (ft_layout.apply_scales, with ft-screens and kscreen-doctor faked).
+
+  python3 layout/tests/test_kde_layout.py
+"""
+import importlib.util
+import math
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import kde_layout  # noqa: E402
+
+EYE = (0.0, 1.2, 0.0)
+
+
+def panel(across, height, w, h, d=2.0, hand="none"):
+    """ft-screens' "get" for a flat panel facing the eye: its centre `across` degrees right of
+    straight ahead (-Z), `height` metres above the eye, `d` metres away, w x h metres."""
+    a = math.radians(across)
+    return {"center": (EYE[0] + d * math.sin(a), EYE[1] + height, EYE[2] - d * math.cos(a)),
+            "x": (math.cos(a), 0.0, math.sin(a)), "y": (0.0, 1.0, 0.0), "z": (-math.sin(a), 0.0, math.cos(a)),
+            "metres": w, "height": h, "curve": 0.0, "hand": hand}
+
+
+def span(w, d=2.0):
+    """A panel's width across the wall, in degrees."""
+    return 2 * math.degrees(math.atan(w / 2 / d))
+
+
+def monitor(name, size, p, hidden=False):
+    return {"name": name, "size": size, "panel": p, "hidden": hidden}
+
+
+def rects(result, monitors):
+    sizes = {m["name"]: m["size"] for m in monitors}
+    return {n: (x, y, *sizes[n]) for n, (x, y) in result["positions"].items()}
+
+
+def touching(a, b):
+    """Sharing a stretch of edge (not only a corner), as KWin's direction moves need."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    across = min(ax + aw, bx + bw) - max(ax, bx)
+    up = min(ay + ah, by + bh) - max(ay, by)
+    return (across > 0 and (ay + ah == by or by + bh == ay)) or (up > 0 and (ax + aw == bx or bx + bw == ax))
+
+
+class Layouts(unittest.TestCase):
+    def check(self, result, monitors):
+        """No two monitors overlap, every shown one touches the rest (no gaps), top left at 0,0."""
+        r = rects(result, monitors)
+        names = sorted(r)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                ra, rb = r[a], r[b]
+                self.assertFalse(ra[0] < rb[0] + rb[2] and rb[0] < ra[0] + ra[2] and
+                                 ra[1] < rb[1] + rb[3] and rb[1] < ra[1] + ra[3], f"{a} overlaps {b}: {r}")
+        if names:
+            seen, todo = {names[0]}, [names[0]]
+            while todo:
+                a = todo.pop()
+                for b in names:
+                    if b not in seen and touching(r[a], r[b]):
+                        seen.add(b)
+                        todo.append(b)
+            self.assertEqual(seen, set(names), f"a gap: {r}")
+            self.assertEqual(min(v[0] for v in r.values()), 0)
+            self.assertEqual(min(v[1] for v in r.values()), 0)
+        return r
+
+    def arrange(self, monitors, centre, snaps=None):
+        result = kde_layout.arrange(monitors, EYE, centre, snaps)
+        return result, self.check(result, monitors)
+
+
+class PcSetup(Layouts):
+    """The user's PC (issue #15's measurements): DP-2 1920x1080 at scale 1 and HDMI-A-1 3072x1728
+    logical, the primary, as real monitors; two virtual monitors of 2259x1271 logical (3840x2160 at
+    1.7). Three in a row and one above the middle."""
+
+    def monitors(self, above_height=0.95, above_across=0.0, right_d=2.0):
+        return [monitor("DP-2", (1920, 1080), panel(-37.5, 0.0, 0.96, 0.54)),
+                monitor("HDMI-A-1", (3072, 1728), panel(0.0, 0.0, 1.536, 0.864)),
+                monitor("Virtual-1", (2259, 1271), panel(36.0, 0.0, 1.13, 0.636, d=right_d)),
+                monitor("Virtual-2", (2259, 1271), panel(above_across, above_height, 1.13, 0.636))]
+
+    def test_three_in_a_row_and_one_above_the_middle(self):
+        result, r = self.arrange(self.monitors(), "HDMI-A-1")
+        # The row centred on each other (centres level in VR); the one above centred on the middle.
+        self.assertEqual(result["positions"], {"DP-2": (0, 1595), "HDMI-A-1": (1920, 1271),
+                                               "Virtual-1": (4992, 1499), "Virtual-2": (2326, 0)})
+        self.assertEqual(result["primary"], "HDMI-A-1")
+        self.assertEqual(result["off"], [])
+        self.assertEqual(result["snaps"]["Virtual-2"], ("above", "HDMI-A-1", "centre"))
+        self.assertEqual(result["snaps"]["DP-2"], ("beside", "HDMI-A-1", "centre"))
+        # KWin's Up from the middle reaches it: it overlaps the middle across, sitting on its top.
+        v2, mid = r["Virtual-2"], r["HDMI-A-1"]
+        self.assertEqual(v2[1] + v2[3], mid[1])
+        self.assertGreater(min(v2[0] + v2[2], mid[0] + mid[2]) - max(v2[0], mid[0]), 0)
+
+    def test_six_metres_up_is_still_on_the_middle(self):
+        result, _ = self.arrange(self.monitors(above_height=6.0), "HDMI-A-1")
+        self.assertEqual(result["positions"]["Virtual-2"], (2326, 0))
+
+    def test_distance_and_gaps_are_ignored(self):
+        """A panel 5 m away with a gap before it still touches its neighbour."""
+        result, r = self.arrange(self.monitors(right_d=5.0), "HDMI-A-1")
+        self.assertEqual(r["Virtual-1"][0], r["HDMI-A-1"][0] + 3072)
+
+    def test_virtual_monitors_take_their_logical_size(self):
+        """The next monitor starts at the logical edge: 2259 on, not 3840 (no 1581 gap)."""
+        ms = self.monitors()
+        ms.append(monitor("Virtual-3", (2259, 1271), panel(70.0, 0.0, 1.13, 0.636)))
+        _, r = self.arrange(ms, "HDMI-A-1")
+        self.assertEqual(r["Virtual-3"][0] - r["Virtual-1"][0], 2259)
+
+    def test_real_monitor_without_a_panel_is_off(self):
+        ms = self.monitors()
+        ms[0]["panel"] = None
+        result, r = self.arrange(ms, "HDMI-A-1")
+        self.assertEqual(result["off"], ["DP-2"])
+        self.assertNotIn("DP-2", r)
+        self.assertEqual(r["HDMI-A-1"][0], 0)
+
+
+class Rows(Layouts):
+    """Rows by vertical overlap, an eighth of the shorter panel's height each way."""
+
+    def pair(self, overlap):
+        """M straight ahead, 1 m tall; R beside it, as tall, overlapping its height by `overlap`."""
+        return [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 1.0)),
+                monitor("R", (1920, 1080), panel(span(1.6) / 2 + span(1.6) / 2 + 1, 1.0 - overlap, 1.6, 1.0))]
+
+    def test_overlapping_an_eighth_or_more_is_the_same_row(self):
+        result, r = self.arrange(self.pair(0.2), "M")
+        self.assertEqual(result["snaps"]["R"][:2], ("beside", "M"))
+        self.assertEqual(r["R"][:2], (1920, 0))
+
+    def test_under_an_eighth_is_above_past_the_end(self):
+        """In the dead zone it's above, and past the end of the row: flush with the end monitor's
+        outer edge, fully above it."""
+        result, r = self.arrange(self.pair(0.1), "M")
+        self.assertEqual(result["snaps"]["R"], ("above", "M", "right"))
+        self.assertEqual(r["R"][:2], (0, 0))
+        self.assertEqual(r["M"][:2], (0, 1080))
+
+    def test_side_snap_points(self):
+        """Beside: the neighbour's top edge, centre or bottom edge, whichever is nearest in VR."""
+        for height, point, y in ((0.2, "top", 0), (0.0, "centre", 270), (-0.2, "bottom", 540)):
+            with self.subTest(point):   # (M 0.9 m tall round 0, R 0.45 m: top-aligned at 0.225)
+                ms = [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+                      monitor("R", (1920, 540), panel(span(1.6) + 2, height, 1.6, 0.45))]
+                result, r = self.arrange(ms, "M")
+                self.assertEqual(result["snaps"]["R"], ("beside", "M", point))
+                self.assertEqual(r["R"][1] - r["M"][1], y)
+
+    def test_a_given_snap_point_wins(self):
+        ms = [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("R", (1920, 540), panel(span(1.6) + 2, 0.0, 1.6, 0.45))]
+        result, r = self.arrange(ms, "M", snaps={"R": "bottom"})
+        self.assertEqual(result["snaps"]["R"], ("beside", "M", "bottom"))
+        self.assertEqual(r["R"][1] - r["M"][1], 540)
+
+    def test_gaps_in_a_row_close(self):
+        ms = [monitor("L", (1920, 1080), panel(-60.0, 0.0, 1.6, 0.9)),
+              monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("R", (2560, 1440), panel(80.0, 0.0, 1.6, 0.9, d=4.0))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual([r[n][0] for n in "LMR"], [0, 1920, 3840])
+
+    def test_a_long_row_chains_out_from_the_centre(self):
+        """Each panel joins the row by the one before it, not by the centre panel: a sagging row."""
+        ms = [monitor(f"S{k}", (1920, 1080), panel(k * 45.0, -0.3 * k, 1.6, 0.9)) for k in range(4)]
+        result, r = self.arrange(ms, "S0")
+        self.assertEqual([r[f"S{k}"][0] for k in range(4)], [0, 1920, 3840, 5760])
+        self.assertEqual(result["snaps"]["S3"], ("beside", "S2", "centre"))
+
+
+class AboveAndBelow(Layouts):
+    """L, M and R in a row, 1.6 m wide each with a 0.1 m gap; a panel P above or below."""
+
+    W = span(1.6)
+
+    def row(self, p, size=(1920, 1080)):
+        step = self.W + span(0.1)
+        return [monitor("L", (1920, 1080), panel(-step, 0.0, 1.6, 0.9)),
+                monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+                monitor("R", (1920, 1080), panel(step, 0.0, 1.6, 0.9)),
+                monitor("P", size, p)]
+
+    def at(self, left_edge, w=1.2, height=1.0, size=(1440, 810)):
+        """P with its left edge `left_edge` degrees right of M's left edge."""
+        a = -self.W / 2 + left_edge + span(w) / 2
+        return self.row(panel(a, height, w, 0.675), size)
+
+    def test_nearest_of_left_edge_centre_and_right_edge(self):
+        for left_edge, point, x in ((0.5, "left", 1920), (self.W / 2 - span(1.2) / 2, "centre", 1920 + 240),
+                                    (self.W - span(1.2) - 0.5, "right", 1920 + 480)):
+            with self.subTest(point):
+                result, r = self.arrange(self.at(left_edge), "M")
+                self.assertEqual(result["snaps"]["P"], ("above", "M", point))
+                self.assertEqual(r["P"][:2], (x, 0))
+                self.assertEqual(r["M"][1], 810)
+
+    def test_overlapping_two_goes_on_the_one_overlapped_more_in_their_shared_corner(self):
+        """A wide P (2.4 m) over L and M. Where it overlaps M more, it goes above M, flush with M's
+        left edge (L and M's corner), though M's right edge is nearer; where it overlaps L more,
+        above L, flush with L's right edge, though L's left edge is nearer."""
+        wide = span(2.4)
+        for left, on, point in ((-20.0, "M", "left"), (-span(0.1) - wide + 17.0, "L", "right")):
+            with self.subTest(on):
+                p = panel(-self.W / 2 + left + wide / 2, 1.5, 2.4, 1.35)
+                result, r = self.arrange(self.row(p, (2880, 1620)), "M")
+                self.assertEqual(result["snaps"]["P"], ("above", on, point))
+                edge = r["M"][0] if on == "M" else r["L"][0] + 1920
+                self.assertEqual(r["P"][0] if on == "M" else r["P"][0] + 2880, edge)
+
+    def test_under_an_eighth_of_the_narrower_width_does_not_count(self):
+        """A wide P (2 m) mostly over R and over M by 4 degrees, under an eighth of R's width: M's
+        sliver doesn't count, so P is on R alone, at R's nearest snap point (its centre), not
+        pushed into M and R's corner as it would be over both."""
+        left = self.W - 4.0
+        result, r = self.arrange(self.row(panel(-self.W / 2 + left + span(2.0) / 2, 1.0, 2.0, 1.125), (2400, 1350)), "M")
+        self.assertEqual(result["snaps"]["P"], ("above", "R", "centre"))
+        self.assertEqual(r["P"][0], r["R"][0] - 240)
+
+    def test_past_the_end_goes_flush_with_the_outer_edge(self):
+        step = self.W + span(0.1)
+        for across, end, point in ((2 * step, "R", "right"), (-2 * step, "L", "left")):
+            with self.subTest(across):
+                result, r = self.arrange(self.row(panel(across, 1.0, 1.2, 0.675), (1440, 810)), "M")
+                self.assertEqual(result["snaps"]["P"], ("above", end, point))
+                t = r[end]
+                self.assertEqual(r["P"][0] + (1440 if point == "right" else 0), t[0] + (1920 if point == "right" else 0))
+                self.assertEqual(r["P"][1] + 810, t[1])
+
+    def test_a_sliver_over_the_end_monitor_is_past_the_end(self):
+        """A wide P over R's outer edge by 4 degrees (under an eighth of R's width) is past the end:
+        flush with R's outer edge, fully above it, though R's left edge would be its nearest."""
+        right_edge = self.W / 2 + span(0.1) + self.W   # R's outer edge, from straight ahead
+        result, r = self.arrange(self.row(panel(right_edge - 4.0 + span(2.4) / 2, 1.5, 2.4, 1.35), (2880, 1620)), "M")
+        self.assertEqual(result["snaps"]["P"], ("above", "R", "right"))
+        self.assertEqual(r["P"][0] + 2880, r["R"][0] + 1920)
+        self.assertEqual(r["P"][1] + 1620, r["R"][1])
+
+    def test_below_mirrors_above(self):
+        result, r = self.arrange(self.at(self.W / 2 - span(1.2) / 2, height=-1.0), "M")
+        self.assertEqual(result["snaps"]["P"], ("below", "M", "centre"))
+        self.assertEqual(r["P"][:2], (1920 + 240, 1080))
+
+    def test_several_on_one_monitor_are_a_row_that_snaps_as_one(self):
+        """Two small panels over M side by side: a row of their own, centred on M as one (each on
+        its own would go to M's left and right edges)."""
+        ms = self.row(None)[:3]
+        ms += [monitor("P", (720, 405), panel(-span(0.5) / 2 - 0.5, 1.0, 0.5, 0.28)),
+               monitor("Q", (720, 405), panel(span(0.5) / 2 + 0.5, 1.0, 0.5, 0.28))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual(r["P"][:2], (1920 + 240, 0))
+        self.assertEqual(r["Q"][:2], (1920 + 960, 0))
+        self.assertEqual(result["snaps"]["P"], ("above", "M", "centre"))
+        self.assertEqual(result["snaps"]["Q"], ("beside", "P", "centre"))
+
+    def test_a_row_further_up_stands_on_the_one_before(self):
+        ms = self.at(self.W / 2 - span(1.2) / 2)
+        ms.append(monitor("T", (1440, 810), panel(0.0, 2.0, 1.2, 0.675)))
+        result, r = self.arrange(ms, "M")
+        self.assertEqual(result["snaps"]["T"], ("above", "P", "centre"))
+        self.assertEqual(r["T"][1] + 810, r["P"][1])
+
+    def test_a_given_snap_point_wins(self):
+        result, r = self.arrange(self.at(0.5), "M", snaps={"P": "right"})
+        self.assertEqual(result["snaps"]["P"], ("above", "M", "right"))
+        self.assertEqual(r["P"][0], 1920 + 480)
+
+
+class Seam(Layouts):
+    def test_the_seam_is_behind_the_centre_panel_whichever_way_it_faces(self):
+        """Turning everything round you (a reset facing another way) changes nothing, and a panel
+        just past half a turn to the right of the centre panel is at the left end."""
+        base = [("C", 0.0), ("R", 40.0), ("L", -40.0), ("BR", 178.0 - span(1.6) / 2), ("BL", -178.0 + span(1.6) / 2)]
+        results = []
+        for turn in (0.0, 130.0, -100.0):
+            ms = [monitor(n, (1920, 1080), panel(a + turn, 0.0, 1.6, 0.9)) for n, a in base]
+            result, r = self.arrange(ms, "C")
+            results.append(result["positions"])
+            self.assertEqual(sorted(r, key=lambda n: r[n][0]), ["BL", "L", "C", "R", "BR"])
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], results[2])
+
+
+class Hidden(Layouts):
+    def row(self, hide):
+        return [monitor(n, (1920, 1080), panel(a, 0.0, 1.6, 0.9), hidden=n in hide)
+                for n, a in (("L", -45.0), ("C", 0.0), ("R", 45.0))]
+
+    def test_a_hidden_panel_is_off_and_the_row_closes_up(self):
+        result, r = self.arrange(self.row({"L"}) + [monitor("X", (1920, 1080), None)], "C")
+        self.assertEqual(result["off"], ["L", "X"])
+        self.assertEqual(result["positions"], {"C": (0, 0), "R": (1920, 0)})
+
+    def test_hiding_the_centre_panel(self):
+        """The nearest shown panel takes its place as the primary, and the sides close in."""
+        result, r = self.arrange(self.row({"C"}), "C")
+        self.assertEqual(result["off"], ["C"])
+        self.assertEqual(result["positions"], {"L": (0, 0), "R": (1920, 0)})
+        self.assertIn(result["primary"], ("L", "R"))
+
+    def test_nothing_shown(self):
+        result = kde_layout.arrange(self.row({"L", "C", "R"}), EYE, "C")
+        self.assertEqual((result["positions"], result["primary"]), ({}, None))
+
+    def test_parked_after_the_layout(self):
+        sizes = {"A": (1920, 1080), "B": (960, 540), "H": (1280, 720), "W": (800, 600)}
+        got = kde_layout.parked({"A": (0, 540), "B": (480, 0)}, sizes, ["H", "W"])
+        self.assertEqual(got, {"A": (0, 540), "B": (480, 0), "H": (1920, 540), "W": (3200, 540)})
+        self.assertEqual(kde_layout.parked({}, sizes, ["W"]), {"W": (0, 0)})
+
+
+def load_layout_module(tmp):
+    spec = importlib.util.spec_from_file_location("kde_layout_layout", HERE / "ft_layout.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.CONF_PATH = str(tmp / "frametop.conf")  # none: the screens backend
+    module.LAYOUT_PATH = str(tmp / "layout.json")
+    module.log = lambda *a: None
+    return module
+
+
+class FakeScreens:
+    """ft-screens' socket: "head" and "get N" for made-up panels."""
+
+    def __init__(self, panels):
+        self.panels = panels
+
+    def ask(self, text):
+        if text == "head":
+            return f"ok {EYE[0]} {EYE[1]} {EYE[2]} 25.0"
+        p = self.panels[int(text.split()[1]) - 1]
+        nums = [*p["center"], *p["x"], *p["y"], *p["z"], p["metres"], p["height"], p["curve"]]
+        return "ok " + " ".join(f"{v:.6f}" for v in nums) + f" {p['hand']}"
+
+
+class FrameDesktop(unittest.TestCase):
+    """The Frame's own desktop: WL-0 (Screen 1) is the centre panel; one screen above it, one to
+    its right, one hidden and one pinned to a wrist, which go after the layout."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.m = load_layout_module(pathlib.Path(self.tmp.name))
+        self.layout = {"screens": [{"size": [1920, 1080], "metres": 1.6}, {"size": [1920, 1080], "metres": 1.6},
+                                   {"size": [2560, 1440], "metres": 1.6, "scale": 2},
+                                   {"size": [1920, 1080], "metres": 1.6, "hidden": True},
+                                   {"size": [1920, 1080], "metres": 1.6}]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_apply(self, panels):
+        outs = [{"id": i + 1, "name": f"WL-{i}", "enabled": True, "scale": 1, "priority": 1 if i == 0 else 2,
+                 "size": {"width": w, "height": h}, "pos": {"x": -1, "y": -1}}
+                for i, (w, h) in enumerate((1920, 1080) if s.get("size") is None else s["size"]
+                                           for s in self.layout["screens"])]
+        calls = []
+        with patch.object(self.m, "nested_env", return_value={"WAYLAND_DISPLAY": "test"}), \
+             patch.object(self.m, "load_layout", return_value=self.layout), \
+             patch.object(self.m, "screens_socket", return_value=FakeScreens(panels)), \
+             patch.object(self.m, "send_layout_scales"), \
+             patch.object(self.m, "outputs", return_value=outs), \
+             patch.object(self.m.subprocess, "run", side_effect=lambda args, **kw: calls.append(args)):
+            self.m.apply_scales()
+        return {a.split(".")[1]: tuple(map(int, a.split(".")[3].split(","))) for c in calls for a in c[1:]
+                if ".position." in a}
+
+    def test_arranged_by_the_rule(self):
+        panels = [panel(0.0, 0.0, 1.6, 0.9), panel(0.0, 1.2, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
+                  panel(-45.0, 0.0, 1.6, 0.9), panel(-90.0, -0.5, 1.6, 0.9, hand="left")]
+        moves = self.run_apply(panels)
+        # Screen 2 above Screen 1, Screen 3 (1280x720 logical) to its right, centred; the hidden
+        # Screen 4 and the wrist's Screen 5 after them, at the right end.
+        self.assertEqual(moves, {"1": (0, 1080), "2": (0, 0), "3": (1920, 1260),
+                                 "4": (3200, 1260), "5": (5120, 1260)})
+
+    def test_a_move_rearranges(self):
+        """Screen 2 moved from above Screen 1 to its left: the layout follows."""
+        panels = [panel(0.0, 0.0, 1.6, 0.9), panel(-45.0, 0.0, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
+                  panel(-90.0, 0.0, 1.6, 0.9), panel(90.0, 0.0, 1.6, 0.9)]
+        self.layout["screens"][3].pop("hidden")
+        moves = self.run_apply(panels)
+        self.assertEqual(moves, {"4": (0, 0), "2": (1920, 0), "1": (3840, 0), "3": (5760, 180), "5": (7040, 0)})
+
+    def test_no_head_pose_keeps_kwins_order(self):
+        with patch.object(self.m, "arrangement", return_value=None):
+            moves = self.run_apply([])
+        self.assertEqual(moves, {"1": (0, 0), "2": (1920, 0), "3": (3840, 180), "4": (5120, 0), "5": (7040, 0)})
+
+
+if __name__ == "__main__":
+    unittest.main()
