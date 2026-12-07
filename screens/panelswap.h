@@ -104,13 +104,14 @@ using joinslide::SamePose;
 
 // Panels a and b swapped. `panels`: the panels in the room (a at its pose from before the hand moved it;
 // each at the curve it's to have); `joins`: every panel's join now; `centres`: the centre panels
-// (centrepanel::Centres: own, a's), `centreAt` own's centre point when it isn't in `panels` (hidden); `curvesBefore`, a's and b's curves as
-// they were, where refitted (what their turns from facing are measured on). Every join to or from a becomes b's and
-// the other way round; a goes where b is and b where a was (its centre and its turn); then each joined
-// group of theirs is placed again from its root outward (joinslide::Outward), each panel by its join to the
-// one placed before it (or that one's join to it, the other way round): the root is its centre panel (the
-// first of `centres` it holds: a PC's row goes from its primary monitor's panel, #50), or of a group without one, its panel nearest the centre point as it was before the swap (so the one that took
-// the centre panel's place, when it went). A panel whose join still holds where the exchange put it stays
+// (centrepanel::Centres: own, a's), `centreAt` own's centre point when it isn't in `panels` (hidden);
+// `curvesBefore`, a's and b's curves as they were, where refitted (what their turns from facing are
+// measured on). Every join to or from a becomes b's and the other way round; a goes where b is and b where
+// a was (its centre and its turn); then each joined group of theirs is placed again from its root outward
+// (joinslide::Outward), each panel by its join to the one placed before it (or that one's join to it, the
+// other way round): the root is its centre panel (the first of `centres` it holds: a PC's row goes from its
+// primary monitor's panel, #50), or of a group without one, its panel nearest the centre point as it was
+// before the swap (so the one that took the centre panel's place, when it went). A panel whose join still holds where the exchange put it stays
 // exactly there (the same sizes: nothing re-faces the head); only where the sizes differ is it placed again.
 // A join of a moved panel that doesn't hold after (a loop of joins) is broken; one with an end not in
 // `panels` (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).

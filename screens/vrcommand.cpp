@@ -193,16 +193,9 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     }
     case vrcmd::Centre: {
         // a PC's centre panel (centrepanel.h), from ft-layout: its display panels' swaps and slides go from it
-        // (vrcmd::ScreenNumbers checked the list)
+        int centre = -1;
         std::vector<int> members;
-        for (const char *q = parsed.rest;;) {
-            char *end = nullptr;
-            const long m = std::strtol(q, &end, 10);
-            if (end == q) break;
-            members.push_back(int(m) - 1), q = end;
-        }
-        const int centre = n > 0 ? n - 1 : -1;
-        if (centre >= 0 && std::find(members.begin(), members.end(), centre) == members.end())
+        if (!centrepanel::FromWord(n, parsed.rest, &centre, &members))
             return (void)std::snprintf(reply, size, "error centre: the centre panel is one of its PC's panels");
         TellCentre(centre, members);
         std::snprintf(reply, size, "ok");

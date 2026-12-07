@@ -1,10 +1,9 @@
 // Placing joined panels again from the centre panel outward (GLOSSARY.md: joined, centre panel, centre row),
 // for a swap (#21, panelswap.h) and a resize (#22, as decided on #6 point 7). Each joined group is placed
 // from its root, its centre panel (Screen 1, or a PC's primary monitor's panel: Centres, centrepanel.h; or,
-// of a group without one, its panel nearest the centre point), each
-// panel by its join to the one placed before it (or that one's join to it, the other way round:
-// edgesnap::Place), so where a panel changed size its neighbours slide away from the centre panel to stay
-// joined. A panel whose join still holds where it is stays exactly there (nothing re-faces the head).
+// of a group without one, its panel nearest the centre point), each panel by its join to the one placed
+// before it (or that one's join to it, the other way round: edgesnap::Place), so where a panel changed size
+// its neighbours slide away from the centre panel to stay joined. A panel whose join still holds where it is stays exactly there (nothing re-faces the head).
 //   Rows go first: a row of side-by-side joins is placed whole before the rows above and below it, which
 // go outward from the centre row a row at a time. With `needRoom` (a resize), a row above or below rides
 // along only where it has room: moved, none of its panels may come to collide with a panel it didn't

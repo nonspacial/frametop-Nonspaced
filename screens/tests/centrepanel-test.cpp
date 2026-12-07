@@ -46,6 +46,14 @@ int main() {
     t.Forget(100);
     check("the centre panel gone: its PC's panels go by Screen 1 until told again", t.Of(101) == 0 && t.For(101, in).own == 0 &&
                                                                                        t.For(101, in).others.empty());
+
+    // ft-screens' `centre` word, its screen numbers made indices
+    int c = 0;
+    std::vector<int> ms;
+    check("centre 102 101 102 103: index 101, its panels 100 to 102", centrepanel::FromWord(102, "101 102 103", &c, &ms) && c == 101 &&
+                                                                          ms == std::vector<int>({100, 101, 102}));
+    check("centre none 111 112: Screen 1 (-1)", centrepanel::FromWord(0, "111 112", &c, &ms) && c == -1 && ms == std::vector<int>({110, 111}));
+    check("a centre panel not among its PC's panels: refused", !centrepanel::FromWord(105, "101 102", &c, &ms));
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

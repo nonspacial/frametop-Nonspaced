@@ -93,7 +93,7 @@ inline Group GroupOf(Verb v) {
     return NoGroup;
 }
 
-constexpr long kMaxScreen = 100000;   // a screen number past this is a mistake
+constexpr long kMaxScreen = 100000;   // an overflow guard: ft-screens numbers its panels far below this (remote displays from 101)
 
 // One or more screen numbers (1 to kMaxScreen), separated by spaces, and nothing else.
 inline bool ScreenNumbers(const char *s) {

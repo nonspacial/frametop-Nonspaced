@@ -512,8 +512,12 @@ class WhenItIsSent(unittest.TestCase):
 
     def test_an_older_ft_screens_holds_up_nothing(self):
         ask = self.screens.ask
-        self.screens.ask = lambda text, timeout=10.0: (_ for _ in ()).throw(RuntimeError("error unknown command")) \
-            if text.startswith("centre") else ask(text, timeout)
+
+        def before_50(text, timeout=10.0):
+            if text.startswith("centre"):
+                raise RuntimeError("error unknown command")
+            return ask(text, timeout)
+        self.screens.ask = before_50
         self.m.remote_command(["pc-layout", "104"])
         self.assertEqual(self.sent(), [unnumbered(USERS)])
         self.assertTrue(any("centre" in x for x in self.said), self.said)

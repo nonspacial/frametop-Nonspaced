@@ -6,6 +6,7 @@
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
 #pragma once
 
+#include <cstdlib>
 #include <map>
 #include <utility>
 #include <vector>
@@ -82,5 +83,22 @@ public:
 private:
     std::map<int, int> of_;   // a PC's display panel -> its PC's centre panel
 };
+
+// ft-screens' `centre C M...` (vrcmd.h checked M are screen numbers from 1): C (0: none) and M as indices,
+// in *centre (-1: Screen 1) and *members. False: the centre panel isn't one of its PC's panels.
+inline bool FromWord(int c, const char *numbers, int *centre, std::vector<int> *members) {
+    members->clear();
+    for (const char *q = numbers;;) {
+        char *end = nullptr;
+        const long m = std::strtol(q, &end, 10);
+        if (end == q) break;
+        members->push_back(int(m) - 1), q = end;
+    }
+    *centre = c > 0 ? c - 1 : -1;
+    if (*centre < 0) return !members->empty();
+    for (int m : *members)
+        if (m == *centre) return true;
+    return false;
+}
 
 }  // namespace centrepanel
