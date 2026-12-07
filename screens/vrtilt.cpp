@@ -56,6 +56,16 @@ tiltrow::Tilted StillTilted() {
     return out;
 }
 
+// A tilt moves panels and may break their joins: a PC's display panels' PCs get their KDE layouts again, as
+// after a drag (#19). (Their rule reads tilted panels untilted, so only a broken join changes them; the Frame's
+// own desktop isn't asked again: its joins' change is kept by ft-layout join.)
+void PcLayoutsAfterTilt(const std::vector<int> &moved) {
+    for (int i : moved) {
+        const auto it = g_screens.find(i);
+        if (it != g_screens.end() && !it->second.Desktop()) ArrangeAfterMove(it->second);
+    }
+}
+
 int CentrePanel(const std::vector<TiltPanel> &ps) {
     for (const TiltPanel &p : ps)
         if (p.id == 0) return 0;
@@ -126,6 +136,7 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
     Apply(plan, a);
     Say(i, plan, face ? "facing you" : "set", a, by);
     JoinsAfterMove(plan.Ids());
+    PcLayoutsAfterTilt(plan.Ids());
     return true;
 }
 
@@ -175,6 +186,7 @@ void TiltEnded(int i) {
     const std::vector<int> moved = it->second.plan.Ids();
     g_tilts.erase(it);
     JoinsAfterMove(moved);
+    PcLayoutsAfterTilt(moved);
 }
 
 bool TiltFace(int i, const char *by, std::string *why) { return Once(i, 0, true, by, why); }

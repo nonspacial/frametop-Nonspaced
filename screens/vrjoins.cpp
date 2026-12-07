@@ -59,6 +59,7 @@ void JudgeDeferred() {
         Screen &s = g_screens.at(i);
         s.join = {};
         desktop = desktop || s.Desktop();
+        if (!s.Desktop()) ArrangeAfterMove(s);   // (a PC's display panel: its PC's KDE layout follows the join, #19)
         std::printf("screen %d: shown again off where its join was: not joined\n", i + 1);
     }
     if (broken.empty()) return;

@@ -127,6 +127,7 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
         PlaceChrome(o);
         if (i != index && i != d.with) std::printf("screen %d: slid to stay joined (a swap)\n", i + 1);
         desktop = desktop || o.Desktop();
+        if (!o.Desktop()) ArrangeAfterMove(o);   // (a PC's display panel: its PC's KDE layout follows, #19)
     }
     JudgeLater(r.deferred);
     std::fflush(stdout);

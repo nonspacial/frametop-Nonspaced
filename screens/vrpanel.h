@@ -611,6 +611,8 @@ void LayoutPlaced(int i);  // a command places panel i
 // ---------------------------------------------------------------- vr.cpp's, for the layout's carry
 
 void ArrangeDesktopSoon();   // KWin's outputs follow where the screens are, in a moment
+void PcLayoutSoon(int index);   // panel index's PC's KDE layout follows its display panels, in a moment (#19)
+void ArrangeAfterMove(const Screen &s);   // whichever of those its move ends in (none for others)
 void SpinForget(int i);      // out of the lazy susan's turn, where it is
 bool HeldElsewhere(const Screen &s, int i);
 bool StepOnItsWay(Screen &s, int i, const Mat &step);

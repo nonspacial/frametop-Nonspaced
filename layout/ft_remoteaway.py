@@ -47,8 +47,8 @@ def away(L):
 
 
 def back(L):
-    """The headset is back on: the PCs' monitors follow their panels again, and every connected
-    display's stream starts. One whose panel ft-screens kept comes back where it was, one that
+    """The headset is back on: the PCs' monitors follow their panels again (their plans), every
+    connected display's stream starts, and then each KDE PC's VR layout goes (ft_pclayout). One whose panel ft-screens kept comes back where it was, one that
     runs already is left alone, and a new one is placed like the others."""
     layout = L.load_layout()
     on = connected(L, layout)
@@ -73,6 +73,8 @@ def back(L):
         L.log(f"not started now: {e}")
     except RuntimeError as e:
         L.log(f"not placed now: {e}")
+    # Each KDE PC's layout, the panels placed and the streams on their way (none waits on it).
+    L.send_pc_layouts([h for _, h, _ in on])
 
 
 def command(L, args):

@@ -104,6 +104,7 @@ void CarryFollowEnd() {
         SpinForget(i);
         const auto it = g_screens.find(i);
         if (it != g_screens.end() && it->second.Desktop()) screens = true;
+        else if (it != g_screens.end()) ArrangeAfterMove(it->second);   // (a PC's display panel: its KDE layout)
     }
     if (screens) ArrangeDesktopSoon();   // KWin's outputs follow where the screens are
     f.on = f.lockOnly = false, f.rel.clear();
@@ -341,6 +342,7 @@ static void CarrySpace(bool face) {
         SpinForget(i);
         if (frame) g_carryFollow.rel[i] = Mul(inv, l);
         if (s.Desktop()) screens = true;
+        else ArrangeAfterMove(s);   // (a PC's display panel: its KDE layout)
     }
     if (screens) ArrangeDesktopSoon();
     std::printf("carry_toggle: %d panel(s) %s (Space%s)\n", n, face ? "facing you" : "levelled", face ? " twice" : "");
@@ -381,6 +383,7 @@ static void CarryUndoAll() {
         SetAbsolute(s, u.pose);
         SpinForget(i);
         if (s.Desktop()) screens = true;
+        else ArrangeAfterMove(s);   // (a PC's display panel: its KDE layout)
     }
     RestoreJoins(g_carryUndoJoins);
     KeepHeldJoins();

@@ -100,10 +100,14 @@ void Slide(const std::vector<int> &movers, const std::map<int, SnapPanel> &befor
         if (joinslide::Has(movers, i)) std::printf("screen %d: resized, back on its join\n", i + 1);
         else std::printf("screen %d: slid to stay joined (screen %d resized)\n", i + 1, index + 1);
         *desktop = *desktop || o.Desktop();
+        if (!o.Desktop()) ArrangeAfterMove(o);   // (a PC's display panel: its PC's KDE layout follows, #19)
     }
     for (int i : r.stayed) std::printf("screen %d: stays: no room in its row to ride along\n", i + 1);
     if (!r.poses.empty() || !r.changed.empty())
-        for (int i : movers) *desktop = *desktop || g_screens.at(i).Desktop();
+        for (int i : movers) {
+            *desktop = *desktop || g_screens.at(i).Desktop();
+            if (!g_screens.at(i).Desktop()) ArrangeAfterMove(g_screens.at(i));
+        }
     JudgeLater(r.deferred);
     std::fflush(stdout);
 }

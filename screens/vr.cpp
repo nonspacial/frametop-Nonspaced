@@ -2102,7 +2102,30 @@ long g_arrangeAt = -1;  // g_tick to run it at, -1 = not pending
 
 void ArrangeDesktopSoon() { g_arrangeAt = g_tick + 45; }  // about half a second
 
+// A PC's KDE layout follows its panels the same way (#19): `ft-layout remote pc-layout N...` once a
+// move of one of its display panels (a monitor's or a virtual monitor's, not a window's) has settled,
+// for those panels' PCs only.
+long g_pcLayoutAt = -1;
+std::set<int> g_pcLayoutPanels;   // the panels moved (screen numbers), whose PCs it goes to
+
+void PcLayoutSoon(int index) {
+    g_pcLayoutPanels.insert(index + 1);
+    g_pcLayoutAt = g_tick + 45;
+}
+
+void ArrangeAfterMove(const Screen &s) {
+    if (s.Desktop()) ArrangeDesktopSoon();
+    else if (s.remote && !IsWindowPanel(s)) PcLayoutSoon(ScreenIndexOf(s));
+}
+
 void UpdateArrange() {
+    if (g_pcLayoutAt >= 0 && g_tick >= g_pcLayoutAt) {
+        g_pcLayoutAt = -1;
+        std::vector<std::string> args = {"remote", "pc-layout"};
+        for (int n : g_pcLayoutPanels) args.push_back(std::to_string(n));
+        g_pcLayoutPanels.clear();
+        RunLayout(args);
+    }
     if (g_arrangeAt < 0 || g_tick < g_arrangeAt) return;
     g_arrangeAt = -1;
     RunLayout("scale");
@@ -2174,7 +2197,7 @@ void FinishDrag(Screen &s, int index) {
                   std::to_string(s.dockY) + " " + std::to_string(s.dockGX) + " " + std::to_string(s.dockGY));
         return;
     }
-    if (s.Desktop()) ArrangeDesktopSoon();
+    ArrangeAfterMove(s);   // KWin's outputs, or the PC's KDE layout, follow where it was let go
     if (target != kNone && ScreenPose(s, &p) && PinAt(s, target, p)) {
         if (target == vr::k_unTrackedDeviceIndex_Hmd) std::printf("screen %d: pinned to the head\n", index + 1);
         else if (target == kDashboard)
@@ -2201,7 +2224,7 @@ void TogglePinView(Screen &s, int index, const char *by) {
     } else {
         return void(std::printf("screen %d: the pin button: no head pose\n", index + 1));
     }
-    if (s.Desktop()) ArrangeDesktopSoon();   // KWin's outputs: pinned screens go last
+    ArrangeAfterMove(s);   // KWin's outputs (pinned screens go last), or its PC's KDE layout
 }
 
 // Placement's In the Room: off the dashboard (a tile, or pinned to it), the head or a wrist, left in the
@@ -2214,7 +2237,7 @@ void PlaceInRoom(Screen &s, int index, const char *by) {
     EndDrag(s);
     SetAbsolute(s, p);
     std::printf("screen %d: left in the room where it is (its bar's menu, %s)\n", index + 1, by);
-    if (s.Desktop()) ArrangeDesktopSoon();
+    ArrangeAfterMove(s);
 }
 
 // Placement's On Dashboard (user, 2026-11-27: "floating in world displays but justified to when the dashboard
@@ -2228,7 +2251,7 @@ void PinToDash(Screen &s, int index, const char *by) {
     Mat p;
     if (!ScreenPose(s, &p) || !PinAt(s, kDashboard, p)) return;
     std::printf("screen %d: pinned to the dashboard where it is%s (%s)\n", index + 1, s.dashWait ? ", when it first opens" : "", by);
-    if (s.Desktop()) ArrangeDesktopSoon();
+    ArrangeAfterMove(s);
 }
 
 void RememberPlace(int i, Screen &s);       // (how far out a sent-away panel goes: by SendBack)
@@ -4429,7 +4452,7 @@ void AnimateGrabMoves() {
             continue;
         }
         FitCurve(s);
-        if (s.Desktop()) ArrangeDesktopSoon();
+        ArrangeAfterMove(s);   // (a throw, push or flick landed: KWin's outputs, or its PC's KDE layout)
         it = g_grabMoves.erase(it);
     }
 }
@@ -4544,6 +4567,7 @@ void EndFarStretch(const char *why) {
         } else if (!FarTile(s, g_far.panel)) {
             FitCurve(s);
             if (!s.remote) ArrangeDesktopSoon();
+            else if (!IsWindowPanel(s)) PcLayoutSoon(g_far.panel);   // (a PC display panel: its PC's KDE layout follows)
         }
         if (!FarTile(s, g_far.panel)) ResizeLetGo(s, g_far.panel);   // (joined: its neighbours slide)
         // a tile: that size on the grid from now on, the others making room (as a corner's resize let go)
