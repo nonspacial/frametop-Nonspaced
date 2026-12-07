@@ -20,6 +20,7 @@ touch sensor says meanwhile: its chatter (touch off and on again with the button
 count it again (council round 1: an offline replay sent "touch a" 80 ms in, A's click down)."""
 
 DEBOUNCE = 0.08  # a touch counts once it has lasted this long (s)
+QUEUE = 32  # mapped right-hand buttons that may wait behind a touch set (AfterTouch): presses wait while there's room
 RESEND = 1.0  # a set that isn't empty goes to ft-screens again this often (s)
 RETRY = 0.05  # a set ft-screens' socket had no room for goes again this soon (s)
 FACE = ("a", "b", "x", "y")  # the right hand's face buttons, in the order the set names them
@@ -110,3 +111,42 @@ class TouchSet:
         elif self.sent and self.sent_at is not None:
             waits.append(self.sent_at + RESEND - now)
         return max(0.0, min(waits)) if waits else 3600.0
+
+
+class AfterTouch:
+    """Mapped controller buttons waiting behind a touch set ft-screens' socket had no room for (the relay's
+    vr_button). A right face button pressed while touched must find its touch modifier gone first, so its
+    mapping waits for that set, and the right hand's other buttons wait behind it to keep their order. The
+    left hand's go at once: no touch of theirs is in the set (council round 2, R4: its d-pad's dictate_hold
+    or a keys: mapping waited too, and a full queue could keep a press and drop its release). A full queue
+    (QUEUE) takes no new press, but always the release of every press it took or let go now: a press that
+    went is never left without its release, and one that found no room goes with its release."""
+
+    def __init__(self):
+        self.queue = []  # (button, value), in order
+        self.lost = set()  # buttons whose press found the queue full: their release goes nowhere either
+
+    def hold(self, button, value, waiting):
+        """A mapped controller button (VR_BUTTONS' "right/a"), pressed (1) or released (0), while a touch set
+        waits for ft-screens or not: True if it waits here (or went missing with its press), False if its
+        mapping goes now."""
+        if not button.startswith("right/"):
+            return False
+        if not value and button in self.lost:
+            self.lost.discard(button)
+            return True
+        if not (waiting or self.queue):
+            return False
+        if value and len(self.queue) >= QUEUE:
+            self.lost.add(button)
+            return True
+        self.queue.append((button, value))
+        return True
+
+    def take(self, waiting):
+        """The buttons that waited, in order, once ft-screens has the touch set (nothing waits for it)."""
+        if waiting:
+            return []
+        out, self.queue = self.queue, []
+        return out
+

@@ -22,9 +22,12 @@ namespace ftstream::streamkeys {
 constexpr char kShift = 0x01, kCtrl = 0x02, kAlt = 0x04, kMeta = 0x08;
 
 // A Linux key's virtual-key code (0: none). moonlight-embedded's table (src/input/keyboard.h at the
-// pinned f32e415) ends at KEY_COMPOSE, so F13 to F24 come here: VK_F13..VK_F24. F24 is the guard the
-// touch modifiers press before a lone Alt's release (screens/touchmods.h), and without it the host got
-// a bare Alt tap.
+// pinned f32e415) ends at KEY_COMPOSE, so F13 to F24 come here: VK_F13..VK_F24. F24 used to stop short
+// (F13 to F23 only), and now goes as VK_F24: it's the guard the touch modifiers press before a lone Alt's
+// release (screens/touchmods.h), a key between Alt's press and release the host must see, or it takes a
+// bare Alt tap and the app opens its menu bar. The other F24, the relay's before a bound Meta's release,
+// never gets here as a key: Keys::Send drops it with its held-back Meta (as VK_F24 with Win held, it
+// darkened the host's desktop, 2026-11-01).
 inline unsigned Vk(unsigned code, const short *table, size_t n) {
     if (code >= KEY_F13 && code <= KEY_F24) return 0x7C + (code - KEY_F13);
     return code < n ? unsigned(table[code]) : 0;

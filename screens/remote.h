@@ -63,6 +63,7 @@ bool ft_remote_child(pid_t pid, int status);
 bool ft_remote_command(const char *cmd, char *reply, int size);
 
 // compositor.c's: remote screen `index`'s stream ended (its panel may go, and another display take its
-// index), or a new one there went live (what was sent before went nowhere): nothing ft-screens sent is
-// down on its host now (touchmods.h's ft_touch_target_reset).
+// index), or a new one there takes input (ft-stream's "input", or "state live" from a program that doesn't
+// say it; nothing was sent there before): nothing ft-screens sent is down on its host now (touchmods.h's
+// ft_touch_target_reset). Input waits for that: until then, key and pointer input there goes nowhere.
 void ft_screens_remote_reset(int index);

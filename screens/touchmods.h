@@ -92,7 +92,8 @@ static const struct { unsigned button; uint32_t code; } ft_touch_mods[] = {
     {FT_TOUCH_A, KEY_LEFTSHIFT}, {FT_TOUCH_B, KEY_LEFTCTRL}, {FT_TOUCH_X, KEY_LEFTALT}};
 #define FT_TOUCH_MODS (sizeof ft_touch_mods / sizeof *ft_touch_mods)
 
-static inline bool ft_touch_is_mod(uint32_t code) {
+// One of the touch's own modifiers (A's, B's and X's).
+static inline bool ft_touch_own_mod(uint32_t code) {
     for (unsigned i = 0; i < FT_TOUCH_MODS; ++i)
         if (ft_touch_mods[i].code == code) return true;
     return false;
@@ -219,9 +220,11 @@ static inline uint32_t ft_touch_colour(unsigned button) {
 }
 
 // The tinted beams, one per hand (FT_HAND_RIGHT, FT_HAND_LEFT). Y's fuchsia shows on a laser exactly
-// where its trigger would move everything (on a move-all panel, move-all's gate open), the left's too; the
-// modifiers' colours only on the right laser's touch panel (the decision's). Where both are, they're one
-// panel, and the beam has the modifiers' colours, then Y's.
+// where ft_touch_press would use its trigger up (move-all's gate open): on a move-all panel, where it moves
+// everything, and on our content that can't carry the rest (riding on a wrist, glued to another), where
+// nothing moves and the app still gets no click (council round 2, Opus F2: the beam tells the truth about
+// the trigger). The left's too. The modifiers' colours only on the right laser's touch panel (the
+// decision's). Where both are, they're one panel, and the beam has the modifiers' colours, then Y's.
 enum { FT_HAND_RIGHT, FT_HAND_LEFT, FT_HANDS };
 struct ft_touch_beams {
     uint32_t rgb[FT_HANDS][FT_TOUCH_BEAMS];
@@ -230,9 +233,11 @@ struct ft_touch_beams {
 };
 
 // `d`: the decision for the touch set and the right laser's touch view `v`; `aim`: each hand's move-all
-// panel (-1: none).
+// panel (-1: none); `content`: the panel of ours each hand's laser is on, showing, move-all's or not (-1:
+// none), as ft_touch_trigger's content says for that laser's press.
 static inline struct ft_touch_beams ft_touch_beam_of(unsigned touched, const struct ft_touch_view *v,
-                                                      const struct ft_touch_decision *d, const int aim[FT_HANDS]) {
+                                                      const struct ft_touch_decision *d, const int aim[FT_HANDS],
+                                                      const int content[FT_HANDS]) {
     struct ft_touch_beams b;
     memset(&b, 0, sizeof b);
     const uint32_t fuchsia = ft_touch_colour(FT_TOUCH_Y);
@@ -240,9 +245,11 @@ static inline struct ft_touch_beams ft_touch_beam_of(unsigned touched, const str
     for (unsigned i = 0; i < d->beams; ++i)
         if (d->beam[i] != fuchsia) b.rgb[FT_HAND_RIGHT][b.n[FT_HAND_RIGHT]++] = d->beam[i];
     if (b.n[FT_HAND_RIGHT]) b.panel[FT_HAND_RIGHT] = v->panel;
-    for (int h = 0; h < FT_HANDS; ++h)
-        if ((touched & FT_TOUCH_Y) && ft_touch_moveall_on(v, aim[h]) && (b.panel[h] < 0 || b.panel[h] == aim[h]))
-            b.rgb[h][b.n[h]++] = fuchsia, b.panel[h] = aim[h];
+    for (int h = 0; h < FT_HANDS; ++h) {
+        const int at = aim[h] >= 0 ? aim[h] : content[h];   // (where that trigger is used up)
+        if ((touched & FT_TOUCH_Y) && ft_touch_moveall_on(v, at) && (b.panel[h] < 0 || b.panel[h] == at))
+            b.rgb[h][b.n[h]++] = fuchsia, b.panel[h] = at;
+    }
     return b;
 }
 
@@ -342,28 +349,34 @@ static inline struct ft_touch_decision ft_touch_now(const struct ft_touch *t, co
     return ft_touch_decide(ft_touch_set(t), v);
 }
 
-// The keys that bring what's down in line with the touch set and the view, in order. `others`: another
-// source (a keyboard, a mapped button) holds a modifier where they're down now (ft_holds_other_mods).
-static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const struct ft_touch_view *v, bool others) {
+// Key i of what's down comes up, on the target it went down on, into step s. A lone Alt's F24 first: alone
+// since it went down, alone now, and nothing else held there (`others`: another source, a keyboard or a
+// mapped button, holds a modifier there: ft_holds_other_mods), it would be a tap there, and an app would
+// open its menu bar. Not if its press never reached the target (a 3D mouse's carry took it): there's no Alt
+// there to be a tap. The one rule for every way the touch's keys come up: the touch's own (ft_touch_apply)
+// and ft-screens letting go of every key (ft_touch_letgo_keys).
+static inline void ft_touch_up(struct ft_touch *t, struct ft_touch_step *s, unsigned i, bool others) {
+    if (t->down[i].code == KEY_LEFTALT && t->down[i].alone && t->down[i].routed && t->n == 1 && !others) {
+        ft_touch_key_add(s, KEY_F24, 1, t->on, true);
+        ft_touch_key_add(s, KEY_F24, 0, t->on, true);
+    }
+    ft_touch_key_add(s, t->down[i].code, 0, t->on, t->down[i].routed);
+    for (unsigned j = i + 1; j < t->n; ++j) t->down[j - 1] = t->down[j];
+    if (!--t->n) t->on = FT_TOUCH_NONE;
+}
+
+// The keys that bring what's down in line with decision `d` (ft_touch_now, this tick's), in order.
+// `others`: as ft_touch_up's.
+static inline struct ft_touch_step ft_touch_apply(struct ft_touch *t, const struct ft_touch_decision *dp, bool others) {
     struct ft_touch_step s;
     memset(&s, 0, sizeof s);
-    const struct ft_touch_decision d = ft_touch_now(t, v);
+    const struct ft_touch_decision d = *dp;
     const bool moved = t->n && t->on != d.target;
     for (unsigned i = t->n; i-- > 0;) {
         bool wanted = false;
         for (unsigned j = 0; j < d.n; ++j) wanted |= d.hold[j] == t->down[i].code;
-        if (wanted && !moved) continue;
-        // alone since it went down, alone now, and nothing else held there: a tap there. Not if its press
-        // never reached the target (a 3D mouse's carry took it): there's no Alt there to be a tap.
-        if (t->down[i].code == KEY_LEFTALT && t->down[i].alone && t->down[i].routed && t->n == 1 && !others) {
-            ft_touch_key_add(&s, KEY_F24, 1, t->on, true);
-            ft_touch_key_add(&s, KEY_F24, 0, t->on, true);
-        }
-        ft_touch_key_add(&s, t->down[i].code, 0, t->on, t->down[i].routed);
-        for (unsigned j = i + 1; j < t->n; ++j) t->down[j - 1] = t->down[j];
-        --t->n;
+        if (!wanted || moved) ft_touch_up(t, &s, i, others);
     }
-    if (!t->n) t->on = FT_TOUCH_NONE;
     for (unsigned j = 0; j < d.n; ++j) {
         bool there = false;
         for (unsigned i = 0; i < t->n; ++i) there |= t->down[i].code == d.hold[j];
@@ -373,6 +386,24 @@ static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const str
         t->down[t->n].code = d.hold[j], t->down[t->n].alone = true, t->down[t->n].routed = true, ++t->n;
         ft_touch_key_add(&s, d.hold[j], 1, t->on, true);
     }
+    return s;
+}
+
+// The same, deciding from the touch set and the view.
+static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const struct ft_touch_view *v, bool others) {
+    const struct ft_touch_decision d = ft_touch_now(t, v);
+    return ft_touch_apply(t, &d, others);
+}
+
+// ft-screens lets go of every key ("keys release": a relay that started): what the touch has down comes up
+// first, on the target it went down on and its own way (ft_touch_up: a lone Alt's F24 first, council round
+// 2, R6: a bare Alt-up there opened an app's menu bar), then it's forgotten, and a button still touched holds
+// nothing until it's let go (ft_touch_letgo).
+static inline struct ft_touch_step ft_touch_letgo_keys(struct ft_touch *t, bool others) {
+    struct ft_touch_step s;
+    memset(&s, 0, sizeof s);
+    while (t->n) ft_touch_up(t, &s, t->n - 1, others);
+    ft_touch_letgo(t);
     return s;
 }
 
@@ -426,7 +457,7 @@ static inline bool ft_holds_by(const struct ft_holds *h, int target, uint32_t co
 }
 
 // One of the eight modifiers.
-static inline bool ft_touch_modifier(uint32_t code) {
+static inline bool ft_any_modifier(uint32_t code) {
     static const uint32_t mods[] = {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,
                                     KEY_LEFTALT,  KEY_RIGHTALT,  KEY_LEFTMETA,  KEY_RIGHTMETA};
     for (unsigned i = 0; i < sizeof mods / sizeof *mods; ++i)
@@ -437,7 +468,7 @@ static inline bool ft_touch_modifier(uint32_t code) {
 // A source other than `by` holds a modifier on `target`.
 static inline bool ft_holds_other_mods(const struct ft_holds *h, int target, unsigned by) {
     for (unsigned i = 0; i < h->n; ++i)
-        if (h->h[i].target == target && (h->h[i].by & ~by) && ft_touch_modifier(h->h[i].code)) return true;
+        if (h->h[i].target == target && (h->h[i].by & ~by) && ft_any_modifier(h->h[i].code)) return true;
     return false;
 }
 
@@ -465,8 +496,7 @@ static inline void ft_holds_drop(struct ft_holds *h, int target) {
 static inline void ft_holds_clear(struct ft_holds *h) { h->n = 0; }
 
 // Remote display `target`'s stream ended (a drop, a restart, its panel gone, so a new display may take
-// its index), or a new one there just took input (it says it's live: what was sent before it read went
-// nowhere). Its host has nothing down from us: nobody holds anything there (a new display's next keyboard
+// its index), or a new one there takes input (ft-stream's "input": nothing was sent there before it). Its host has nothing down from us: nobody holds anything there (a new display's next keyboard
 // Shift goes down), and the touch forgets what it had down there, so its next step presses it again on
 // the new connection if it's still wanted (remote.h's ft_screens_remote_reset).
 static inline void ft_touch_target_reset(struct ft_touch *t, struct ft_holds *h, int target) {
@@ -482,11 +512,39 @@ static inline void ft_touch_target_reset(struct ft_touch *t, struct ft_holds *h,
 // modifiers down there: their release is no tap (ft_touch_input); one deduplicated away isn't.
 static inline bool ft_touch_route_key(struct ft_touch *t, struct ft_holds *h, int target, uint32_t code, int value) {
     // (every key on a remote screen, as ft_holds_codes reads them there)
-    if ((target >= 0 || ft_touch_modifier(code)) &&
+    if ((target >= 0 || ft_any_modifier(code)) &&
         !(value ? ft_holds_press(h, target, code, FT_BY_KEYS) : ft_holds_release(h, target, code, FT_BY_KEYS)))
         return false;
     ft_touch_input(t, target);
     return true;
+}
+
+// What a touch's key (a step's) does on its way to its target, given the holds there (compositor.c's
+// touch_send):
+//   go   it's sent there: a touch modifier goes down with the first source to hold it there and up with the
+//        last (ft_holds); on the desktop during the 3D mouse's carry (`carry`) its press goes nowhere (a
+//        carry's Ctrl and Alt are its mode, which vr.cpp reads from the touch), and so does its release; F24
+//        goes as it is;
+//   own  before it goes, the wearer's hand takes the target: the desktop for any press, and a remote display's
+//        host when someone of a Together room is at it (`peer`), as a keyboard's key there does (compositor.c's
+//        own_hand). What they hold there comes up first, so their later release can't let go of the touch's
+//        key the host has down with theirs (council round 2, R5).
+struct ft_touch_route { bool go, own; };
+static inline struct ft_touch_route ft_touch_route_of(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_key *k,
+                                                      bool carry, bool peer) {
+    struct ft_touch_route r = {true, false};
+    if (ft_touch_own_mod(k->code)) {
+        if (k->value && k->target == FT_TOUCH_DESKTOP && carry) {
+            ft_touch_routed(t, k->code, false);
+            r.go = false;
+        } else if (k->value) {
+            r.go = ft_holds_press(h, k->target, k->code, FT_BY_TOUCH);
+        } else {
+            r.go = k->routed && ft_holds_release(h, k->target, k->code, FT_BY_TOUCH);
+        }
+    }
+    r.own = r.go && k->value && (k->target == FT_TOUCH_DESKTOP || peer);
+    return r;
 }
 
 // What a remote display's backend gets as typing leaves it (app: its "display:...", "window:...",
@@ -517,6 +575,16 @@ static inline void ft_touch_aim_on(struct ft_touch_aim *a, int panel, uint64_t o
 // A leave from `overlay`.
 static inline void ft_touch_aim_leave(struct ft_touch_aim *a, uint64_t overlay) {
     if (a->panel >= 0 && a->overlay == overlay) ft_touch_aim_init(a);
+}
+// The panel the laser is on, if the overlay it went onto is still one of that panel's: its content
+// (`content`) or one of its n popups now (-1: none). A floating window that takes away a popup reaching past
+// its edge sends no leave: the laser on it is on nothing then, not on the window (council round 2, R3).
+static inline int ft_touch_aim_still(const struct ft_touch_aim *a, uint64_t content, const uint64_t *popups, unsigned n) {
+    if (a->panel < 0 || !a->overlay) return -1;
+    if (a->overlay == content) return a->panel;
+    for (unsigned i = 0; i < n; ++i)
+        if (popups[i] == a->overlay) return a->panel;
+    return -1;
 }
 
 // What the right laser's event is to the touch modifiers. A click or a scroll has them where the laser

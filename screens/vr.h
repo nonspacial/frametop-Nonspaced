@@ -146,7 +146,9 @@ bool ft_screens_touch_holds(int target, uint32_t code);
 void ft_vr_touch_beam(int hand, const uint32_t *rgb, unsigned n, int panel);
 // The panel hand `hand`'s controller's laser is on (its content or a popup), if Move All Windows can be
 // held from it (move-all's panel, touchmods.h: any of ours that offers the menu row, not glued); -1 none.
-int ft_vr_moveall_aim(int hand);
+// content: the panel that laser is on, showing, move-all's or not (-1 none), where its trigger is used up
+// with Y touched all the same (touchmods.h's ft_touch_press).
+int ft_vr_moveall_aim(int hand, int *content);
 // For move-all on Y's touch (#29): the touch set in force (touchmods.h's ft_touch_set) and the touch
 // gate's view (its panel aside), from compositor.c's touch_step each tick and before each click: a
 // laser's trigger on a move-all panel with Y touched is move-all's (ft_touch_press). gate NULL: nothing is

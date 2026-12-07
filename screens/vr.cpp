@@ -6279,13 +6279,19 @@ static bool HandOnKeyboard(int h, vr::TrackedDeviceIndex_t dev, vr::VROverlayHan
 }
 
 // The panel hand `h`'s laser is on, showing, that hand's controller still, Full Keyboard not over it there
-// (-1 none).
+// (-1 none). The overlay it went onto must still be the panel's: its content or one of its popups now. A
+// floating window that takes away a popup reaching past its edge sends no leave, and the laser on it is on
+// nothing (council round 2, R3: the window kept the touch's modifier). Full Keyboard is over it if it's
+// nearer than that overlay, the one the laser is on.
 static int HandPanel(int h) {
     if (!g_vr || g_paused || h < 0 || h >= FT_HANDS || g_handAim[h].aim.panel < 0) return -1;
     const HandAim &a = g_handAim[h];
     const auto it = g_screens.find(a.aim.panel);
     if (it == g_screens.end() || !it->second.visible || HandOf(a.device) != h) return -1;
-    return HandOnKeyboard(h, a.device, it->second.overlay) ? -1 : a.aim.panel;   // (typing on the keyboard over it)
+    std::vector<uint64_t> popups;
+    for (const auto &[k, sub] : it->second.subs) popups.push_back(sub.overlay);
+    if (ft_touch_aim_still(&a.aim, it->second.overlay, popups.data(), unsigned(popups.size())) < 0) return -1;
+    return HandOnKeyboard(h, a.device, a.aim.overlay) ? -1 : a.aim.panel;   // (typing on the keyboard over it)
 }
 
 int ft_vr_right_laser_panel(void) {
@@ -6699,8 +6705,8 @@ bool ftvr::TouchTriggerUp(const vr::VREvent_t &ev) {
 }
 }
 
-int ft_vr_moveall_aim(int hand) {
-    const int panel = HandPanel(hand);
+int ft_vr_moveall_aim(int hand, int *content) {
+    const int panel = *content = HandPanel(hand);
     return panel >= 0 && MoveAllPanel(g_screens.at(panel), panel) ? panel : -1;
 }
 
