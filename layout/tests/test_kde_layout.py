@@ -494,6 +494,35 @@ class ReviewThree(Layouts):
         self.assertEqual(kde_layout.arrange(ms, EYE, "C")["off"], ["A", "B"])
 
 
+class ReviewFour(Layouts):
+    """Cases from review round 4 on #18: an oversized row past an end claims its place only after
+    the rows past an end that fit and the rows right over a monitor."""
+
+    def test_a_an_oversized_row_does_not_take_a_fitting_ones_edge(self):
+        """X past C's left end, 3840 wide (twice C); P past R's right end, 480 wide. P keeps R's
+        outer edge, and X takes C's centre, the place left, rather than P stacking a row higher."""
+        ms = [monitor("C", (1920, 1080), panel(0.0, 0.0, 1.2, 0.675)),
+              monitor("R", (1920, 1080), panel(45.0, 0.0, 1.2, 0.675)),
+              monitor("X", (3840, 1080), panel(-50.0, 1.0, 0.6, 0.17)),
+              monitor("P", (480, 270), panel(80.0, 1.0, 0.6, 0.34))]
+        result, r = self.arrange(ms, "C")
+        self.assertEqual(result["snaps"]["P"], ("above", "R", "right"))
+        self.assertEqual(r["P"][0] + 480, r["R"][0] + 1920)
+        self.assertEqual(result["snaps"]["X"], ("above", "C", "centre"))
+
+    def test_b_an_oversized_row_does_not_displace_one_right_over_a_monitor(self):
+        """D right over C; Y past R's right end, 3840 wide (twice R). D keeps C's centre, and Y
+        takes R's left edge, the place left."""
+        ms = [monitor("C", (1920, 1080), panel(0.0, 0.0, 1.2, 0.675)),
+              monitor("R", (1920, 1080), panel(45.0, 0.0, 1.2, 0.675)),
+              monitor("D", (1920, 1080), panel(0.0, 1.0, 0.6, 0.34)),
+              monitor("Y", (3840, 1080), panel(80.0, 1.0, 0.6, 0.17))]
+        result, r = self.arrange(ms, "C")
+        self.assertEqual(result["snaps"]["D"], ("above", "C", "centre"))
+        self.assertEqual(r["D"][0], r["C"][0])
+        self.assertEqual(result["snaps"]["Y"], ("above", "R", "left"))
+
+
 def row_with_gaps(rng, sizes):
     """A row of 2 to 4 monitors (the centre one, M0, among them) with gaps between them, and 1 to
     4 panels above or below it: over the gaps (overlapping neither neighbour), past either end,
@@ -530,8 +559,9 @@ def row_with_gaps(rng, sizes):
         height = rng.choice([1, -1]) * rng.uniform(1.0, 1.6)
         ms.append(monitor(f"P{j}", size, panel(across - shift, height, max(w, 0.05), max(w, 0.05) * size[1] / size[0]),
                           hidden=rng.random() < 0.1))
+        ms[-1]["kind"] = kind   # (the test's own notes: what it was put as, and which end it's past)
         if kind == "past":
-            ms[-1]["past"] = past   # (the test's own note: which end it's past)
+            ms[-1]["past"] = past
     return ms
 
 
@@ -586,6 +616,60 @@ class Property(Layouts):
                             self.assertEqual(x1 if side > 0 else x0, r[end][0] + r[end][2] if side > 0 else r[end][0],
                                              f"{sorted(row)} not at {end}'s outer edge")
         self.assertGreater(checked, 200)   # (the rule was put to the test often enough)
+
+    def test_oversized_rows_displace_nothing(self):
+        """A row past an end that's wider than the end monitor claims its place after the rest:
+        hiding every such row changes nothing for the rows past an end that fit, or those with a
+        panel right over a monitor, in the first row above or below the centre row."""
+        checked = 0
+        for seed, (kind, sizes) in enumerate(SIZES.items()):
+            rng = random.Random(2800 + seed)
+            for trial in range(2000):
+                ms = row_with_gaps(rng, sizes)
+                result = kde_layout.arrange(ms, EYE, "M0")
+                rows = self.first_rows(result, ms)
+                big = {n for row in rows.values() if row["oversized"] for n in row["members"]}
+                if not big:
+                    continue
+                kept = [dict(m, hidden=True) if m["name"] in big else m for m in ms]
+                again = self.first_rows(kde_layout.arrange(kept, EYE, "M0"), kept)
+                for anchor, row in rows.items():
+                    if row["oversized"] or not row["claims"]:
+                        continue
+                    with self.subTest(kind=kind, trial=trial, row=sorted(row["members"])):
+                        checked += 1
+                        self.assertIn(anchor, again)
+                        self.assertEqual((again[anchor]["snap"], again[anchor]["offsets"]),
+                                         (row["snap"], row["offsets"]))
+        self.assertGreater(checked, 200)   # (put to the test often enough)
+
+    def first_rows(self, result, ms):
+        """The rows standing on the centre row, by the panel each is reported on: its snap, its
+        members, each member's place relative to the monitor it stands on, whether it has a panel
+        past an end ("past" in the generator's note) and is wider than that end's monitor
+        (oversized), and whether it claims its place first: a fitting row past an end, or one
+        with a panel the generator put right over a monitor (and none past an end)."""
+        snaps, pos = result["snaps"], result["positions"]
+        size = {m["name"]: m["size"] for m in ms}
+        note = {m["name"]: m for m in ms}
+        centre = {n for n in pos if self.row_of_anchor(snaps, n) == result["primary"]}
+        rows = {}
+        for n in pos:
+            a = self.row_of_anchor(snaps, n)
+            if a == result["primary"] or snaps[a][0] == "beside" or snaps[a][1] not in centre:
+                continue
+            row = rows.setdefault(a, {"snap": snaps[a], "members": set(), "offsets": {}})
+            row["members"].add(n)
+            on = snaps[a][1]
+            row["offsets"][n] = (pos[n][0] - pos[on][0], pos[n][1] - pos[on][1])
+        for a, row in rows.items():
+            on = row["snap"][1]
+            width = sum(size[n][0] for n in row["members"])
+            past = [n for n in row["members"] if note[n].get("past", (0, None))[1] == on]
+            over = [n for n in row["members"] if note[n].get("kind") == "over"]
+            row["oversized"] = bool(past) and width > size[on][0] and not over
+            row["claims"] = (bool(past) and width <= size[on][0]) or (bool(over) and not past)
+        return rows
 
     @staticmethod
     def row_of_anchor(snaps, n):

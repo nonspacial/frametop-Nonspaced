@@ -12,7 +12,8 @@ the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout
   shorter one's height. Less is the dead zone: one counts as above or below the other. A row is
   every panel whose height overlaps that of any panel in it, so two side panels that each overlap
   the middle one's are in its row; a panel stacked over one in it (overlapping it across) isn't.
-  Of two stacked panels that both could join, the one nearer the row's first panel's height does.
+  Of two stacked panels that both could join the centre row, the one nearer the centre panel's
+  height does.
 - The centre row is the centre panel's, side by side in order across, each at the top edge,
   centre or bottom edge of its neighbour toward the centre panel, whichever is nearest in VR.
 - Above and below. A panel goes onto the panel it overlaps in the row under it (over it, below),
@@ -22,10 +23,13 @@ the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout
   that side: past the end of the row, that's the end monitor's outer edge, fully above it.
 - Several panels on one monitor are a row of their own, side by side in order across, standing
   level on it (bottom edges level; top edges, below), and snapped as one, so every one over the
-  monitor shares a stretch of its edge (KWin's Up and Down reach it). Rows further out stand on
-  the ones before, the same way (a first guess, to revisit after testing). A row past the end
-  keeps its place at the end's outer edge; another that would overlap a panel already placed
-  takes the nearest snap point, on its monitor or another, where it overlaps nothing.
+  monitor shares a stretch of its edge (KWin's Up and Down reach it). The first row above (below)
+  the centre row is every panel above it with no other panel stacked under it, at any height;
+  rows further out stand on the ones before, the same way (a first guess, to revisit after
+  testing). Within a row, rows on one monitor claim their places in the order of CLAIMS: past an
+  end and fitting above it (its outer edge), right over a monitor, past an end and wider than it,
+  over a gap. One that would overlap a place already claimed takes the nearest snap point, on its
+  monitor or another, where it overlaps nothing; a later claim never moves an earlier one.
 - A monitor whose panel is hidden, or that has no panel, is off, and the rest close up. With the
   centre panel hidden, the shown panel nearest the centre point takes its place, as the primary.
 
@@ -38,6 +42,11 @@ Units: a monitor's size and the positions out are KDE's logical units; KDE's y g
 from layout_geometry import cross, surface_point, wrap, yaw_pitch
 
 DEAD_ZONE = 1 / 8   # of the shorter panel's height (rows) or the narrower one's width (above, below)
+# The order rows above or below claim their places in (_row_on): a row with a panel past the
+# real end of the row under it that fits above the end monitor, flush with its outer edge; one
+# with a panel right over its monitor; one past an end that's wider than that monitor; and one
+# whose panels are all over gaps within the row under it, which takes what's left.
+CLAIMS = ("past, fitting", "over a monitor", "past, oversized", "over a gap")
 BESIDE = ("centre", "top", "bottom")   # side snap points, in the order a tie takes them
 OVER = ("centre", "left", "right")     # snap points above or below
 
@@ -155,6 +164,19 @@ def row_of(seed, pool):
         row.append(min(can, key=lambda q: (abs(_mid_y(q) - _mid_y(seed)), abs(_mid_x(q) - _mid_x(seed)), _name(q))))
 
 
+def under(q, p, up):
+    """q is under p (over it, below: the centre row's way): stacked, overlapping it across, out of
+    its row, and nearer the centre row."""
+    return counts(q, p) and not same_row(q, p) and (_mid_y(q) < _mid_y(p) if up else _mid_y(q) > _mid_y(p))
+
+
+def next_row(pending, up):
+    """The next row out above (up) or below the rows placed so far: every panel of `pending` with
+    none of the others under it, whatever their heights, so all those that stand on the rows
+    placed (a panel high over the centre panel included) claim their places together."""
+    return [p for p in pending if not any(q is not p and under(q, p, up) for q in pending)]
+
+
 def _line(members, first, snaps, out):
     """Panels of a row side by side in order across, outwards both ways from `first`, each at its
     side snap point on the one before it: their rects relative to first's."""
@@ -183,12 +205,11 @@ def _row_on(row, base, up, snaps, rects, placed, pool, out):
     one target as a row of their own that snaps as one, standing level on it (bottom edges level,
     up; top edges, below), so each one over it shares a stretch of its edge.
 
-    Which kind a row is goes by its panels, each on its own. A row with a panel past the real
-    end of the row under it goes first, flush with that end's outer edge when the whole row fits
-    above that monitor (wider, at its nearest snap point, so a panel right over the monitor stays
-    on it): it keeps that place. Then the rows with a panel over their monitor, then those whose
-    panels are all over gaps within the row under them, which take what's left (even when
-    together they span a monitor). Each row takes the first place that overlaps nothing already
+    Rows claim their places in the order of CLAIMS, which goes by the row's panels each on its
+    own: past the real end of the row under it (and the row fits above that end's monitor), right
+    over its monitor, past an end (the row wider than that monitor), or all over gaps (even when
+    together they span a monitor). So a row that claims later never moves one that claims first.
+    Each row takes the first place that overlaps nothing already
     placed: on its target at its snap point, then its target's other snap points, then the other
     panels of `base`, then any panel of `pool` (the centre row and this side's rows before) or of
     this row, the one nearest its own place first. On the panel standing out furthest of those
@@ -204,20 +225,24 @@ def _row_on(row, base, up, snaps, rects, placed, pool, out):
         t = by_name[tname]
         first = min(members, key=lambda p: (abs(_mid_x(p)), _name(p)))
         given = snaps.get(first["name"])
-        # Each panel on its own: past the row's real end, over the monitor, or over a gap. The
-        # row they make together goes by the first that applies.
+        # Each panel on its own: past the row's real end, right over the monitor, or over a gap.
+        # The row's claim goes by those (CLAIMS).
         past = [p for p in members if not counts(p, t) and (
             (t is ends[1] and _mid_x(p) > _mid_x(t)) or (t is ends[0] and _mid_x(p) < _mid_x(t)))]
+        over = any(counts(p, t) for p in members)
+        fits = sum(p["w"] for p in members) <= rects[tname][2]
         point = over_snap((min(p["l"] for p in members), max(p["r"] for p in members)), t, base, given)
-        if past:   # its outer edge, kept for it: placed first
-            tier = 0
-            if given not in OVER and sum(p["w"] for p in members) <= rects[tname][2]:
-                # The whole row fits above the end monitor: flush with its outer edge. (Wider, it
-                # keeps its nearest snap point, so a panel right over the monitor stays on it.)
+        if past and fits:
+            tier = CLAIMS.index("past, fitting")
+            if given not in OVER:   # flush with the end's outer edge, fully above it
                 out_side = min(past, key=lambda p: (abs(_mid_x(p)), _name(p)))
                 point = "right" if _mid_x(out_side) > _mid_x(t) else "left"
-        else:   # on its monitor, or (none of them over it) over a gap, placed last with what's left
-            tier = 1 if any(counts(p, t) for p in members) else 2
+        elif over:   # (one wider than its monitor too: a panel right over it stays on it)
+            tier = CLAIMS.index("over a monitor")
+        elif past:   # wider than the end monitor: its nearest snap point, if it's still free
+            tier = CLAIMS.index("past, oversized")
+        else:
+            tier = CLAIMS.index("over a gap")
         plans.append((tier, min(abs(_mid_x(p)) for p in members), str(tname), tname,
                       sorted(members, key=lambda p: (_mid_x(p), _name(p))), point))
     plans.sort(key=lambda g: g[:3])
@@ -303,8 +328,7 @@ def arrange(monitors, eye, centre, snaps=None):
     for up, pending in sides.items():
         base, pool = list(centre_row), [p["name"] for p in centre_row]
         while pending:
-            seed = min(pending, key=lambda p: (p["b"] if up else -p["t"], _name(p)))
-            row = row_of(seed, pending)
+            row = next_row(pending, up)
             pending = [p for p in pending if p not in row]
             used = _row_on(row, base, up, snaps, rects, placed, pool, out)
             base = [q for q in base if q["name"] not in used] + row
