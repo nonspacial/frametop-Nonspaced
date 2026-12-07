@@ -724,6 +724,51 @@ class Hidden(Layouts):
         self.assertEqual(kde_layout.parked({}, sizes, ["W"]), {"W": (0, 0)})
 
 
+def tilted(p, degrees, hinge):
+    """Panel p (a "get") tilted about its bottom edge (hinge -1) or its top edge (1), its free edge
+    `degrees` toward its front (the eye): the bar menu's Tilt (screens/tiltrow.h)."""
+    t = math.radians(degrees) * (1 if hinge < 0 else -1)
+    c, s = math.cos(t), math.sin(t)
+    y = tuple(c * a + s * b for a, b in zip(p["y"], p["z"]))
+    z = tuple(-s * a + c * b for a, b in zip(p["y"], p["z"]))
+    h = p["height"] / 2
+    at = tuple(m + hinge * h * a - hinge * h * b for m, a, b in zip(p["center"], p["y"], y))
+    return {**p, "center": at, "y": y, "z": z}
+
+
+class TiltIgnored(unittest.TestCase):
+    """(#24, decision 11 on #6) The KDE layout ignores tilt: a row above or below the centre row
+    tilted toward you, or away, on its edge nearest the centre row, lays out as it did."""
+
+    def setUp(self):
+        self.a = panel(0.0, 0.0, 1.6, 0.9)
+        self.side = panel(46.0, 0.0, 1.6, 0.9)
+        self.above = panel(8.0, 0.9, 1.2, 0.675)       # its bottom on A's top
+        self.next = panel(42.0, 0.9, 1.2, 0.675)       # ...and one beside it
+        self.below = panel(-5.0, -0.7875, 1.2, 0.675)  # its top on A's bottom
+
+    def ms(self, above, nxt, below):
+        return [monitor("A", (1920, 1080), self.a), monitor("S", (1920, 1080), self.side),
+                monitor("B", (1440, 810), above), monitor("N", (1440, 810), nxt), monitor("D", (1440, 810), below)]
+
+    def test_tilted_rows_lay_out_as_they_did(self):
+        flat = kde_layout.arrange(self.ms(self.above, self.next, self.below), EYE, "A")
+        self.assertEqual(problems(flat, self.ms(self.above, self.next, self.below)), [])
+        for deg in (5, 20, 45, -15):
+            ms = self.ms(tilted(self.above, deg, -1), tilted(self.next, deg, -1), tilted(self.below, deg, 1))
+            got = kde_layout.arrange(ms, EYE, "A")
+            self.assertEqual(got["positions"], flat["positions"], deg)
+            self.assertEqual(got["snaps"], flat["snaps"], deg)
+
+    def test_the_hinge_stays(self):
+        """(the helper) the bottom edge stays where it was, the top comes toward the eye."""
+        t = tilted(self.above, 30, -1)
+        bottom = lambda p: tuple(c - 0.3375 * y for c, y in zip(p["center"], p["y"]))   # noqa: E731
+        top = lambda p: tuple(c + 0.3375 * y for c, y in zip(p["center"], p["y"]))   # noqa: E731
+        self.assertTrue(all(abs(a - b) < 1e-9 for a, b in zip(bottom(t), bottom(self.above))))
+        self.assertLess(math.dist(top(t), EYE), math.dist(top(self.above), EYE) - 0.1)
+
+
 class JoinedInVr(unittest.TestCase):
     """Panels joined in VR (edge snapping, #20) give the rule their snap point (arrange_joined)."""
 

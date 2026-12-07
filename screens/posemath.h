@@ -84,6 +84,23 @@ M RollZ(double rad) {
     return m;
 }
 
+// A pitch about a pose's own right axis (x), its top toward its front for rad > 0: Mul(p, RotX(rad)).
+template <class M>
+M RotX(double rad) {
+    M m = Identity<M>();
+    m.m[1][1] = m.m[2][2] = float(std::cos(rad));
+    m.m[2][1] = float(std::sin(rad)), m.m[1][2] = float(-std::sin(rad));
+    return m;
+}
+
+// Pose p turned by `turn` (a rotation in its own frame) about its own point h, which stays where it
+// was: p * T(h) * turn * T(-h). The general form of what vr.cpp's LevelledPose and FaceAbout each do; a tilt
+// about a panel's hinge (tiltrow.h) is this with RotX.
+template <class M>
+M TurnAbout(const M &p, const double h[3], const M &turn) {
+    return Mul(Mul(Mul(p, Translation<M>(h[0], h[1], h[2])), turn), Translation<M>(-h[0], -h[1], -h[2]));
+}
+
 // The roll (radians, as RollZ takes it) that levels pose p where it is, facing the same way: its right
 // edge horizontal and its top up, so Mul(p, RollZ(*rad)) has no tilt (DEE-337, the roll button's tap).
 // The shortest way round: a screen upside down turns half a turn. False facing straight up or down

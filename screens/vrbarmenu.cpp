@@ -2,7 +2,8 @@
 // a hold and press acts as the current behavior"), and the edge each panel's bar is on. It looks as the
 // Option C design draws it (user, 2026-11-19: "Use that as the design"; barmenuart.h, menulayout.h).
 //   A tap on the bar (vr.cpp's BarTap), a poke on it, or `barside N menu` opens the main page: quick tiles
-// on top (Curved, Rotate; a floating window's To Desktop and Close), then Placement, a PC app window's Scale
+// on top (Curved, Rotate, Tilt in a row above or below the centre row; a floating window's To Desktop and
+// Close), then Placement, a PC app window's Scale
 // (vrappscale.cpp), View in Theater, Move All Windows, Bar Position and Reset Layout (panelmenu.h). Placement opens its page: In the Room,
 // Keep in View, Tiled (the one it is checked) and Stay Shown while it's on the dashboard.
 // A right click on the bar, as before, or `barside N edges` opens the edges page: Bottom, Top, Left,
@@ -10,9 +11,10 @@
 // this panel's own from then on), and View in Theater where the panel has it. Bar Position goes there
 // with Back first. It opens over the panel beside the bar at the spot clicked, toward its middle
 // (barside::MenuAt), a row lit under a laser, the 3D mouse or a fingertip near it; its bar goes blue.
-//   A click on a row does it and closes the menu; Rotate and Move All Windows are held (a press starts
-// the roll or the layout's carry, the release ends it; Rotate let go without turning levels the panel,
-// as the roll button's click did). A fingertip coming through a row presses it (tiptap.h): Rotate levels.
+//   A click on a row does it and closes the menu; Rotate, Tilt and Move All Windows are held (a press
+// starts the roll, the tilt or the layout's carry, the release ends it; Rotate let go without turning
+// levels the panel, as the roll button's click did, and Tilt faces its row to you: vrtilt.cpp). A
+// fingertip coming through a row presses it (tiptap.h): Rotate levels, Tilt faces you.
 // It closes on its own after kMenuIdleMs with nothing on it, when its panel hides, or on another tap on
 // the same bar. Its panel's controls stay shown while it's open. One overlay for every panel.
 //   A curved desktop screen or remote display has two rows more under the tiles (user, 2026-11-29: "it
@@ -63,7 +65,7 @@ struct {
     int hover = -1;            // the row under a laser, -1 none
     int handHover = -1;        // ...under a fingertip near it
     int64_t openedMs = -1, usedMs = -1;   // opened; opened, or a laser moved on it, then
-    vr::TrackedDeviceIndex_t holding = kNone;   // a held row's device (Rotate, Move All Windows) till it's let go
+    vr::TrackedDeviceIndex_t holding = kNone;   // a held row's device (Rotate, Tilt, Move All Windows) till it's let go
     vr::TrackedDeviceIndex_t sliding = kNone;   // the device dragging the radius slider till it's let go
     bool slid = false;         // ...and it changed the radius (kept as it's let go: EndSlide)
     tiptap::Tap tip[2];        // each index tip's way through it
@@ -142,6 +144,7 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.tiled = TileTiled(i);
     k.centres = k.tiled && i != SteamDashIndex();
     k.curved = s.curve > 0 && !k.tiled;
+    k.tilts = !k.tiled && !k.rides && TiltOffered(i);   // (vrtilt.cpp: not the centre row)
     return k;
 }
 
@@ -185,6 +188,7 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
     switch (r.item) {
         case Item::Curve: l.icon = Icon::Curved; break;
         case Item::Rotate: l.icon = Icon::Rotate; break;
+        case Item::Tilt: l.icon = Icon::Tilt; break;
         case Item::Dock: l.icon = Icon::Desktop; break;
         case Item::Close: l.icon = Icon::Close, l.red = true; break;
         case Item::Placement:
@@ -307,6 +311,11 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
             StartDrag(s, Drag::Roll, dev);
             if (s.drag == Drag::Roll) g_menu.holding = dev, g_menu.hover = row;   // (lit while held, the laser anywhere)
             return;
+        case Item::Tilt:
+            if (dev == kNone) break;   // (a fingertip's tap faces it to you)
+            StartDrag(s, Drag::Tilt, dev);
+            if (s.drag == Drag::Tilt) g_menu.holding = dev, g_menu.hover = row;   // (lit while held, the laser anywhere)
+            return;
         case Item::MoveAll:
             if (dev == kNone) return (void)std::printf("screen %d: Move All Windows is a laser's hold\n", i + 1);
             LayoutGrabStart(s, i, dev);
@@ -318,6 +327,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
     switch (r.item) {
         case Item::Curve: ToggleCurve(s); break;
         case Item::Rotate: LevelScreen(s, i, by); break;
+        case Item::Tilt: TiltFace(i, by); break;
         case Item::InRoom: PlaceInRoom(s, i, by); break;
         case Item::KeepInView:
             if (s.pinned != vr::k_unTrackedDeviceIndex_Hmd) TogglePinView(s, i, by);   // (off the dashboard or a wrist too)
@@ -517,9 +527,13 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data) {
             // Rotate pressed and let go without turning: a click, which levels it (as the roll button did)
             const bool level = g_menu.holding == dev && it != g_screens.end() && it->second.drag == Drag::Roll &&
                                it->second.dragDevice == dev && RollClick(it->second);
-            if (g_menu.holding == dev) CloseMenu(level ? "Rotate tapped" : "let go");
+            // ...and Tilt: a click, which faces its row to you again
+            const bool face = g_menu.holding == dev && it != g_screens.end() && it->second.drag == Drag::Tilt &&
+                              it->second.dragDevice == dev && TiltClick(panel);
+            if (g_menu.holding == dev) CloseMenu(level ? "Rotate tapped" : face ? "Tilt tapped" : "let go");
             EndDragsBy(dev);
             if (level) LevelScreen(it->second, panel, DeviceLabel(dev).c_str());
+            if (face) TiltFace(panel, DeviceLabel(dev).c_str());
             ReleaseAwayBy(dev, ev.data.mouse.button, handle, data);
         }
     }

@@ -59,7 +59,7 @@ inline Mat PanelPose(double x, double y, double z, double yawDeg, double pitchDe
     return posemath::PanelPose<Mat>(x, y, z, yawDeg, pitchDeg, rollDeg);
 }
 
-enum class Drag { None, Move, Resize, Roll };
+enum class Drag { None, Move, Resize, Roll, Tilt };   // (Tilt: a row tilted from the bar menu, vrtilt.cpp)
 enum class Mode { Always, Dashboard, Gesture, Toggle };
 enum class Lasers { Always, OutsideGames, Dashboard };
 enum class InGames { Visible, Hide };
@@ -510,6 +510,22 @@ bool SetKdeSpot(int index, const edgesnap::Join &j, int gen);   // `kdespot`, ft
 void KdeSpotForget();   // a question waiting for it is forgotten: its answer is late (a drop, a two-hand turn)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
+// The panels a snap can go to (in the room, shown, not tiles or glued or pinned), as the snap sees them;
+// and after panels moved without a hand (a tilt): their joins kept where they still hold, broken where
+// not, and the layout file told.
+std::vector<edgesnap::Panel<Mat>> RoomPanels();
+void JoinsAfterMove(const std::vector<int> &moved);
+// vrtilt.cpp: the bar menu's Tilt (tiltrow.h). TiltOffered: panel i's row can tilt (not the centre row).
+// TiltBegin, from StartDrag's Drag::Tilt: false, it can't (why printed). UpdateTilt each tick while held;
+// TiltClick: let go without turning it; TiltEnded, from EndDrag: its joins kept or broken. TiltFace (a
+// click, a fingertip's tap, `tilt N face`) and TiltBy (`tilt N DEGREES`): at once; false, it can't (*why).
+bool TiltOffered(int i);
+bool TiltBegin(Screen &s, int i, vr::TrackedDeviceIndex_t dev);
+void UpdateTilt(Screen &s, int i);
+bool TiltClick(int i);
+void TiltEnded(int i);
+bool TiltFace(int i, const char *by, std::string *why = nullptr);
+bool TiltBy(int i, double towardDeg, const char *by, std::string *why = nullptr);
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();

@@ -294,6 +294,25 @@ std::string JoinsReply() {
 
 bool SetSnapGlowColor(const char *hex) { return barhit::Color(hex, &g_glowColor); }
 
+std::vector<SnapPanel> RoomPanels() { return Others(-1); }
+
+void JoinsAfterMove(const std::vector<int> &moved) {
+    auto in = [&](int i) { return std::find(moved.begin(), moved.end(), i) != moved.end(); };
+    std::vector<int> changed;
+    for (auto &[i, o] : g_screens) {
+        if (!o.join.on() || (!in(i) && !in(o.join.to))) continue;
+        const auto to = g_screens.find(o.join.to);
+        Mat p, q;
+        if (to != g_screens.end() && Snappable(i, o, &p) && Snappable(o.join.to, to->second, &q) &&
+            edgesnap::Holds(PanelOf(i, o, p), PanelOf(o.join.to, to->second, q), o.join))
+            continue;
+        o.join = {};
+        Log(i, "no longer joined: moved off its neighbour", o.join);
+        changed.push_back(i);
+    }
+    Keep(changed);
+}
+
 // ---------------------------------------------------------------- the glow
 
 namespace {

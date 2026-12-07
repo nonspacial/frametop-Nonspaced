@@ -319,6 +319,7 @@ const char *DragName(Drag d) {
         case Drag::Move: return "move";
         case Drag::Resize: return "resize";
         case Drag::Roll: return "roll";
+        case Drag::Tilt: return "tilt";
         default: return "none";
     }
 }
@@ -1358,7 +1359,7 @@ bool ModeVisible() {
 void ApplyAlpha(const Screen &s) {
     vr::VROverlay()->SetOverlayAlpha(s.overlay, s.alpha);
     for (const auto &[k, sub] : s.subs) vr::VROverlay()->SetOverlayAlpha(sub.overlay, s.alpha);
-    bool active[kControls] = {s.hover[kBarPart] || s.barPressMs >= 0 || s.drag == Drag::Move || s.drag == Drag::Roll || BarMenuOn(ScreenIndexOf(s)),
+    bool active[kControls] = {s.hover[kBarPart] || s.barPressMs >= 0 || s.drag == Drag::Move || s.drag == Drag::Roll || s.drag == Drag::Tilt || BarMenuOn(ScreenIndexOf(s)),
                               s.hover[kResizePart] || s.drag == Drag::Resize};
     for (const auto &[k, kind] : kHandControls) active[k] = active[k] || (s.handHover >> int(kind) & 1);
     const auto controls = s.Controls();
@@ -1939,6 +1940,8 @@ void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
         if (!LaserPose(dev, &l) || !RollLever(s, l) || !RollLaserAngle(s, l, &s.rollAngle, &s.rollRadius))
             s.drag = Drag::None, s.dragDevice = kNone;
     }
+    // the bar menu's Tilt: its row about the edge nearest the centre row (vrtilt.cpp)
+    if (mode == Drag::Tilt && !TiltBegin(s, ScreenIndexOf(s), dev)) s.drag = Drag::None, s.dragDevice = kNone;
     if (s.drag != Drag::None)
         std::printf("screen %d: %s by the %s%s\n", ScreenIndexOf(s) + 1, DragName(mode), DeviceLabel(dev).c_str(),
                     vr::VROverlay()->IsDashboardVisible() ? " (Steam menu open)" : "");
@@ -2035,7 +2038,8 @@ void SendStretch(Screen &s) {
 // Stop moving where it is (a command took over).
 void EndDrag(Screen &s) {
     if (s.drag != Drag::None) std::printf("screen %d: %s ended\n", ScreenIndexOf(s) + 1, DragName(s.drag));
-    const bool moved = s.drag != Drag::None;
+    // (a tilt keeps its curve: fitting it again would move the corners its hinge holds)
+    const bool moved = s.drag != Drag::None && s.drag != Drag::Tilt, tilted = s.drag == Drag::Tilt;
     // (a floating window's last resize may be answered after the release: its corner stays kept a while)
     if (s.drag == Drag::Resize) s.keepUntil = g_tick + 45;
     else s.keepX = -1, s.keepY = 1;
@@ -2051,6 +2055,7 @@ void EndDrag(Screen &s) {
     s.snapNow = s.kdeSpot = {};   // (its glow fades: UpdateSnapGlow)
     LightBar(s, false);
     ApplyAlpha(s);
+    if (tilted) TiltEnded(ScreenIndexOf(s));
     if (moved) FitCurve(s);
 }
 
@@ -2589,6 +2594,7 @@ void UpdateDrag(Screen &s, int index) {
         CheckWristAim(s, d, raw);
         return;
     }
+    if (s.drag == Drag::Tilt) return UpdateTilt(s, index);   // (vrtilt.cpp)
     if (s.drag == Drag::Roll) {
         // Like turning a knob: the screen turns as far as the laser has gone around its centre.
         double a;

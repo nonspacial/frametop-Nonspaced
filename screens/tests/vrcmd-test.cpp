@@ -50,6 +50,7 @@ int main() {
         {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock}, {"join 2 1 right top", Join}, {"join 2 none", Join},
         {"joins", Joins}, {"kdespot 2 1 above right", KdeSpotSet}, {"kdespot 2 none", KdeSpotSet},
         {"kdespot 2 1 above right gen 3", KdeSpotSet}, {"kdespot 2 none gen 3", KdeSpotSet},
+        {"tilt 4 15", Tilt}, {"tilt 4 face", Tilt},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -191,6 +192,11 @@ int main() {
                                                                          Parse("kdespot 2 none gen 13", t) == KdeSpotSet && t.to == -1 && t.seq == 13); }
     { Cmd t; check("kdespot without one: none to match", Parse("kdespot 2 1 below left", t) == KdeSpotSet && t.seq == -1); }
     check("groups: joins are panels'", GroupOf(Join) == PanelGroup && GroupOf(Joins) == PanelGroup && GroupOf(KdeSpotSet) == PanelGroup);
+    { Cmd t; check("tilt: panel and degrees toward you", Parse("tilt 4 -12.5", t) == Tilt && t.n == 4 && near(t.pitch, -12.5) && !t.word[0]); }
+    { Cmd t; check("tilt face: facing you again", Parse("tilt 4 face", t) == Tilt && t.n == 4 && !std::strcmp(t.word, "face")); }
+    check("tilt: degrees or face, no more than 90, nothing after", V("tilt 4") == Unknown && V("tilt 4 up") == Unknown &&
+                                                                    V("tilt 4 95") == Unknown && V("tilt 4 10 x") == Unknown);
+    check("groups: tilt is a panel's", GroupOf(Tilt) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 
     // Which handler runs each verb (ft_vr_command's dispatch): every verb has one, Unknown none.

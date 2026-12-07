@@ -11,7 +11,7 @@ namespace barmenuicons {
 
 enum class Icon {
     None, Curved, Rotate, Desktop, Close, Theater, InRoom, InView, Dashboard, Tiled, Controller, StayShown, Centre, MoveAll,
-    BarPosition, Reset, Back, Chevron, Check, Scale, Lock,
+    BarPosition, Reset, Back, Chevron, Check, Scale, Lock, Tilt,
 };
 
 inline std::vector<iconpath::Shape> Shapes(Icon i) {
@@ -52,6 +52,8 @@ inline std::vector<iconpath::Shape> Shapes(Icon i) {
         case Icon::Scale:
             return {{Parse("M14 4h2.4L22 20h-2.5l-1.4-4.2h-5.8L10.9 20H8.4zM15.2 7l-2.2 6.6h4.4z"), true},
                     {Parse("M4.4 11h1.7L9.4 20H7.6l-.8-2.4H3.7L2.9 20H1.1zM5.2 13l-1.1 3.2h2.3z"), true}};
+        // (not the design's either: a panel tipped toward you on its hinge, in Rotate's style)
+        case Icon::Tilt: return {{Parse("M3 4h18l-3 12H6z")}, {{Rect(3, 20, 18, 2, 1)}}};
         case Icon::None: break;
     }
     return {};
