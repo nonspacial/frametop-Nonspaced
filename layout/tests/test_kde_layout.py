@@ -462,27 +462,139 @@ def random_layout(rng, sizes, free_metres=False):
     return ms
 
 
+class ReviewThree(Layouts):
+    """Cases from review round 3 on #18."""
+
+    def test_s2_a_row_with_a_panel_past_the_end_snaps_to_the_outer_edge(self):
+        """G over the gap before R and P past R's end, both on R: their row goes flush with R's
+        outer edge (not R's left edge, which left P 960 short of it)."""
+        ms = [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.2, 0.675)),
+              monitor("R", (1920, 1080), panel(45.0, 0.0, 1.2, 0.675)),
+              monitor("G", (480, 270), panel(24.0, 1.0, 0.3, 0.17)),
+              monitor("P", (480, 270), panel(79.0, 1.0, 0.8, 0.45))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual(result["snaps"]["G"], ("above", "R", "right"))
+        self.assertEqual(result["snaps"]["P"], ("beside", "G", "bottom"))
+        self.assertEqual(r["P"][0] + 480, r["R"][0] + 1920)
+
+    def test_s5_a_row_of_gap_panels_waits_for_one_over_a_monitor(self):
+        """A and B in the gaps either side of M, both on M, wide in KDE; Q right over R: Q keeps
+        R's centre, and A and B's row takes the place left on M."""
+        ms = [monitor(n, (1920, 1080), panel(a, 0.0, 1.2, 0.675)) for n, a in (("L", -45.0), ("M", 0.0), ("R", 45.0))]
+        ms += [monitor("A", (1920, 540), panel(-21.5, 1.0, 0.3, 0.17)),
+               monitor("B", (1920, 540), panel(21.5, 1.0, 0.3, 0.17)),
+               monitor("Q", (1920, 1080), panel(45.0, 1.0, 0.6, 0.34))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual(result["snaps"]["Q"], ("above", "R", "centre"))
+        self.assertEqual(r["Q"][0], r["R"][0])
+        self.assertIn(("above", "M"), {result["snaps"][n][:2] for n in "AB"})   # (their row on M)
+
+    def test_s6_off_in_a_stable_order(self):
+        ms = [monitor(n, (1920, 1080), None) for n in ("B", "A")] + [monitor("C", (1920, 1080), panel(0, 0, 1, 0.5))]
+        self.assertEqual(kde_layout.arrange(ms, EYE, "C")["off"], ["A", "B"])
+
+
+def row_with_gaps(rng, sizes):
+    """A row of 2 to 4 monitors (the centre one, M0, among them) with gaps between them, and 1 to
+    4 panels above or below it: over the gaps (overlapping neither neighbour), past either end,
+    or over a monitor, so gap panels and past-the-end panels often share a monitor."""
+    widths = [rng.uniform(0.6, 1.8) for _ in range(rng.randint(2, 4))]
+    edges, x = [], 0.0
+    for w in widths:
+        edges.append((x, x + span(w)))
+        x += span(w) + rng.uniform(4, 25)
+    shift = rng.choice([(a + b) / 2 for a, b in edges])   # one of them straight ahead
+    order = list(range(len(widths)))
+    rng.shuffle(order)   # which one is M0
+    ms = []
+    ends = {-1: f"M{order[0]}", 1: f"M{order[-1]}"}
+    for k, (w, (a, b)) in zip(order, zip(widths, edges)):
+        size = rng.choice(sizes)
+        ms.append(monitor(f"M{k}", size, panel((a + b) / 2 - shift, 0.0, w, w * size[1] / size[0])))
+    for j in range(rng.randint(1, 4)):
+        kind = rng.choice(["gap", "past", "over"])
+        if kind == "gap" and len(edges) > 1:
+            i = rng.randrange(len(edges) - 1)
+            lo, hi = edges[i][1], edges[i + 1][0]
+            across, w = (lo + hi) / 2 + rng.uniform(-1, 1), min(1.0, (hi - lo) * 0.03)
+        elif kind == "past":
+            end = rng.choice([-1, 1])
+            past = (end, ends[end])
+            w = rng.uniform(0.3, 1.2)
+            away = rng.uniform(2, 30) + span(w) / 2
+            across = edges[-1][1] + away if end > 0 else edges[0][0] - away
+        else:
+            a, b = rng.choice(edges)
+            across, w = rng.uniform(a, b), rng.uniform(0.3, 1.5)
+        size = rng.choice(sizes)
+        height = rng.choice([1, -1]) * rng.uniform(1.0, 1.6)
+        ms.append(monitor(f"P{j}", size, panel(across - shift, height, max(w, 0.05), max(w, 0.05) * size[1] / size[0]),
+                          hidden=rng.random() < 0.1))
+        if kind == "past":
+            ms[-1]["past"] = past   # (the test's own note: which end it's past)
+    return ms
+
+
 SIZES = {"desk": [(1920, 1080), (3072, 1728), (2259, 1271), (1280, 800), (1080, 1920)],
          "wide and narrow": [(7680, 1080), (5120, 1440), (3840, 2160), (600, 1920), (400, 1200), (960, 540)]}
 
 
 class Property(Layouts):
+    def check_both_orders(self, ms, rng):
+        """No problems(), and the same result (all of it) with the monitors in another order."""
+        result, _ = self.arrange(ms, "M0")
+        shuffled = ms[:]
+        rng.shuffle(shuffled)
+        self.assertEqual(kde_layout.arrange(shuffled, EYE, "M0"), result, "the order of the monitors changed it")
+        self.assertEqual(kde_layout.arrange(ms[::-1], EYE, "M0"), result, "the order of the monitors changed it")
+
     def test_random_layouts(self):
         """Seeded random layouts, desk-like sizes and very wide and narrow ones, as big in VR as
-        their pixels or not: no problems(), and the same layout whatever the monitors' order."""
+        their pixels or not."""
         for seed, (kind, sizes) in enumerate(SIZES.items()):
             for free in (False, True):
                 rng = random.Random(18 + 10 * seed + free)
                 for trial in range(600):
                     ms = random_layout(rng, sizes, free)
                     with self.subTest(kind=kind, free=free, trial=trial):
-                        result, _ = self.arrange(ms, "M0")
-                        shuffled = ms[:]
-                        rng.shuffle(shuffled)
-                        again = kde_layout.arrange(shuffled, EYE, "M0")
-                        for got in (result, again):
-                            got["off"] = sorted(got["off"])
-                        self.assertEqual(again, result, "the order of the monitors changed the layout")
+                        self.check_both_orders(ms, rng)
+
+    def test_rows_with_gaps(self):
+        """Seeded rows with gaps and panels over the gaps, past the ends and over the monitors. And
+        the outer-edge rule: a row with a panel past an end, standing on that end's monitor and no
+        wider than it, is flush with its outer edge."""
+        checked = 0
+        for seed, (kind, sizes) in enumerate(SIZES.items()):
+            rng = random.Random(1800 + seed)
+            for trial in range(800):
+                ms = row_with_gaps(rng, sizes)
+                with self.subTest(kind=kind, trial=trial):
+                    self.check_both_orders(ms, rng)
+                    result = kde_layout.arrange(ms, EYE, "M0")
+                    r, snaps = rects(result, ms), result["snaps"]
+                    for m in ms:
+                        if "past" not in m or m["name"] not in snaps:
+                            continue
+                        n = self.row_of_anchor(snaps, m["name"])
+                        (side, end), (rel, on, _) = m["past"], snaps.get(n, ("beside", None, None))
+                        if rel == "beside" or on != end:
+                            continue   # (in the centre row, or a row further out)
+                        row = {x for x in snaps if self.row_of_anchor(snaps, x) == n} | {n}
+                        x0, x1 = min(r[x][0] for x in row), max(r[x][0] + r[x][2] for x in row)
+                        if x1 - x0 <= r[end][2]:
+                            checked += 1
+                            self.assertEqual(x1 if side > 0 else x0, r[end][0] + r[end][2] if side > 0 else r[end][0],
+                                             f"{sorted(row)} not at {end}'s outer edge")
+        self.assertGreater(checked, 200)   # (the rule was put to the test often enough)
+
+    @staticmethod
+    def row_of_anchor(snaps, n):
+        """The panel n's row stands on its monitor by (following "beside" to one above or below)."""
+        seen = set()
+        while snaps.get(n, ("",))[0] == "beside" and n not in seen:
+            seen.add(n)
+            n = snaps[n][1]
+        return n
 
 
 class Seam(Layouts):

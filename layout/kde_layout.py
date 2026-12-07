@@ -183,13 +183,17 @@ def _row_on(row, base, up, snaps, rects, placed, pool, out):
     one target as a row of their own that snaps as one, standing level on it (bottom edges level,
     up; top edges, below), so each one over it shares a stretch of its edge.
 
-    The rows past the real ends of the row under them go first, flush with its end's outer edge:
-    they keep that place. Then the rows over a monitor, then those over a gap within the row
-    under them, which take what's left. Each row takes the first place that overlaps nothing already placed: on its
-    target at its snap point, then its target's other snap points, then the other panels of
-    `base`, then any panel of `pool` (the centre row and this side's rows before) or of this row,
-    the one nearest its own place first. On the panel standing out furthest of those (the highest,
-    up) it overlaps nothing, so there's always one. Returns the names of the panels the rows stand on."""
+    Which kind a row is goes by its panels, each on its own. A row with a panel past the real
+    end of the row under it goes first, flush with that end's outer edge when the whole row fits
+    above that monitor (wider, at its nearest snap point, so a panel right over the monitor stays
+    on it): it keeps that place. Then the rows with a panel over their monitor, then those whose
+    panels are all over gaps within the row under them, which take what's left (even when
+    together they span a monitor). Each row takes the first place that overlaps nothing already
+    placed: on its target at its snap point, then its target's other snap points, then the other
+    panels of `base`, then any panel of `pool` (the centre row and this side's rows before) or of
+    this row, the one nearest its own place first. On the panel standing out furthest of those
+    (the highest, up) it overlaps nothing, so there's always one. Returns the names of the panels
+    the rows stand on."""
     groups = {}
     for p in row:
         groups.setdefault(target(p, base)["name"], []).append(p)
@@ -198,15 +202,22 @@ def _row_on(row, base, up, snaps, rects, placed, pool, out):
     plans = []
     for tname, members in groups.items():
         t = by_name[tname]
-        span = {"l": min(p["l"] for p in members), "r": max(p["r"] for p in members)}
         first = min(members, key=lambda p: (abs(_mid_x(p)), _name(p)))
-        point = over_snap((span["l"], span["r"]), t, base, snaps.get(first["name"]))
-        if counts(span, t):
-            tier = 1   # on its monitor
-        elif (t is ends[1] and _mid_x(span) > _mid_x(t)) or (t is ends[0] and _mid_x(span) < _mid_x(t)):
-            tier = 0   # past the row's real end: its outer edge is kept for it
-        else:
-            tier = 2   # over a gap within the row: what's left
+        given = snaps.get(first["name"])
+        # Each panel on its own: past the row's real end, over the monitor, or over a gap. The
+        # row they make together goes by the first that applies.
+        past = [p for p in members if not counts(p, t) and (
+            (t is ends[1] and _mid_x(p) > _mid_x(t)) or (t is ends[0] and _mid_x(p) < _mid_x(t)))]
+        point = over_snap((min(p["l"] for p in members), max(p["r"] for p in members)), t, base, given)
+        if past:   # its outer edge, kept for it: placed first
+            tier = 0
+            if given not in OVER and sum(p["w"] for p in members) <= rects[tname][2]:
+                # The whole row fits above the end monitor: flush with its outer edge. (Wider, it
+                # keeps its nearest snap point, so a panel right over the monitor stays on it.)
+                out_side = min(past, key=lambda p: (abs(_mid_x(p)), _name(p)))
+                point = "right" if _mid_x(out_side) > _mid_x(t) else "left"
+        else:   # on its monitor, or (none of them over it) over a gap, placed last with what's left
+            tier = 1 if any(counts(p, t) for p in members) else 2
         plans.append((tier, min(abs(_mid_x(p)) for p in members), str(tname), tname,
                       sorted(members, key=lambda p: (_mid_x(p), _name(p))), point))
     plans.sort(key=lambda g: g[:3])
@@ -260,7 +271,7 @@ def arrange(monitors, eye, centre, snaps=None):
     by_name = {m["name"]: m for m in monitors}
     with_panel = [m for m in monitors if m.get("panel")]
     if not with_panel:
-        return {"positions": {}, "off": [m["name"] for m in monitors], "primary": None, "snaps": {}}
+        return {"positions": {}, "off": sorted((m["name"] for m in monitors), key=str), "primary": None, "snaps": {}}
     c = by_name.get(centre)
     origin_panel = (c if c and c.get("panel") else with_panel[0])["panel"]
     origin = yaw_pitch(tuple(a - b for a, b in zip(origin_panel["center"], eye)))[0]
@@ -269,7 +280,7 @@ def arrange(monitors, eye, centre, snaps=None):
         l, r, b, t = wall(m["panel"], eye, origin)
         items[m["name"]] = {"name": m["name"], "w": int(m["size"][0]), "h": int(m["size"][1]),
                             "l": l, "r": r, "b": b, "t": t}
-    off = [m["name"] for m in monitors if not m.get("panel") or m.get("hidden")]
+    off = sorted((m["name"] for m in monitors if not m.get("panel") or m.get("hidden")), key=str)
     shown = [items[m["name"]] for m in with_panel if not m.get("hidden")]
     if not shown:
         return {"positions": {}, "off": off, "primary": None, "snaps": {}}
