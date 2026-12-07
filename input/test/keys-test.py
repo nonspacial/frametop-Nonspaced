@@ -332,7 +332,7 @@ def check(label, got, want):
 
 
 META, RMETA, SHIFT, CTRL, RCTRL, ALT, A, C, F, J, P, TAB = 125, 126, 42, 29, 97, 56, 30, 46, 33, 36, 25, 15
-F24 = ["key 194 1", "key 194 0"]
+F24 = ["key 194 1 guard", "key 194 0 guard"]  # the relay's own F24 before a Meta tap's release, marked so
 
 
 def tests():
@@ -2085,9 +2085,13 @@ def touch_modifiers():
     touch("b")
     touch("a", "b")
     check("touch: let go and touched again: back", sets(), ["touch a b"])
-    to_relay("vrfacepress right b")  # the reader saw B's click (a button that isn't mapped)
+    to_relay("vrtouch right a b press b")  # the reader saw B's click (a button that isn't mapped)
     time.sleep(0.05)
     check("touch: the reader saw B pressed: out too", sets(), ["touch a"])
+    touch()
+    to_relay("vrtouch right x press x")  # a click and its touch in one snapshot: the touch never counts
+    time.sleep(0.15)
+    check("touch: X pressed as it was touched: never in the set", sets(), ["touch"])
     touch()
     sets()
     devices["controller"] = {}

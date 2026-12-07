@@ -19,6 +19,7 @@ pressing A keeps doing what A's mapping does, without Shift."""
 
 DEBOUNCE = 0.08  # a touch counts once it has lasted this long (s)
 RESEND = 1.0  # a set that isn't empty goes to ft-screens again this often (s)
+RETRY = 0.05  # a set ft-screens' socket had no room for goes again this soon (s)
 FACE = ("a", "b", "x", "y")  # the right hand's face buttons, in the order the set names them
 
 
@@ -32,6 +33,7 @@ class TouchSet:
         self.pressed = set()  # pressed while touched: out until let go
         self.blocked = False  # paused, or a VR game runs
         self.sent, self.sent_at = frozenset(), None  # the set ft-screens was told last, and when
+        self.due_set = None  # the set due() gave, until delivered() says it went
 
     def touch(self, buttons, now):
         """The face buttons touched now (a set of FACE names)."""
@@ -59,17 +61,26 @@ class TouchSet:
         return frozenset() if self.blocked else frozenset(self.on - self.pressed)
 
     def due(self, now):
-        """The datagram ft-screens should get now: on a change, and every RESEND while not empty."""
+        """The datagram ft-screens should get now: on a change, and every RESEND while not empty. It
+        counts as said only once delivered() says it went: until then it's due again."""
         self.tick(now)
         cur = self.current()
         if cur == self.sent and not (cur and self.sent_at is not None and now - self.sent_at >= RESEND):
+            self.due_set = None
             return None
-        self.sent, self.sent_at = cur, now
+        self.due_set = cur
         return " ".join(["touch", *(b for b in FACE if b in cur)])
+
+    def delivered(self, now):
+        """The datagram due() gave reached ft-screens (or nothing's there to hold anything)."""
+        if self.due_set is not None:
+            self.sent, self.sent_at, self.due_set = self.due_set, now, None
 
     def timeout(self, now):
         """Seconds until something is due (a touch counting, or a resend), or a long time."""
         waits = [t + DEBOUNCE - now for b, t in self.since.items() if b not in self.on]
         if self.sent and self.sent_at is not None:
             waits.append(self.sent_at + RESEND - now)
+        if self.due_set is not None:
+            waits.append(RETRY)  # (not delivered yet)
         return max(0.0, min(waits)) if waits else 3600.0

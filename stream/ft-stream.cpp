@@ -78,6 +78,7 @@
 #include "host.h"
 #include "hostinput.h"
 #include "route_settings.h"
+#include "streamkeys.h"
 #include "sharedclip.h"
 
 #include <netdb.h>
@@ -667,65 +668,16 @@ struct Viewer {
 
 #include "kwin-window.h"  // a KDE PC's windows from KWin Window Stream (issue 81)
 
-// Typing: Moonlight wants Windows virtual-key codes and the modifiers held.
-struct Keys {
-    char modifiers = 0;
-    std::set<unsigned> held;
-    // Meta held back (a Win press waits for the next key) and Metas whose combination was Frametop's:
-    // the input relay passes Meta's press on at once, and when it then makes a key combination of
-    // Frametop's own (Meta+A: carry_toggle), it keeps the key and sends F24 before Meta's release, so
-    // the desktop doesn't take it for a Meta tap. Here F24 after a held-back Meta drops the three (user,
-    // 2026-11-01: "the key combo is reaching vibepollo remote desktops": dropped F24 left a Win tap,
-    // which opened Start; sent as VK_F24, Win+F24 darkened the host's desktop). Any other key sends
-    // Meta first; Meta's release alone sends the tap.
-    std::set<unsigned> metaWaiting, metaTaken;
-
-    // F13 to F23 too, past the table's end (VK_F13..VK_F23).
-    static unsigned Vk(unsigned code) {
-        if (code >= KEY_F13 && code <= KEY_F23) return 0x7C + (code - KEY_F13);
-        return code < sizeof keyCodes / sizeof keyCodes[0] ? keyCodes[code] : 0;
-    }
-
-    void Send(unsigned code, bool down) {
-        const bool meta = code == KEY_LEFTMETA || code == KEY_RIGHTMETA;
-        if (meta && down) return void(metaWaiting.insert(code));
-        if (meta && !down) {
-            if (metaTaken.erase(code)) return;
-            if (metaWaiting.erase(code)) Put(code, true);   // (alone: a tap)
-            return Put(code, false);
-        }
-        if (code == KEY_F24 && (!metaWaiting.empty() || !metaTaken.empty())) {
-            metaTaken.insert(metaWaiting.begin(), metaWaiting.end());
-            metaWaiting.clear();
-            return;
-        }
-        if (down)
-            for (const unsigned m : metaWaiting) Put(m, true);
-        if (down) metaWaiting.clear();
-        Put(code, down);
-    }
-
-    void Put(unsigned code, bool down) {
-        const unsigned vk = Vk(code);
-        if (!vk) return;
-        if (down) held.insert(code);
-        else if (!held.erase(code)) return;  // never went down here
-        char m = 0;
-        switch (code) {
-            case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: m = MODIFIER_SHIFT; break;
-            case KEY_LEFTALT: case KEY_RIGHTALT: m = MODIFIER_ALT; break;
-            case KEY_LEFTCTRL: case KEY_RIGHTCTRL: m = MODIFIER_CTRL; break;
-            case KEY_LEFTMETA: case KEY_RIGHTMETA: m = MODIFIER_META; break;
-        }
-        if (m) modifiers = down ? char(modifiers | m) : char(modifiers & ~m);
-        LiSendKeyboardEvent(short(0x80 << 8 | vk), down ? KEY_ACTION_DOWN : KEY_ACTION_UP, modifiers);
-    }
-
-    void Blur() {
-        metaWaiting.clear(), metaTaken.clear();
-        while (!held.empty()) Put(*held.begin(), false);
-    }
-};
+// Typing: Moonlight wants Windows virtual-key codes and the modifiers held (streamkeys.h).
+static_assert(ftstream::streamkeys::kShift == MODIFIER_SHIFT && ftstream::streamkeys::kCtrl == MODIFIER_CTRL &&
+              ftstream::streamkeys::kAlt == MODIFIER_ALT && ftstream::streamkeys::kMeta == MODIFIER_META);
+using Keys = ftstream::streamkeys::Keys;
+static Keys StreamKeys() {
+    return Keys([](unsigned vk, bool down, char modifiers) {
+                    LiSendKeyboardEvent(short(0x80 << 8 | vk), down ? KEY_ACTION_DOWN : KEY_ACTION_UP, modifiers);
+                },
+                keyCodes, sizeof keyCodes / sizeof keyCodes[0]);
+}
 
 // Gamepad mode's pad ("pad ..." from ft-screens): controller 0, an Xbox pad with analog
 // triggers, there from its first state till "pad off" or a blur. The buttons are XInput's,
@@ -1027,7 +979,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     std::printf("stream: connected, %d kbit/s asked\n", bitrate);
     std::fflush(stdout);
 
-    Keys keys;
+    Keys keys = StreamKeys();
     Pad pad;
     bool owned[3] = {};  // ring buffers ft-screens shows or is about to
     bool live = false;
@@ -1062,8 +1014,18 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
                 keys.Send(c, down != 0);
             } else if (msg == "focus") {
                 g_clip.Focus();
-            } else if (msg == "blur") {
-                keys.Blur();
+            } else if (msg == "blur" || msg.rfind("blur keep ", 0) == 0) {
+                // typing left: every key comes up, but the touch modifiers' ("blur keep 42 56": the
+                // right laser is still here, and ft-screens lets go of them itself)
+                std::set<unsigned> keep;
+                for (size_t at = 9; at < msg.size();) {
+                    char *end = nullptr;
+                    const unsigned long code = std::strtoul(msg.c_str() + at, &end, 10);
+                    if (end == msg.c_str() + at) break;
+                    if (code <= KEY_MAX) keep.insert(unsigned(code));
+                    at = size_t(end - msg.c_str());
+                }
+                keys.Blur(keep);
                 pad.Off();
                 g_clip.Blur();
             } else if (msg.rfind("pad ", 0) == 0) {

@@ -177,6 +177,7 @@ def items(root, env=os.environ):
     out += [
         single("power/standby-test.cpp", CXX),   # ft-powerd's forced standby (power/standby.h)
         single("stream/test/hostinput-test.cpp", CXX, cflags="-Istream"),
+        single("stream/test/streamkeys-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/clipboard-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/audio-clock-test.cpp", CXX),
         single("stream/test/kwin-frame-test.cpp", CXX, cflags="-Istream", pkgs="libcrypto"),

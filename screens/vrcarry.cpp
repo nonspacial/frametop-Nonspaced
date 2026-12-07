@@ -211,7 +211,7 @@ static bool CarryTake(Screen &s, int i, vr::TrackedDeviceIndex_t dev) {
     StartDrag(s, Drag::Move, dev);
     if (s.drag != Drag::Move) return false;
     const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-    s.toggleCarry = true, s.carryMode = g_ctrl ? 1 : g_alt ? 2 : 0, s.carryWaitUntil = NowMs() + 400, s.carryAims = 0;
+    s.toggleCarry = true, s.carryMode = CtrlOn(i) ? 1 : AltOn(i) ? 2 : 0, s.carryWaitUntil = NowMs() + 400, s.carryAims = 0;
     s.carryDist = std::sqrt((at[0] - eye[0]) * (at[0] - eye[0]) + (at[1] - eye[1]) * (at[1] - eye[1]) + (at[2] - eye[2]) * (at[2] - eye[2]));
     s.carryGrab = Identity(), s.carryPlane = p;
     for (int k = 0; k < 3; ++k) s.carryAt[k] = at[k], s.carryEye[k] = eye[k];

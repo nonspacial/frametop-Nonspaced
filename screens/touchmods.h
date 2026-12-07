@@ -13,7 +13,7 @@
 // a face button out of it while it's pressed. Everything after that is ft-screens', and this header
 // is its pure part, so its test runs anywhere (screens/tests/touchmods-test.c):
 //   - where they go (ft_touch_target): the right laser's target: a desktop screen, a remote display's
-//     stream, or nowhere (off our panels, paused, the screens hidden, gamepad mode);
+//     stream, or nowhere (off our panels, paused, a VR game, the screens hidden, gamepad mode);
 //   - what a touch set holds there (ft_touch_decide): the modifiers, in the order they go down. The
 //     tinted beam (#28), move-all (#29) and the group resize (#30) add their answers to the decision;
 //   - the keys that takes (struct ft_touch, ft_touch_update): down on the target, up on the target
@@ -39,11 +39,20 @@ struct ft_touch_view {
     bool shown;    // the screens show (ft_vr_screens_shown: not hidden, not PIN locked)
     bool paused;   // Frametop is paused for a VR game
     bool gamepad;  // gamepad mode: the thumbs rest on the face buttons to play
+    bool game;     // a VR game runs (g_gameRunning), paused or not: the relay's word may be late or gone
 };
 
 static inline int ft_touch_target(const struct ft_touch_view *v) {
-    if (v->panel < 0 || !v->shown || v->paused || v->gamepad) return FT_TOUCH_NONE;
+    if (v->panel < 0 || !v->shown || v->paused || v->gamepad || v->game) return FT_TOUCH_NONE;
     return v->remote ? v->panel : FT_TOUCH_DESKTOP;
+}
+
+// A laser action on panel `panel` (remote: a remote display's; gsapp: a gamescope app's) counts the
+// touch modifiers held on target `on` (Alt+click carrying a window, a carry's Ctrl and Alt modes):
+// only on their own target. A gamescope app's panel is never one (gamescope isn't KWin).
+static inline bool ft_touch_on_panel(int on, int panel, bool remote, bool gsapp) {
+    if (on == FT_TOUCH_DESKTOP) return !remote && !gsapp;
+    return on >= 0 && remote && panel == on;
 }
 
 // The relay's touch set, from the words after "touch": the face buttons it names ("a", "b", "x", "y").
@@ -122,9 +131,14 @@ static inline void ft_touch_letgo(struct ft_touch *t) {
     t->spent = t->touched;
 }
 
-// A key, a mouse button, a laser's click or a scroll came after what's down: no release of those is a tap.
 static inline void ft_touch_not_alone(struct ft_touch *t) {
     for (unsigned i = 0; i < t->n; ++i) t->down[i].alone = false;
+}
+
+// A key, a mouse button, a laser's click or a scroll reached `target`: if that's where they're down,
+// no release of those is a tap. Input that went elsewhere (typing on a PC) changes nothing here.
+static inline void ft_touch_input(struct ft_touch *t, int target) {
+    if (t->n && t->on == target) ft_touch_not_alone(t);
 }
 
 // Target `target` let go of every key (a remote screen's blur, the desktop's screen closing): what
@@ -247,6 +261,21 @@ static inline bool ft_holds_other_mods(const struct ft_holds *h, int target, uns
     for (unsigned i = 0; i < h->n; ++i)
         if (h->h[i].target == target && (h->h[i].by & ~by)) return true;
     return false;
+}
+
+// Source `by` let go of everything on `target` (a remote display's typing blur: the keys'): what
+// another source holds stays.
+static inline void ft_holds_drop_by(struct ft_holds *h, int target, unsigned by) {
+    for (unsigned i = h->n; i-- > 0;)
+        if (h->h[i].target == target && !(h->h[i].by &= ~by)) h->h[i] = h->h[--h->n];
+}
+
+// The keys `by` holds on `target`, into out (FT_HOLDS_MAX of room): how many.
+static inline unsigned ft_holds_codes(const struct ft_holds *h, int target, unsigned by, uint32_t *out) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < h->n; ++i)
+        if (h->h[i].target == target && (h->h[i].by & by)) out[n++] = h->h[i].code;
+    return n;
 }
 
 // Target `target` let go of every key: nobody holds any there.

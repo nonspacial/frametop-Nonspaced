@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <string.h>
 #include "../touchmods.h"
+#include "../waiting-keys.h"
 
 static struct ft_touch_view on(int target) {
     struct ft_touch_view v = {.panel = -1, .shown = true};
@@ -42,6 +43,20 @@ int main(void) {
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // hidden, or Steam's PIN lock
     v.shown = true, v.gamepad = true;
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // the thumbs rest on the face buttons to play
+    v.gamepad = false, v.game = true;
+    assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // a VR game runs, unpaused (pause_auto off): ours too, not only the relay's
+    v.game = false;
+
+    // The relay's guard F24 says so ("key 194 1 guard"): only that one may be dropped, not a real F24.
+    assert(ft_key_to_word("guard") == FT_KEY_GUARD && ft_key_to_word("") == FT_KEY_TYPING);
+
+    // A laser action on a panel (Alt+click carrying a window, a carry's modes) counts the touch's
+    // modifiers only on the touch's own target: never on a gamescope app's panel, the desktop's for any
+    // desktop screen, a remote display's for that one alone.
+    assert(ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, false) && !ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, true));
+    assert(!ft_touch_on_panel(FT_TOUCH_DESKTOP, 101, true, false) && ft_touch_on_panel(101, 101, true, false));
+    assert(!ft_touch_on_panel(101, 102, true, false) && !ft_touch_on_panel(101, 3, false, false));
+    assert(!ft_touch_on_panel(FT_TOUCH_NONE, 3, false, false));
 
     // The relay's touch set ("touch a x"): the face buttons named, nothing else.
     assert(ft_touch_buttons("") == 0 && ft_touch_buttons("a x") == (FT_TOUCH_A | FT_TOUCH_X));
@@ -80,12 +95,18 @@ int main(void) {
     assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 1, D}));
     ft_touch_heard(&t, 0);
     assert(keys(ft_touch_update(&t, &v, false), 3, (int[]){F24, 1, D, F24, 0, D, AL, 0, D}));
-    // ...not with a key, click or scroll after it (Alt+click)
+    // ...not with a key, click or scroll after it that reached its target (Alt+click)
     ft_touch_heard(&t, FT_TOUCH_X);
     ft_touch_update(&t, &v, false);
-    ft_touch_not_alone(&t);
+    ft_touch_input(&t, D);
     ft_touch_heard(&t, 0);
     assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 0, D}));
+    // ...but input that went elsewhere (typing on a PC) leaves it a tap where it is
+    ft_touch_heard(&t, FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    ft_touch_input(&t, 101);
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 3, (int[]){F24, 1, D, F24, 0, D, AL, 0, D}));
     // ...nor with another modifier held there, by a keyboard (bug: Shift+F24 types in a terminal)
     ft_touch_heard(&t, FT_TOUCH_X);
     ft_touch_update(&t, &v, false);
@@ -202,6 +223,15 @@ int main(void) {
     assert(ft_holds_press(&h, D, AL, FT_BY_TOUCH));
     ft_holds_clear(&h);
     assert(h.n == 0 && ft_holds_release(&h, D, AL, FT_BY_TOUCH));
+    // A remote display's typing blur lets go of the keys' keys there, not the touch's: one both
+    // hold stays down (held by the touch alone now), one the keys held alone is gone.
+    assert(ft_holds_press(&h, 101, SH, FT_BY_TOUCH) && !ft_holds_press(&h, 101, SH, FT_BY_KEYS));
+    assert(ft_holds_press(&h, 101, CT, FT_BY_KEYS));
+    ft_holds_drop_by(&h, 101, FT_BY_KEYS);
+    assert(ft_holds_by(&h, 101, SH, FT_BY_TOUCH) && !ft_holds_by(&h, 101, SH, FT_BY_KEYS) && !ft_holds_by(&h, 101, CT, FT_BY_KEYS));
+    uint32_t kept[FT_HOLDS_MAX];
+    assert(ft_holds_codes(&h, 101, FT_BY_TOUCH, kept) == 1 && kept[0] == SH);
+    ft_holds_clear(&h);
     // full: a press with no room still goes, untracked (its release then goes too)
     for (int i = 0; i < FT_HOLDS_MAX; ++i) ft_holds_press(&h, i, SH, FT_BY_KEYS);
     assert(h.n == FT_HOLDS_MAX && ft_holds_press(&h, D, SH, FT_BY_TOUCH) && h.n == FT_HOLDS_MAX);

@@ -354,7 +354,7 @@ class ControllerWatch(threading.Thread):
     connected and says nothing is asked for again at each lookup, and in gamepad mode each second.
     It also tells the relay which of the right hand's face buttons are touched ("vrtouch right
     a x", on each change, and "vrtouch right" as it stops reading) and which went down
-    ("vrfacepress right a"), for the touch modifiers (input/touchmods.py), whether hand interaction
+    ("vrtouch right a press a", the press after the touch set), for the touch modifiers (input/touchmods.py), whether hand interaction
     is on or not. So it always reads while SteamVR runs, and reconnects every 5 seconds while
     SteamVR is away."""
 
@@ -365,7 +365,7 @@ class ControllerWatch(threading.Thread):
         self.gesture = None
         self.touch_feed = False
         self.faces_sent = frozenset()  # the right face buttons the relay was told are touched
-        self.clicks_seen = frozenset()  # ...and those seen down (a new one is a "vrfacepress")
+        self.clicks_seen = frozenset()  # ...and those seen down (a new one is a "press" in its "vrtouch")
         self.pad = False
         self.pad_starts = 0  # the gamepad modes so far: one that ends and starts within a turn of the session is a new one too
         self.tracker = TouchTracker()
@@ -394,20 +394,20 @@ class ControllerWatch(threading.Thread):
         self.resend = True
 
     def say_faces(self):
-        """The relay hears which right face buttons went down, then which are touched, on a change
-        (touch modifiers)."""
+        """The relay hears which right face buttons are touched and which went down, on a change, in one
+        datagram ("vrtouch right a x press a"), so a press that came with its touch in one snapshot
+        takes that touch out (touch modifiers)."""
         clicks = self.tracker.faces(FACE_SIDE, clicks=True)
-        msgs = [" ".join(["vrfacepress", FACE_SIDE, *sorted(clicks - self.clicks_seen)])] if clicks - self.clicks_seen else []
-        self.clicks_seen = clicks
+        pressed, self.clicks_seen = clicks - self.clicks_seen, clicks
         touched = self.tracker.faces(FACE_SIDE)
-        if touched != self.faces_sent:
-            self.faces_sent = touched
-            msgs.append(" ".join(["vrtouch", FACE_SIDE, *sorted(touched)]))
-        for m in msgs:
-            try:
-                self.sock.sendto(m.encode(), RELAY)
-            except OSError:
-                pass
+        if touched == self.faces_sent and not pressed:
+            return
+        self.faces_sent = touched
+        try:
+            self.sock.sendto(" ".join(["vrtouch", FACE_SIDE, *sorted(touched), *(["press", *sorted(pressed)] if pressed else [])])
+                             .encode(), RELAY)
+        except OSError:
+            pass
 
     def to_helper(self, msgs):
         for m in msgs:

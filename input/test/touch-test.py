@@ -77,37 +77,79 @@ check("faces' clicks: A down", t.faces("right", clicks=True), frozenset({"a"}))
 t.feed(RIGHT, {"/input/a/click": False})
 check("...and up", t.faces("right", clicks=True), frozenset())
 
+# The reader's datagrams for the relay: a click and its touch from one snapshot go in one "vrtouch",
+# the press after the touch set, so the press takes that touch out though it came with it.
+class Sock:
+    def __init__(self):
+        self.sent = []
+
+    def sendto(self, data, addr):
+        self.sent.append(data.decode())
+
+
+w = gp.ControllerWatch(lambda m: None)
+w.sock = Sock()
+w.tracker.set_sides({RIGHT: "right"})
+w.tracker.feed(RIGHT, {"/input/a/click": True, "/input/a/touch": True, "/input/x/touch": True})
+w.say_faces()
+check("a click and its touch in one snapshot: one datagram, touch then press", w.sock.sent, ["vrtouch right a x press a"])
+w.sock.sent.clear()
+w.tracker.feed(RIGHT, {"/input/a/click": False})
+w.say_faces()
+check("the click up, touches as they were: nothing", w.sock.sent, [])
+w.tracker.feed(RIGHT, {"/input/a/click": True})
+w.say_faces()
+check("pressed again, still touched: the press alone", w.sock.sent, ["vrtouch right a x press a"])
+w.sock.sent.clear()
+w.tracker.feed(RIGHT, {"/input/x/touch": False})
+w.say_faces()
+check("a touch let go: the set", w.sock.sent, ["vrtouch right a"])
+
 # The touch set for ft-screens (TouchSet), at made-up times: a touch counts after DEBOUNCE, a let-go at once.
 s = tm.TouchSet()
 s.touch({"a"}, 0.0)
 check("a touch: nothing before DEBOUNCE", s.due(0.05), None)
 check("...and waits for it", round(s.timeout(0.05), 3), round(tm.DEBOUNCE - 0.05, 3))
 check("...then the set", s.due(tm.DEBOUNCE), "touch a")
-check("nothing new: nothing", s.due(0.5), None)
-check("said again each RESEND while not empty", s.due(tm.DEBOUNCE + tm.RESEND), "touch a")
+check("not delivered (ft-screens' socket full): due again", s.due(0.1), "touch a")
+check("...and soon", s.timeout(0.1) <= tm.RETRY, True)
+s.delivered(0.1)
+check("delivered: nothing new, nothing", s.due(0.5), None)
+check("said again each RESEND while not empty", s.due(0.1 + tm.RESEND), "touch a")
+s.delivered(0.1 + tm.RESEND)
 s.touch(set(), 2.0)
 check("let go: at once", s.due(2.0), "touch")
+check("the let-go not delivered: due again, not taken as said", s.due(2.05), "touch")
+s.delivered(2.05)
 check("empty: not said again", s.due(5.0), None)
 check("nothing waits: the wait is long", s.timeout(5.0), 3600.0)
+def said(at):
+    """due(), delivered at once."""
+    msg = s.due(at)
+    if msg is not None:
+        s.delivered(at)
+    return msg
+
+
 for at in (6.0, 6.06):
     s.touch({"a"}, at)
     s.touch(set(), at + 0.03)
-check("chatter shorter than DEBOUNCE: nothing", s.due(7.0), None)
+check("chatter shorter than DEBOUNCE: nothing", said(7.0), None)
 s.touch({"x", "a", "y"}, 8.0)
-check("a chord, in the set's order", s.due(8.1), "touch a x y")
+check("a chord, in the set's order", said(8.1), "touch a x y")
 s.block(True)
-check("paused or a VR game: empty", s.due(8.2), "touch")
+check("paused or a VR game: empty", said(8.2), "touch")
 s.block(False)
-check("...and back", s.due(8.3), "touch a x y")
+check("...and back", said(8.3), "touch a x y")
 s.press("x")
-check("X pressed while touched: out", s.due(8.4), "touch a y")
+check("X pressed while touched: out", said(8.4), "touch a y")
 s.touch({"a", "x", "y"}, 8.5)
-check("...while it stays touched", s.due(8.6), None)
+check("...while it stays touched", said(8.6), None)
 s.touch({"a", "y"}, 8.7)
 s.touch({"a", "x", "y"}, 8.8)
-check("let go and touched again: back", s.due(8.9), "touch a x y")
+check("let go and touched again: back", said(8.9), "touch a x y")
 s.press("b")
-check("a press of one that isn't touched: nothing", s.due(9.0), None)
+check("a press of one that isn't touched: nothing", said(9.0), None)
 
 if failures:
     print(f"{len(failures)} failed")

@@ -146,7 +146,7 @@ the pad lets go.
 Touch modifiers (input/touchmods.py, screens/touchmods.h): a thumb resting on the right controller's
 A holds Shift, on B Ctrl and on X Alt, on the Frametop panel the right laser is on. The controller
 reader says which of the right hand's face buttons are touched ("vrtouch right a x", on each change)
-and which it saw pressed ("vrfacepress right a"). A touch counts once it has lasted 80 ms, and the
+and which it saw pressed ("vrtouch right a x press a", in one datagram). A touch counts once it has lasted 80 ms, and the
 set goes to ft-screens ("touch a x", on each change and every second while not empty), which decides
 what it holds and where. The set is empty while paused or while a VR game runs, and a face button
 pressed while touched (seen by the reader, or a mapped one's "vrbtn" before its action) is out of it
@@ -1934,8 +1934,7 @@ class Relay:
                 hide, self.held.talk_hidden = self.held.talk_hidden, False
                 if not hide:
                     # As with a tap (modifier_tap): a key in between, so a Meta release isn't one.
-                    self.to_screens(KEY_F24, 1)
-                    self.to_screens(KEY_F24, 0)
+                    self.f24_guard()
                 self.do_action("dictate_hold", 0, now, "keyboard")
                 return hide
             if value == 0 and self.held.tap == mod:
@@ -1996,8 +1995,7 @@ class Relay:
             # already so; Meta alone gets an F24 press in between. F24 goes to the focused app,
             # which may type it, and with Shift held a terminal did (DEE-326).
             if not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
-                self.to_screens(KEY_F24, 1)
-                self.to_screens(KEY_F24, 0)
+                self.f24_guard()
             for c in sorted(shown):
                 self.to_screens(c, 0)
             self.held.meta_hidden.update(shown)
@@ -2139,8 +2137,7 @@ class Relay:
             # The desktop gets a key in between before the release goes there, so the tap isn't
             # one there too: a Meta tap would open Plasma's launcher. (One held back never went
             # down anywhere.)
-            self.to_screens(KEY_F24, 1)
-            self.to_screens(KEY_F24, 0)
+            self.f24_guard()
         if self.lease.current or not needs_pointer(action):
             self.do_action(action, 1, now, "keyboard")
             self.do_action(action, 0, now, "keyboard")
@@ -2164,6 +2161,16 @@ class Relay:
                 # sees: a mark left behind would put the modifier down again with nobody holding it.
                 self.held.lifted.discard(code)
 
+    def f24_guard(self):
+        """F24 down and up on the desktop before a Meta's release, so it isn't a tap there (see the top).
+        Marked as the relay's own guard ("key 194 1 guard"): ft-screens drops it where a touch modifier
+        is down (that keeps the tap from being one already, and a terminal would type it)."""
+        for value in (1, 0):
+            try:
+                self.screens_sock.sendto(f"key {KEY_F24} {value} guard".encode(), SCREENS)
+            except OSError:
+                return  # ft-screens not running
+
     def touch_tell(self, now):
         """ft-screens hears the touch set (touchmods.TouchSet), when it's due: empty while paused or
         while a VR game runs."""
@@ -2173,8 +2180,11 @@ class Relay:
             return
         try:
             self.screens_sock.sendto(msg.encode(), SCREENS)
+        except BlockingIOError:
+            return  # its socket is full: due again shortly (touchmods.RETRY), a let-go included
         except OSError:
             pass  # ft-screens not running: nothing of theirs is down there
+        self.touch.delivered(now)
 
     def to_here(self, code, value):
         """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>
@@ -2652,22 +2662,22 @@ class Relay:
             self.held.tap = None
             if self.held.meta - self.held.meta_hidden - self.held.waiting and not any(
                     c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
-                self.to_screens(KEY_F24, 1)
-                self.to_screens(KEY_F24, 0)
+                self.f24_guard()
             return
         if cmd == "vrbtn" and len(words) == 3 and words[1] in VR_BUTTONS and words[2] in ("0", "1"):
             self.vr_button(words[1], int(words[2]), now)
             return
-        if cmd in ("vrtouch", "vrfacepress") and len(words) >= 2 and words[1] in ("left", "right"):
-            # From the controller reader (no reply): the face buttons of that hand touched now, or one
-            # it saw pressed. Modifiers come of them, so only from this user. The left hand's hold
-            # nothing (its d-pad's down is speech-to-text's).
+        if cmd == "vrtouch" and len(words) >= 2 and words[1] in ("left", "right"):
+            # From the controller reader (no reply): the face buttons of that hand touched now, then after
+            # "press" those it saw go down, from the same snapshot: the touch goes in, then the press
+            # takes it out. Modifiers come of them, so only from this user. The left hand's hold nothing
+            # (its d-pad's down is speech-to-text's).
             if uid != os.getuid():
-                log(f"{cmd} from another user ({uid}): ignored")
-            elif words[1] == "right" and cmd == "vrtouch":
-                self.touch.touch(set(words[2:]) & set(touchmods.FACE), now)
+                log(f"vrtouch from another user ({uid}): ignored")
             elif words[1] == "right":
-                for b in set(words[2:]) & set(touchmods.FACE):
+                touched, _, pressed = " ".join(words[2:]).partition("press")
+                self.touch.touch(set(touched.split()) & set(touchmods.FACE), now)
+                for b in set(pressed.split()) & set(touchmods.FACE):
                     self.touch.press(b)
             self.touch_tell(now)
             return
