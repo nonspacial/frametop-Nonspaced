@@ -1131,16 +1131,18 @@ static void release_keys(struct server *s, const char *why) {
 // FT_MODIFIER_RELEASES times, in ft-screens' state and in KWin, whether ft-screens holds it or
 // not (KWin can hold one ft-screens let go, or count one press twice); then the focused screen
 // gets the keyboard again, which KWin takes as a fresh start.
+static void touch_send(struct server *s, const struct ft_touch_key *k);
 static void release_all_keys(struct server *s, char *reply, int size) {
     const size_t held = s->keyboard.num_keycodes;
     const uint32_t stuck = s->keyboard.modifiers.depressed;
     if (spot_open(s)) spot_send(s, "keys release");
+    // The touch modifiers come up first, on the target they went down on, their own way, as the touch's do
+    // (touchmods.h's ft_touch_letgo_keys: a lone Alt's F24 first; council round 2, R6: a bare Alt-up there
+    // opened an app's menu). Still touched, they hold nothing until let go.
+    const struct ft_touch_step up = ft_touch_letgo_keys(&s->touch, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
+    for (unsigned i = 0; i < up.n; ++i) touch_send(s, &up.key[i]);
     if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) remote_blur(s, s->key_remote);
     s->waiting.n = 0;  // (nothing has them down: there is nothing to let go)
-    // the touch modifiers on a remote screen typing isn't on (the desktop's come up with the rest, below)
-    for (unsigned i = 0; s->touch.on >= 0 && i < s->touch.n; ++i)
-        if (ft_remote_is(s->touch.on)) ft_remote_touch_key(s->touch.on, s->touch.down[i].code, false);
-    ft_touch_letgo(&s->touch);   // (still touched: nothing until let go)
     ft_holds_clear(&s->holds);
     s->f24_dropped = false;
     release_keys(s, "release all keys");
@@ -1329,7 +1331,7 @@ static struct server *g_server;   // (main's: vr.cpp and remote.c reach the touc
 bool ft_screens_touch_holds(int target, uint32_t code) { return g_server && ft_touch_holding(&g_server->touch, target, code); }
 
 // remote.h: nothing ft-screens sent is down on remote screen `index`'s host now (its stream ended, or a
-// new one went live): the holds there go, and the touch presses its own again with its next step.
+// new one takes input): the holds there go, and the touch presses its own again with its next step.
 void ft_screens_remote_reset(int index) {
     if (!g_server) return;
     ft_touch_target_reset(&g_server->touch, &g_server->holds, index);
@@ -1358,37 +1360,26 @@ static void remote_blur(struct server *s, int index) {
     }
 }
 
-// A touch modifier's key (ft_touch_update) to its target. A modifier goes down there with the first
-// source to hold it and up with the last (ft_holds: a keyboard's Shift and a touch's are one key). On
-// the desktop during the 3D mouse's carry it goes nowhere (a carry's Ctrl and Alt are its mode, which
-// vr.cpp reads from the touch: ft_screens_touch_holds), and so does its release. F24, a lone Alt's
-// guard, goes as it is. To a remote display it goes marked as the touch's (ft_remote_touch_key: no
-// clipboard moment there, as typing has).
+// A touch modifier's key (ft_touch_apply, ft_touch_letgo_keys) to its target, as touchmods.h's
+// ft_touch_route_of says: a modifier goes down there with the first source to hold it and up with the last
+// (ft_holds: a keyboard's Shift and a touch's are one key); on the desktop during the 3D mouse's carry it
+// goes nowhere (a carry's Ctrl and Alt are its mode, which vr.cpp reads from the touch:
+// ft_screens_touch_holds), and so does its release; F24, a lone Alt's guard, goes as it is. A press takes
+// the wearer's hand there first, on a PC someone of a Together room is at too (own_hand). To a remote
+// display it goes marked as the touch's (ft_remote_touch_key: no clipboard moment there, as typing has).
 static void touch_send(struct server *s, const struct ft_touch_key *k) {
     const bool remote = k->target >= 0;
     if (remote && !ft_remote_is(k->target)) {  // its stream went: nothing is down there
-        if (ft_touch_is_mod(k->code)) ft_holds_drop(&s->holds, k->target);
+        if (ft_touch_own_mod(k->code)) ft_holds_drop(&s->holds, k->target);
         return;
     }
-    bool go = true;
-    if (ft_touch_is_mod(k->code)) {
-        if (k->value && !remote && ft_vr_carry_active()) {
-            ft_touch_routed(&s->touch, k->code, false);
-            go = false;
-        } else if (k->value) {
-            go = ft_holds_press(&s->holds, k->target, k->code, FT_BY_TOUCH);
-        } else {
-            go = k->routed && ft_holds_release(&s->holds, k->target, k->code, FT_BY_TOUCH);
-        }
-    }
-    if (!go) return;
-    if (remote) {
-        ft_remote_touch_key(k->target, k->code, k->value != 0);
-    } else {
-        if (k->value) own_hand(s);
-        send_key(s, k->code, k->value);   // (with no screen focused, KWin gets its release with the next focus)
-    }
-    if (ft_touch_is_mod(k->code))
+    const struct ft_touch_route r =
+        ft_touch_route_of(&s->touch, &s->holds, k, ft_vr_carry_active(), remote && peer_at_host(s, k->target));
+    if (!r.go) return;
+    if (r.own) own_hand(s);
+    if (remote) ft_remote_touch_key(k->target, k->code, k->value != 0);
+    else send_key(s, k->code, k->value);   // (with no screen focused, KWin gets its release with the next focus)
+    if (ft_touch_own_mod(k->code))
         wlr_log(WLR_INFO, "touch modifier %u %s on %s", k->code, k->value ? "down" : "up",
                 remote ? "a remote screen" : "the desktop");
 }
@@ -1438,11 +1429,14 @@ static void touch_step(struct server *s) {
     const bool armed = (set & FT_TOUCH_Y) && ft_touch_moveall_open(&v);
     if (armed != s->touch_armed)
         wlr_log(WLR_INFO, "touch: move-all %s", (s->touch_armed = armed) ? "armed (Y touched)" : "disarmed");
-    // the tinted beams: the modifiers' over the right laser, Y's over either laser on a move-all panel (vrbeam.cpp)
-    const int aim[FT_HANDS] = {ft_vr_moveall_aim(FT_HAND_RIGHT), ft_vr_moveall_aim(FT_HAND_LEFT)};
-    const struct ft_touch_beams b = ft_touch_beam_of(set, &v, &d, aim);
+    // the tinted beams: the modifiers' over the right laser, Y's over either laser where its trigger is used
+    // up (vrbeam.cpp). Where each laser is, is asked only with Y touched; the keys follow this tick's decision.
+    int aim[FT_HANDS] = {-1, -1}, content[FT_HANDS] = {-1, -1};
+    if (set & FT_TOUCH_Y)
+        for (int h = 0; h < FT_HANDS; ++h) aim[h] = ft_vr_moveall_aim(h, &content[h]);
+    const struct ft_touch_beams b = ft_touch_beam_of(set, &v, &d, aim, content);
     for (int h = 0; h < FT_HANDS; ++h) ft_vr_touch_beam(h, b.rgb[h], b.n[h], b.panel[h]);
-    const struct ft_touch_step st = ft_touch_update(&s->touch, &v, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
+    const struct ft_touch_step st = ft_touch_apply(&s->touch, &d, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
     for (unsigned i = 0; i < st.n; ++i) touch_send(s, &st.key[i]);
 }
 

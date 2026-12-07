@@ -78,14 +78,15 @@ t = gp.TouchTracker()
 t.set_sides({LEFT: "left", RIGHT: "right"})
 t.feed(RIGHT, dict(FULL, **{"/input/y/touch": True}))
 check("Y touched", t.faces("right"), frozenset({"y"}))
-check("the right one listed, not connected: nothing back", t.connected({LEFT}), set())
+check("the right one listed, not connected: nothing back, and the helper hears the side isn't touched",
+      t.connected({LEFT}), (set(), ["ctl right touch 0"]))
 check("...and its Y counts for nothing", t.faces("right"), frozenset())
 check("...nor does a sleeping controller's one answer with Y in it", (t.feed(RIGHT, {"/input/y/touch": True}), t.faces("right")),
       ([], frozenset()))
-check("connected again: it's back (asked for its whole state)", t.connected({LEFT, RIGHT}), {RIGHT})
+check("connected again: it's back (asked for its whole state)", t.connected({LEFT, RIGHT}), ({RIGHT}, []))
 check("...with nothing of before", t.faces("right"), frozenset())
-check("...and its first message a baseline (a click down in it is no press)",
-      t.feed(RIGHT, dict(FULL, **{"/input/trigger/click": True})), ["ctl right touch 0"])
+check("...and its first message a baseline (a click down in it is no press; the helper heard touch 0 as it went)",
+      t.feed(RIGHT, dict(FULL, **{"/input/trigger/click": True})), [])
 check("...then it counts again", (t.feed(RIGHT, {"/input/y/touch": True}), t.faces("right")),
       (["ctl right touch 1"], frozenset({"y"})))
 
@@ -94,6 +95,19 @@ t.feed(RIGHT, {"/input/a/click": True, "/input/a/touch": True})
 check("faces' clicks: A down", t.faces("right", clicks=True), frozenset({"a"}))
 t.feed(RIGHT, {"/input/a/click": False})
 check("...and up", t.faces("right", clicks=True), frozenset())
+
+# Council round 2, R7: two right controllers (the testbench's beside the real one), the touched one goes but
+# stays listed: the helper hears the side isn't touched now, though the other said nothing. Not while
+# another of the side is touched.
+t = gp.TouchTracker()
+t.set_sides({LEFT: "left", RIGHT: "right", BENCH: "right"})
+t.feed(BENCH, FULL)
+check("the real right controller touched", t.feed(RIGHT, dict(FULL, **{"/input/a/touch": True})), ["ctl right touch 1"])
+check("it goes, the testbench's untouched: right touch 0", t.connected({LEFT, BENCH}), (set(), ["ctl right touch 0"]))
+check("...and back: nothing new", t.connected({LEFT, RIGHT, BENCH}), ({RIGHT}, []))
+t.feed(RIGHT, dict(FULL, **{"/input/a/touch": True}))
+t.feed(BENCH, {"/input/thumbrest/touch": True})
+check("both touched, the real one goes: still touched, nothing", t.connected({LEFT, BENCH}), (set(), []))
 
 # The reader's datagrams for the relay: a click and its touch from one snapshot go in one "vrtouch",
 # the buttons down after the touch set, so the press takes that touch out though it came with it, and
@@ -214,7 +228,33 @@ s.held({"a"})
 check("pressed while it counts: out", said(11.0), "touch")
 s.held(set())
 s.touch(set(), 11.1)
-check("up and let go: gone for good", (said(11.2), s.pressed), (None, set()))
+check("up and let go: nothing", said(11.2), None)
+s.touch({"a"}, 11.3)
+check("...and touched again, it counts again", said(11.3 + tm.DEBOUNCE), "touch a")
+
+# Council round 2, R4: mapped buttons behind a touch set ft-screens hasn't had yet (AfterTouch). The left
+# hand's go at once; the right's wait, in order, and go once the set has gone. A full queue takes no new
+# press, but the release of every press it took, or let go at once, is kept; a press it had no room for goes
+# with its release.
+q = tm.AfterTouch()
+check("nothing waits: a right button goes at once", q.hold("right/a", 1, False), False)
+check("a touch set waits: the left d-pad's press goes at once", q.hold("left/dpad_down", 1, True), False)
+check("...and the right's waits", (q.hold("right/b", 1, True), q.take(True)), (True, []))
+check("...and so does the release of A, whose press went", q.hold("right/a", 0, True), True)
+check("...the left's release goes at once too", q.hold("left/dpad_down", 0, True), False)
+check("the set went: the right's, in order", q.take(False), [("right/b", 1), ("right/a", 0)])
+for _ in range(tm.QUEUE // 2 - 1):
+    q.hold("right/b", 1, True), q.hold("right/b", 0, True)
+q.hold("right/b", 1, True)
+check("one place left: a press takes it", q.hold("right/x", 1, True), True)
+check("full: the next press goes missing", q.hold("right/y", 1, True), True)
+check("...a release of one it took is kept, past QUEUE", (q.hold("right/b", 0, True), q.hold("right/x", 0, True)), (True, True))
+check("...and the missing press's release goes missing with it", q.hold("right/y", 0, True), True)
+got = q.take(False)
+check("the set went: every press it took, each with its release, and nothing of Y",
+      (len(got), [b for b, _ in got if b == "right/y"]), (tm.QUEUE + 2, []))
+check("...the last ones in order", got[-3:], [("right/x", 1), ("right/b", 0), ("right/x", 0)])
+check("Y pressed again later: it goes", q.hold("right/y", 1, False), False)
 
 if failures:
     print(f"{len(failures)} failed")

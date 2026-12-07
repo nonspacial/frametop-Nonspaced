@@ -228,14 +228,22 @@ class TouchTracker:
         """The paths SteamVR has connected now (a lookup's is_connected). One that went (a controller
         switched off with a thumb on Y, its last release never sent) has its touches and clicks dropped,
         and one that came back starts from nothing: its next message is a baseline (its clicks aren't
-        presses), and the reader asks for its whole state (ControllerWatch). Returns the paths back."""
+        presses), and the reader asks for its whole state (ControllerWatch). Returns the paths back, and the
+        datagrams for the helper: each side whose touch changed with it, as set_sides says them (council
+        round 2, R7: a touched controller that went left its side touched for the helper, while another
+        controller of that side, untouched, said nothing)."""
         gone = {p for p in self.sides if p not in online and p not in self.offline}
         back = {p for p in self.offline if p in online}
         for p in gone | back:
             self.touch.pop(p, None)
             self.clicks.pop(p, None)
         self.offline = (self.offline | gone) - back
-        return back
+        out = []
+        for side in sorted({self.sides[p] for p in gone | back}):
+            if side in self.sent and self.sent[side] != self.side_touched(side):
+                self.sent[side] = self.side_touched(side)
+                out.append(f"ctl {side} touch {int(self.sent[side])}")
+        return back, out
 
     def feed(self, path, components):
         side = self.sides.get(path)
@@ -594,7 +602,10 @@ class ControllerWatch(threading.Thread):
                     else:
                         ask(hearing.quiet(hearing.on.keys() & sides.keys(), now), now)  # connected, and silent
                     # (connected again: its whole state, a baseline; once, if just asked above)
-                    ask([p for p in self.tracker.connected(online) if hearing.asked.get(p) != now], now)
+                    back, msgs = self.tracker.connected(online)
+                    ask([p for p in back if hearing.asked.get(p) != now], now)
+                    if touch:
+                        self.to_helper(msgs)  # (a touched one that went: its side's touch as it is now)
                     if faces_on:
                         # (a right controller that went, or that SteamVR lists as not connected, holds nothing)
                         self.say_faces()

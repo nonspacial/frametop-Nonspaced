@@ -80,7 +80,7 @@ def items(root, env=os.environ):
         P("held-keys-wlr-test", "screens/tests/held-keys-wlr-test.c", cc="gcc", flags=C11,
           pkgs="wlroots-0.20 xkbcommon wayland-server"),
         P("remote-test", "screens/tests/remote-test.c", "screens/remote.c", "screens/child.c", cc="gcc", flags=GNU11_NUP,
-          cflags="-DFT_REMOTE_QUIT_MS=600 -Iscreens", pkgs="wlroots-0.20 wayland-server"),
+          cflags="-DFT_REMOTE_QUIT_MS=600 -DFT_REMOTE_QUEUE=8 -Iscreens", pkgs="wlroots-0.20 wayland-server"),
         # the share tap (a screen's pictures to an ft-sharepanel, for a Together room), the test being that program too
         P("share-test", "screens/tests/share-test.c", "screens/share.c", "screens/child.c", cc="gcc", flags=GNU11_NUP,
           cflags="-DFT_SHARE_STUCK_MS=500 -Iscreens", pkgs="wlroots-0.20 wayland-server"),

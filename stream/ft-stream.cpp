@@ -62,6 +62,10 @@
 //     quit
 //   To ft-screens:
 //     state connecting|live|lost [TEXT]   (live via dongle|network: which way it came, see Route)
+//     input                 Moonlight's connection is up: the host takes input from here on, before the
+//                           first picture ("state live"). ft-screens sends no key or pointer input
+//                           before it, and forgets what it held on the host as it comes, not again
+//                           at "live" (a key pressed between the two would lose its release)
 //     buffers W H FORMAT MODIFIER OFFSET STRIDE    with the three buffers' dmabuf fds
 //                           (SCM_RIGHTS), single plane, FORMAT and MODIFIER in hex
 //     frame I               ring buffer I holds a new picture (the GPU is done with it)
@@ -982,6 +986,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
         return viewer.Send("state lost can't connect"), g_clip.Close(), 1;
     std::printf("stream: connected, %d kbit/s asked\n", bitrate);
     std::fflush(stdout);
+    viewer.Send("input");   // (what it's told from here on reaches the host: council round 2, R1)
 
     Keys keys = StreamKeys();
     Pad pad;

@@ -92,8 +92,8 @@ int main(void) {
     v = on(FT_TOUCH_NONE);
     d = ft_touch_decide(FT_TOUCH_A | FT_TOUCH_B, &v);
     assert(d.target == FT_TOUCH_NONE && d.n == 0);
-    assert(ft_touch_is_mod(SH) && ft_touch_is_mod(CT) && ft_touch_is_mod(AL));
-    assert(!ft_touch_is_mod(F24) && !ft_touch_is_mod(KEY_LEFTMETA) && !ft_touch_is_mod(KEY_RIGHTALT));  // (AltGr)
+    assert(ft_touch_own_mod(SH) && ft_touch_own_mod(CT) && ft_touch_own_mod(AL));
+    assert(!ft_touch_own_mod(F24) && !ft_touch_own_mod(KEY_LEFTMETA) && !ft_touch_own_mod(KEY_RIGHTALT));  // (AltGr)
 
     // The tinted beam's colours (#28): Shift yellow, Ctrl green, Alt orange, each alone; a chord's in one
     // order along the beam from the controller (Shift, Ctrl, Alt), however it was touched; none with the
@@ -329,6 +329,72 @@ int main(void) {
         assert(a.panel == 4);
     }
 
+    // Council round 2, R3: a floating window takes away the popup the laser is on (one that reached past its
+    // edge). No leave comes: the laser is on nothing now, not on the window, and the panel isn't the laser's
+    {
+        struct ft_touch_aim a;
+        ft_touch_aim_init(&a);
+        const uint64_t popups[] = {0x31, 0x32};
+        assert(ft_touch_aim_still(&a, 0x30, popups, 2) == -1);
+        ft_touch_aim_on(&a, 3, 0x31);                              // on its popup
+        assert(ft_touch_aim_still(&a, 0x30, popups, 2) == 3);
+        assert(ft_touch_aim_still(&a, 0x30, popups + 1, 1) == -1);  // the popup went (by the index alone: 3)
+        ft_touch_aim_on(&a, 3, 0x30);                              // the window itself
+        assert(ft_touch_aim_still(&a, 0x30, NULL, 0) == 3);
+    }
+
+    // Council round 2, R5: a touch's press on a PC someone of a Together room is at takes the wearer's hand
+    // there first (what they hold there comes up, so their later release can't let go of the touch's key);
+    // its release takes nothing, nor does a press where nobody else is. On the desktop every press does, as
+    // a key's; during the 3D mouse's carry there it goes nowhere (the carry's mode)
+    {
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        ft_touch_init(&u);
+        struct ft_touch_key k = {SH, 1, 101, true};
+        struct ft_touch_route rt = ft_touch_route_of(&u, &g, &k, false, true);
+        assert(rt.go && rt.own);
+        k.value = 0;
+        rt = ft_touch_route_of(&u, &g, &k, false, true);
+        assert(rt.go && !rt.own);
+        k = (struct ft_touch_key){SH, 1, 102, true};
+        rt = ft_touch_route_of(&u, &g, &k, false, false);
+        assert(rt.go && !rt.own);
+        ft_holds_press(&g, 102, CT, FT_BY_KEYS);                  // a keyboard's Ctrl down there: the touch's adds nothing
+        k = (struct ft_touch_key){CT, 1, 102, true};
+        rt = ft_touch_route_of(&u, &g, &k, false, true);
+        assert(!rt.go && !rt.own);
+        k = (struct ft_touch_key){CT, 1, D, true};
+        rt = ft_touch_route_of(&u, &g, &k, false, false);
+        assert(rt.go && rt.own);
+        k = (struct ft_touch_key){AL, 1, D, true};
+        rt = ft_touch_route_of(&u, &g, &k, true, false);
+        assert(!rt.go && !rt.own);
+        k = (struct ft_touch_key){F24, 1, 101, true};             // a lone Alt's guard: goes as it is
+        rt = ft_touch_route_of(&u, &g, &k, false, true);
+        assert(rt.go && rt.own);
+    }
+
+    // Council round 2, R6: a "keys release" (a relay that started) with a lone touch Alt down on a remote
+    // display: it comes up there its own way, F24 first, before the rest; then the touch holds nothing until
+    // let go. Not alone (a keyboard's modifier there, or a chord), no F24
+    {
+        struct ft_touch u;
+        ft_touch_init(&u);
+        struct ft_touch_view r = on(101);
+        ft_touch_heard(&u, FT_TOUCH_X);
+        assert(keys(ft_touch_update(&u, &r, false), 1, (int[]){AL, 1, 101}));
+        assert(keys(ft_touch_letgo_keys(&u, false), 3, (int[]){F24, 1, 101, F24, 0, 101, AL, 0, 101}));
+        assert(ft_touch_update(&u, &r, false).n == 0);            // still touched: nothing until let go
+        ft_touch_heard(&u, 0), ft_touch_heard(&u, FT_TOUCH_X);
+        assert(keys(ft_touch_update(&u, &r, false), 1, (int[]){AL, 1, 101}));
+        assert(keys(ft_touch_letgo_keys(&u, true), 1, (int[]){AL, 0, 101}));
+        ft_touch_heard(&u, 0), ft_touch_heard(&u, FT_TOUCH_A | FT_TOUCH_X);
+        assert(keys(ft_touch_update(&u, &r, false), 2, (int[]){SH, 1, 101, AL, 1, 101}));
+        assert(keys(ft_touch_letgo_keys(&u, false), 2, (int[]){AL, 0, 101, SH, 0, 101}));
+        assert(ft_touch_letgo_keys(&u, false).n == 0);            // nothing down: nothing
+    }
+
     // The relay's own F24 (a bound Meta tap's guard) has no place where a touch modifier is down: it
     // already keeps the tap from being one, and a terminal would type Shift+F24 (bug: DEE-326 again).
     ft_touch_heard(&t, FT_TOUCH_A);
@@ -537,40 +603,48 @@ int main(void) {
 #undef UP
 #undef PRESS
 
-        // The beams: fuchsia on either laser exactly where its trigger would move everything, the
-        // modifiers' colours on the right laser's touch panel only.
+        // The beams: fuchsia on either laser exactly where move-all uses its trigger up (ft_touch_press: it
+        // moves everything, or nothing on our content that can't carry the rest), the modifiers' colours on
+        // the right laser's touch panel only.
         {
             struct ft_touch_view g = on(D);   // the right laser on desktop screen 2
             struct ft_touch_decision e = ft_touch_decide(FT_TOUCH_Y, &g);
-            struct ft_touch_beams b = ft_touch_beam_of(FT_TOUCH_Y, &g, &e, (int[]){2, 7});
+            struct ft_touch_beams b = ft_touch_beam_of(FT_TOUCH_Y, &g, &e, (int[]){2, 7}, (int[]){2, 7});
             assert(b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == FUCHSIA && b.panel[FT_HAND_RIGHT] == 2);
             assert(b.n[FT_HAND_LEFT] == 1 && b.rgb[FT_HAND_LEFT][0] == FUCHSIA && b.panel[FT_HAND_LEFT] == 7);
             // a chord on the right: the modifiers' colours, then Y's; the left only Y's
             e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &g);
-            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){2, 7});
+            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){2, 7}, (int[]){2, 7});
             assert(b.n[FT_HAND_RIGHT] == 2 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.rgb[FT_HAND_RIGHT][1] == FUCHSIA);
             assert(b.n[FT_HAND_LEFT] == 1 && b.rgb[FT_HAND_LEFT][0] == FUCHSIA);
             // the right laser on a gamescope app or Steam's tile (no touch panel, a move-all panel): fuchsia
             struct ft_touch_view gs = on(FT_TOUCH_NONE);
             e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &gs);
-            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &gs, &e, (int[]){9, -1});
+            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &gs, &e, (int[]){9, -1}, (int[]){9, -1});
             assert(b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == FUCHSIA && b.panel[FT_HAND_RIGHT] == 9);
             assert(b.n[FT_HAND_LEFT] == 0 && b.panel[FT_HAND_LEFT] == -1);
-            // the right laser's touch panel no move-all panel (pinned to a wrist): the modifiers' colours alone
+            // the right laser's touch panel no move-all panel (pinned to a wrist, glued to another), the left
+            // laser on another such: the trigger there is used up all the same (nothing moves, the app gets no
+            // click), so fuchsia shows there too, after the modifiers' colours (council round 2, Opus F2)
             e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &g);
-            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){-1, -1});
-            assert(b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.n[FT_HAND_LEFT] == 0);
-            // Y alone there: no beam at all, as the trigger there is the app's
+            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){-1, -1}, (int[]){2, 8});
+            assert(b.n[FT_HAND_RIGHT] == 2 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.rgb[FT_HAND_RIGHT][1] == FUCHSIA &&
+                   b.panel[FT_HAND_RIGHT] == 2);
+            assert(b.n[FT_HAND_LEFT] == 1 && b.rgb[FT_HAND_LEFT][0] == FUCHSIA && b.panel[FT_HAND_LEFT] == 8);
+            // Y alone there: fuchsia alone
             e = ft_touch_decide(FT_TOUCH_Y, &g);
-            b = ft_touch_beam_of(FT_TOUCH_Y, &g, &e, (int[]){-1, -1});
+            b = ft_touch_beam_of(FT_TOUCH_Y, &g, &e, (int[]){-1, -1}, (int[]){2, -1});
+            assert(b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == FUCHSIA && b.n[FT_HAND_LEFT] == 0);
+            // neither laser on any panel of ours (a bar, a control, nothing): the trigger is not ours, no beam
+            b = ft_touch_beam_of(FT_TOUCH_Y, &g, &e, (int[]){-1, -1}, (int[]){-1, -1});
             assert(b.n[FT_HAND_RIGHT] == 0 && b.n[FT_HAND_LEFT] == 0);
             // Y not touched: none on the left; the gate shut: none anywhere
             e = ft_touch_decide(FT_TOUCH_A, &g);
-            b = ft_touch_beam_of(FT_TOUCH_A, &g, &e, (int[]){2, 7});
+            b = ft_touch_beam_of(FT_TOUCH_A, &g, &e, (int[]){2, 7}, (int[]){2, 7});
             assert(b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.n[FT_HAND_LEFT] == 0);
             for (unsigned i = 0; i < sizeof shut / sizeof *shut; ++i) {
                 e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &shut[i]);
-                b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &shut[i], &e, (int[]){2, 7});
+                b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &shut[i], &e, (int[]){2, 7}, (int[]){2, 7});
                 assert(b.n[FT_HAND_RIGHT] == 0 && b.n[FT_HAND_LEFT] == 0);
             }
             // S1, and the council's round 1 (item 3): Toggle mode with the desktop hidden, the dashboard's
@@ -579,7 +653,7 @@ int main(void) {
             {
                 const struct ft_touch_view tile = {.panel = 4};
                 e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &tile);
-                b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &tile, &e, (int[]){4, 5});
+                b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &tile, &e, (int[]){4, 5}, (int[]){4, 5});
                 assert(e.target == D && e.n == 1 && e.hold[0] == SH);
                 assert(b.n[FT_HAND_RIGHT] == 2 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.rgb[FT_HAND_RIGHT][1] == FUCHSIA &&
                        b.panel[FT_HAND_RIGHT] == 4);
@@ -588,7 +662,7 @@ int main(void) {
             // carrying: Y's alone on the right (the modifiers hold nothing), the left's as ever
             g.carrying = true;
             e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &g);
-            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){2, 7});
+            b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){2, 7}, (int[]){2, 7});
             assert(b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == FUCHSIA && b.n[FT_HAND_LEFT] == 1);
         }
 

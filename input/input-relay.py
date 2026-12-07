@@ -1518,7 +1518,7 @@ class Relay:
         self.kb = FullKeyboardLink()
         self.kb_revive = kb_revive.KeyboardRevive()  # keyboard_toggle with no keyboard running starts it
         self.touch = touchmods.TouchSet()  # the right controller's face buttons touched (see the top)
-        self.touch_after = []  # (button, value): mapped controller buttons waiting behind a touch set (vr_button)
+        self.touch_after = touchmods.AfterTouch()  # mapped right-hand buttons waiting behind a touch set (vr_button)
 
         self.nodes = {}  # fd -> Node
         self.magic = magicmouse.MagicMice(log)  # Magic Mouse 2 hidraw, surface -> wheel
@@ -1627,11 +1627,9 @@ class Relay:
             # its datagrams in order), so the press does what its mapping does, without Shift.
             self.touch.press(name)
             self.touch_tell(now)
-        if self.touch.waiting() or self.touch_after:
-            # ft-screens' socket had no room for that touch set: the mapping goes once it has, and
-            # every button after it too, so their order holds (touch_tell)
-            if len(self.touch_after) < 32:
-                self.touch_after.append((button, value))
+        if self.touch_after.hold(button, value, self.touch.waiting()):
+            # ft-screens' socket had no room for that touch set: the mapping goes once it has, and the
+            # right hand's buttons after it too, so their order holds (touch_tell); the left's don't wait
             return
         self.vr_action(button, value, now)
 
@@ -2198,8 +2196,7 @@ class Relay:
             self.touch.delivered(now)
         # The mapped buttons that waited behind a touch set (a press's cancel), in order, once ft-screens
         # has what's wanted: just sent, or had already (the set that didn't go was taken back).
-        while self.touch_after and not self.touch.waiting():
-            button, value = self.touch_after.pop(0)
+        for button, value in self.touch_after.take(self.touch.waiting()):
             self.vr_action(button, value, now)
 
     def to_here(self, code, value):
