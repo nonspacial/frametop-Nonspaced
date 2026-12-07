@@ -120,9 +120,18 @@ def target(p, base):
     return max(base, key=lambda q: (overlap_x(p, q), -abs(_mid_x(q))))
 
 
+def _beside(p, end, side, snaps, rects, out):
+    """p beside `end` (at rects[end]), right of it (side 1) or left (-1), at its side snap point."""
+    point = side_snap(p, end, snaps.get(p["name"]))
+    ex, ey, ew, eh = rects[end["name"]]
+    rects[p["name"]] = [ex + ew if side > 0 else ex - p["w"], side_y(point, ey, eh, p["h"]), p["w"], p["h"]]
+    out[p["name"]] = ("beside", end["name"], point)
+
+
 def _chain(first, members, snaps, rects, out):
     """Lay `members` side by side from `first`, already at rects[first], outwards both ways, each
-    at its side snap point on the one before it. Returns them left to right."""
+    to the nearest beyond the one before it in the same row as it. Returns the row, left to right,
+    and the members left out of it."""
     rest = [p for p in members if p is not first]
     row = [first]
     for side in (1, -1):
@@ -133,28 +142,22 @@ def _chain(first, members, snaps, rects, out):
                 break
             p = min(beyond, key=lambda q: side * (_mid_x(q) - _mid_x(end)))
             rest.remove(p)
-            point = side_snap(p, end, snaps.get(p["name"]))
-            ex, ey, ew, eh = rects[end["name"]]
-            rects[p["name"]] = [ex + ew if side > 0 else ex - p["w"], side_y(point, ey, eh, p["h"]), p["w"], p["h"]]
-            out[p["name"]] = ("beside", end["name"], point)
+            _beside(p, end, side, snaps, rects, out)
             row.insert(len(row) if side > 0 else 0, p)
             end = p
     return row, rest
 
 
 def _line(members, first, snaps, out):
-    """Panels on one target side by side in order across, outwards both ways from `first`, each
-    at its side snap point on the one before it: their rects relative to first's."""
+    """Panels on one target side by side in order across, outwards both ways from `first`: their
+    rects relative to first's."""
     members = sorted(members, key=_mid_x)
     k = members.index(first)
     local = {first["name"]: [0, 0, first["w"], first["h"]]}
     for side, run in ((1, members[k + 1:]), (-1, members[:k][::-1])):
         end = first
         for p in run:
-            point = side_snap(p, end, snaps.get(p["name"]))
-            ex, ey, ew, eh = local[end["name"]]
-            local[p["name"]] = [ex + ew if side > 0 else ex - p["w"], side_y(point, ey, eh, p["h"]), p["w"], p["h"]]
-            out[p["name"]] = ("beside", end["name"], point)
+            _beside(p, end, side, snaps, local, out)
             end = p
     return local
 
@@ -163,14 +166,37 @@ def _hits(a, b):
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
+def _across(a, b):
+    """Rects overlapping across (not only touching at an edge)."""
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2]
+
+
+def _rest_on(local, x, up, under):
+    """The y (of the group's top left, its members' rects `local` from x) that rests the group on
+    the rects `under` (all of them below it, up; above it, below): the nearest one any member
+    overlaps across, touching. None when it overlaps none."""
+    ys = []
+    for r in local:
+        m = [x + r[0], 0, r[2], r[3]]
+        for u in under:
+            if _across(m, u):
+                ys.append(u[1] - r[1] - r[3] if up else u[1] + u[3] - r[1])
+    return (min(ys) if up else max(ys)) if ys else None
+
+
 def _row_on(row, base, up, snaps, rects, placed, out):
     """Place one row above (up) or below the panels of `base`: each panel on its target, those on
-    one target as a row of their own that snaps as one. Returns the targets used."""
+    one target as a row of their own that snaps as one. Returns the targets used.
+
+    A row of panels of different heights sits with the lowest of those over its target flush on it
+    (the highest, below). One that would then hang into a panel already placed rests on whatever
+    is highest under it instead, touching that. A row reaching across one already placed in this
+    row goes further out, beside it."""
     groups = {}
     for p in row:
         groups.setdefault(target(p, base)["name"], []).append(p)
     by_name = {q["name"]: q for q in base}
-    level = set()
+    level = []
     # Nearest the centre first: one further out moves out of its way.
     for tname, members in sorted(groups.items(), key=lambda g: min(abs(_mid_x(p)) for p in g[1])):
         t = by_name[tname]
@@ -178,28 +204,32 @@ def _row_on(row, base, up, snaps, rects, placed, out):
         local = _line(members, first, snaps, out)
         x0 = min(r[0] for r in local.values())
         y0 = min(r[1] for r in local.values())
-        gw = max(r[0] + r[2] for r in local.values()) - x0
-        gh = max(r[1] + r[3] for r in local.values()) - y0
+        local = {n: [r[0] - x0, r[1] - y0, r[2], r[3]] for n, r in local.items()}   # (from the top left)
+        gw = max(r[0] + r[2] for r in local.values())
         point = over_snap((min(p["l"] for p in members), max(p["r"] for p in members)), t, base,
                           snaps.get(first["name"]))
-        tx, ty, tw, th = rects[tname]
-        box = [over_x(point, tx, tw, gw), ty - gh if up else ty + th, gw, gh]
         out[first["name"]] = ("above" if up else "below", tname, point)
+        x = over_x(point, rects[tname][0], rects[tname][2], gw)
         outward = 1 if sum(_mid_x(p) for p in members) >= 0 else -1
-        for _ in range(4 * len(rects) + 4):
-            n = next((n for n in placed if _hits(box, rects[n])), None)
+        beside = None
+        for _ in range(len(level) + 1):   # out of the way of this row's others, across
+            n = next((n for n in level if _across([x, 0, gw, 0], rects[n])), None)
             if n is None:
                 break
-            hit = rects[n]
-            if n in level:   # beside it in this row: further out
-                box[0] = hit[0] + hit[2] if outward > 0 else hit[0] - box[2]
-            else:   # a panel nearer the centre row: further up (down)
-                box[1] = hit[1] - box[3] if up else hit[1] + hit[3]
+            beside = rects[n]
+            x = beside[0] + beside[2] if outward > 0 else beside[0] - gw
+        y = _rest_on(local.values(), x, up, [rects[tname]]) if beside is None else None
+        if y is None or any(_hits([x + r[0], y + r[1], r[2], r[3]], rects[n])
+                            for r in local.values() for n in placed):
+            y = _rest_on(local.values(), x, up, [rects[n] for n in placed])
+        if y is None:   # past everything: level with the one it went out beside
+            gh = max(r[1] + r[3] for r in local.values())
+            y = beside[1] + beside[3] - gh if up else beside[1]
         for p in members:
             r = local[p["name"]]
-            rects[p["name"]] = [box[0] + r[0] - x0, box[1] + r[1] - y0, r[2], r[3]]
-            placed.append(p["name"])
-            level.add(p["name"])
+            rects[p["name"]] = [x + r[0], y + r[1], r[2], r[3]]
+        placed += [p["name"] for p in members]
+        level += [p["name"] for p in members]
     return set(groups)
 
 

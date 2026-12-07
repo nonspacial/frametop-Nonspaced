@@ -2222,8 +2222,9 @@ KSCREEN_ROTATION = {1: "normal", 2: "left", 4: "inverted", 8: "right"}  # kscree
 def arrangement(sizes, layout=None):
     """KWin's output positions for the screens of logical `sizes` [(w, h)], by the KDE layout rule
     (kde_layout.py) from where they are around you, centred on Screen 1 (the centre panel):
-    {0-based index: (x, y)}. Hidden screens and those pinned to a wrist are left out of it and go
-    after it, at its right end. None when there's nothing to go by (gamescope, no ft-screens)."""
+    {0-based index: (x, y)}. Hidden screens and those pinned to a wrist or to your head (Keep in
+    View) are left out of it and go after it, at its right end. None when there's nothing to go by
+    (gamescope, no ft-screens)."""
     if backend() != "screens":
         return None
     layout = layout or load_layout()
@@ -2233,9 +2234,10 @@ def arrangement(sizes, layout=None):
         gets = [parse_get(sock.ask(f"get {i + 1}")) for i in range(len(sizes))]
     except (RuntimeError, ValueError, IndexError):
         return None
-    monitors = [{"name": i, "size": sizes[i], "panel": g if g["hand"] == "none" else None,
+    monitors = [{"name": i, "size": sizes[i], "panel": g if g["hand"] == "none" else None,   # (pinned: none)
                  "hidden": bool(screen_entry(layout, i).get("hidden"))} for i, g in enumerate(gets)]
-    got = kde_layout.arrange(monitors, eye, 0)
+    screen_1 = 0   # the centre panel: the Frame's desktop has no primary monitor (GLOSSARY.md)
+    got = kde_layout.arrange(monitors, eye, screen_1)
     return kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
 
 

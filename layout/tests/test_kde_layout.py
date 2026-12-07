@@ -7,6 +7,7 @@ laid out by it (ft_layout.apply_scales, with ft-screens and kscreen-doctor faked
 import importlib.util
 import math
 import pathlib
+import random
 import sys
 import tempfile
 import unittest
@@ -221,6 +222,14 @@ class AboveAndBelow(Layouts):
                 edge = r["M"][0] if on == "M" else r["L"][0] + 1920
                 self.assertEqual(r["P"][0] if on == "M" else r["P"][0] + 2880, edge)
 
+    def test_the_shared_corner_below(self):
+        """Below too: a wide P under L and M, more under M, goes under M flush with its left edge."""
+        wide = span(2.4)
+        p = panel(-self.W / 2 - 20.0 + wide / 2, -1.5, 2.4, 1.35)
+        result, r = self.arrange(self.row(p, (2880, 1620)), "M")
+        self.assertEqual(result["snaps"]["P"], ("below", "M", "left"))
+        self.assertEqual(r["P"][:2], (r["M"][0], r["M"][1] + 1080))
+
     def test_under_an_eighth_of_the_narrower_width_does_not_count(self):
         """A wide P (2 m) mostly over R and over M by 4 degrees, under an eighth of R's width: M's
         sliver doesn't count, so P is on R alone, at R's nearest snap point (its centre), not
@@ -277,6 +286,82 @@ class AboveAndBelow(Layouts):
         result, r = self.arrange(self.at(0.5), "M", snaps={"P": "right"})
         self.assertEqual(result["snaps"]["P"], ("above", "M", "right"))
         self.assertEqual(r["P"][0], 1920 + 480)
+
+
+class MixedHeights(Layouts):
+    """A row on one monitor with panels of different heights: the one over the monitor sits flush
+    on it, whatever its neighbour's snap point leaves hanging."""
+
+    def group(self, up):
+        sign = 1 if up else -1
+        return [monitor("C", (1920, 1080), panel(0.0, 0.0, 0.96, 0.54)),
+                monitor("A", (1920, 1080), panel(0.0, sign * 1.2, 0.96, 0.54)),
+                monitor("B", (3072, 1728), panel(45.0, sign * 1.038, 1.536, 0.864))]   # (A's outer edge level)
+
+    def test_above(self):
+        result, r = self.arrange(self.group(up=True), "C")
+        self.assertEqual(result["snaps"]["A"][:2], ("above", "C"))
+        self.assertEqual(r["A"][1] + 1080, r["C"][1])   # flush on C
+        self.assertEqual(r["A"][0], r["C"][0])
+
+    def test_below(self):
+        result, r = self.arrange(self.group(up=False), "C")
+        self.assertEqual(result["snaps"]["A"][:2], ("below", "C"))
+        self.assertEqual(r["A"][1], r["C"][1] + 1080)
+        self.assertEqual(r["A"][0], r["C"][0])
+
+    def test_hanging_into_a_neighbour_rests_on_it_instead(self):
+        """Over C, A (tall) and B side by side, tops level, the row at C's right edge: B is over C,
+        A past C's left edge over L. Flush on C, A would hang into L, so the row rests on L instead,
+        A on L's top, and B on A's (still touching)."""
+        ms = [monitor("L", (1920, 1080), panel(-45.0, 0.0, 1.6, 0.9)),
+              monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("A", (3072, 1728), panel(-8.0, 1.16, 0.5, 0.28)),
+              monitor("B", (1920, 1080), panel(12.0, 1.13, 0.6, 0.34))]
+        result, r = self.arrange(ms, "C")
+        self.assertEqual(result["snaps"]["A"], ("above", "C", "right"))
+        self.assertEqual(result["snaps"]["B"], ("beside", "A", "top"))
+        self.assertEqual(r["A"][1] + 1728, r["L"][1])
+        self.assertEqual(r["B"][0] + 1920, r["C"][0] + 1920)
+
+
+class JoinedThroughTheMiddle(Layouts):
+    """A overlaps B's height, B overlaps C's, A doesn't overlap C's: one row all the same."""
+
+    def test_the_centre_row(self):
+        ms = [monitor("A", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("B", (1920, 1080), panel(45.0, 0.6, 1.6, 0.9)),
+              monitor("C", (1920, 1080), panel(90.0, 1.2, 1.6, 0.9))]
+        result, r = self.arrange(ms, "A")
+        self.assertEqual(result["snaps"]["C"][:2], ("beside", "B"))
+        self.assertEqual([r[n][0] for n in "ABC"], [0, 1920, 3840])
+
+    def test_a_row_above(self):
+        """P, Q and T over L, M and R, stepping up so that P and T don't overlap: still one row,
+        each on the monitor under it, not T stacked on Q."""
+        step = span(1.6) + span(0.1)
+        ms = [monitor(n, (1920, 1080), panel(a, 0.0, 1.6, 0.9)) for n, a in (("L", -step), ("M", 0.0), ("R", step))]
+        ms += [monitor(n, (1440, 810), panel(a, height, 1.2, 0.6))
+               for n, a, height in (("P", -step, 1.0), ("Q", 0.0, 1.4), ("T", step, 1.8))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual({n: result["snaps"][n][:2] for n in "PQT"},
+                         {"P": ("above", "L"), "Q": ("above", "M"), "T": ("above", "R")})
+
+
+class Property(Layouts):
+    def test_random_layouts_touch_without_overlapping(self):
+        """Seeded random panels of mixed sizes, anywhere round you, some hidden: no gaps, no
+        overlaps, top left at 0,0 (check)."""
+        rng = random.Random(18)
+        sizes = [(1920, 1080), (3072, 1728), (2259, 1271), (1280, 800), (1080, 1920)]
+        for trial in range(1500):
+            ms = []
+            for k in range(rng.randint(2, 7)):
+                w, h = rng.choice(sizes)
+                ms.append(monitor(f"M{k}", (w, h), panel(rng.uniform(-170, 170), rng.uniform(-1.5, 1.5), w / 2000,
+                                                         h / 2000, d=rng.uniform(1.5, 3)), hidden=rng.random() < 0.1))
+            with self.subTest(trial=trial):
+                self.arrange(ms, "M0")
 
 
 class Seam(Layouts):
