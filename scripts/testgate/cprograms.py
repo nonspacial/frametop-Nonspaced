@@ -76,6 +76,7 @@ def items(root, env=os.environ):
         P("peerinput-test", "screens/tests/peerinput-test.c", cc="gcc", flags=f"{C11} -fsanitize=address,undefined -g"),
         single("screens/tests/held-keys-test.c", C11),
         single("screens/tests/waiting-keys-test.c", C11),
+        single("screens/tests/touchmods-test.c", C11),
         P("held-keys-wlr-test", "screens/tests/held-keys-wlr-test.c", cc="gcc", flags=C11,
           pkgs="wlroots-0.20 xkbcommon wayland-server"),
         P("remote-test", "screens/tests/remote-test.c", "screens/remote.c", "screens/child.c", cc="gcc", flags=GNU11_NUP,
@@ -176,6 +177,7 @@ def items(root, env=os.environ):
     out += [
         single("power/standby-test.cpp", CXX),   # ft-powerd's forced standby (power/standby.h)
         single("stream/test/hostinput-test.cpp", CXX, cflags="-Istream"),
+        single("stream/test/streamkeys-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/clipboard-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/audio-clock-test.cpp", CXX),
         single("stream/test/kwin-frame-test.cpp", CXX, cflags="-Istream", pkgs="libcrypto"),

@@ -1,0 +1,101 @@
+"""Touch modifiers: a thumb resting on the right controller's A holds Shift, on B Ctrl and on X Alt,
+as a keyboard's would, on the Frametop panel the right laser is on, and Y's touch is move-all's (the
+input relay runs this; input-relay.py's "Touch modifiers"). This is the relay's part: which of the
+right hand's face buttons are touched. ft-screens decides what that holds and where
+(screens/touchmods.h), so the button-to-modifier map is there alone.
+
+The touches come from the controller reader (game_pause.ControllerWatch, vrserver's web socket,
+which takes nothing from games or SteamVR): "vrtouch right a x", the right hand's face buttons
+touched now, on each change. The Frame's buttons chatter (a resting thumb gave bursts of touched
+and let go within 0.1 s, and one near A and X touched both: issue #10's log), so a touch counts
+once it has lasted DEBOUNCE; a let-go counts at once. The set goes to ft-screens as "touch a x" on
+each change, and every RESEND while it isn't empty: ft-screens takes a set it hasn't heard for 3 s
+as empty, so a relay that dies holds nothing for long.
+
+Nothing is touched while Frametop is paused or a VR game runs (with pause_auto off it runs
+unpaused), so a thumb resting on a button never holds a modifier in a game. A face button pressed
+while touched is out of the set until it's let go, and goes out before its press does anything, so
+pressing A keeps doing what A's mapping does, without Shift."""
+
+DEBOUNCE = 0.08  # a touch counts once it has lasted this long (s)
+RESEND = 1.0  # a set that isn't empty goes to ft-screens again this often (s)
+RETRY = 0.05  # a set ft-screens' socket had no room for goes again this soon (s)
+FACE = ("a", "b", "x", "y")  # the right hand's face buttons, in the order the set names them
+
+
+class TouchSet:
+    """The right hand's face buttons touched, as ft-screens hears them: touch() and press() as they
+    come, block() for a pause or a VR game; due() is the "touch ..." datagram to send now, if any."""
+
+    def __init__(self):
+        self.since = {}  # button -> when its touch began (touched now)
+        self.on = set()  # buttons touched for DEBOUNCE or longer
+        self.pressed = set()  # pressed while touched: out until let go
+        self.blocked = False  # paused, or a VR game runs
+        self.sent, self.sent_at = frozenset(), None  # the set ft-screens was told last, and when
+        self.due_set = None  # the set due() gave, until delivered() says it went
+        self.retry_at = None  # ft-screens' socket had no room for it (failed): due again then, not before
+
+    def touch(self, buttons, now):
+        """The face buttons touched now (a set of FACE names)."""
+        for b in FACE:
+            if b not in buttons:
+                self.since.pop(b, None)
+                self.on.discard(b)
+                self.pressed.discard(b)
+            elif b not in self.since:
+                self.since[b] = now
+
+    def press(self, button):
+        """A face button was pressed: if touched, it's out until let go."""
+        if button in self.since:
+            self.pressed.add(button)
+
+    def block(self, on):
+        self.blocked = bool(on)
+
+    def tick(self, now):
+        """A touch that has lasted DEBOUNCE counts."""
+        self.on |= {b for b, t in self.since.items() if now - t >= DEBOUNCE - 1e-6}
+
+    def current(self):
+        return frozenset() if self.blocked else frozenset(self.on - self.pressed)
+
+    def due(self, now):
+        """The datagram ft-screens should get now: on a change, and every RESEND while not empty. It
+        counts as said only once delivered() says it went: until then it's due again."""
+        self.tick(now)
+        cur = self.current()
+        if cur == self.sent and not (cur and self.sent_at is not None and now - self.sent_at >= RESEND - 1e-6):
+            # ft-screens has what's wanted already (a set that didn't go was taken back): nothing is
+            # due, and nothing waits for a retry
+            self.due_set = self.retry_at = None
+            return None
+        if self.retry_at is not None and now < self.retry_at - 1e-6:
+            return None
+        self.due_set = cur
+        return " ".join(["touch", *(b for b in FACE if b in cur)])
+
+    def delivered(self, now):
+        """The datagram due() gave reached ft-screens (or nothing's there to hold anything)."""
+        if self.due_set is not None:
+            self.sent, self.sent_at, self.due_set = self.due_set, now, None
+        self.retry_at = None
+
+    def failed(self, now):
+        """ft-screens' socket had no room for the datagram due() gave: it's due again RETRY from now,
+        whatever deadline it's past (a resend's), so the relay doesn't spin on it meanwhile."""
+        self.retry_at = now + RETRY
+
+    def waiting(self):
+        """A set ft-screens hasn't had yet waits for room in its socket: what depends on it waits too."""
+        return self.retry_at is not None
+
+    def timeout(self, now):
+        """Seconds until something is due (a touch counting, or a resend), or a long time."""
+        waits = [t + DEBOUNCE - now for b, t in self.since.items() if b not in self.on]
+        if self.retry_at is not None:
+            waits.append(self.retry_at - now)  # (and not the resend's, which it may be past)
+        elif self.sent and self.sent_at is not None:
+            waits.append(self.sent_at + RESEND - now)
+        return max(0.0, min(waits)) if waits else 3600.0

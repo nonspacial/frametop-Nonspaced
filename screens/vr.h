@@ -18,7 +18,9 @@ struct ft_dmabuf {
 };
 
 // FT_FRONT: a spin (the lazy susan) brought panel `screen` to straight ahead: typing goes there.
-enum ft_event_type { FT_MOTION, FT_BUTTON, FT_SCROLL, FT_LEAVE, FT_QUIT, FT_FRONT };
+// FT_TOUCH_SYNC: a click or scroll is next: the touch modifiers go where the right laser is now, before
+// that input (compositor.c's touch_step; the laser's own moves wait for the tick's).
+enum ft_event_type { FT_MOTION, FT_BUTTON, FT_SCROLL, FT_LEAVE, FT_QUIT, FT_FRONT, FT_TOUCH_SYNC };
 
 struct ft_event {
     enum ft_event_type type;
@@ -129,6 +131,17 @@ int ft_vr_gamepad_screen(void);
 int ft_vr_mouse_screen(void);
 // The panel the 3D mouse's laser is on, held press or not (keys_update: Meta to a PC); -1 none.
 int ft_vr_mouse_panel(void);
+// The panel the right controller's laser is on (its content or a popup, showing, nothing paused),
+// for the touch modifiers (compositor.c's touch_view); -1 none.
+int ft_vr_right_laser_panel(void);
+// A touch modifier went down or up (KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT) on `target` (touchmods.h):
+// a laser action on that target's panels counts it as held (Alt+click carries a window, a carry's Ctrl
+// and Alt modes), beside a keyboard's (ft_vr_key). A gamescope app's keys never get it.
+void ft_vr_touch_key(uint32_t code, int value, int target);
+// A VR game runs (Frametop gives way to it, paused or not).
+bool ft_vr_game_running(void);
+// The 3D mouse carries a panel (carry_toggle): a modifier is its mode then, not the desktop's.
+bool ft_vr_carry_active(void);
 // The relay's wheel in the ~100 ms before it hears ft_vr_mouse_screen() went -1 for a held press, a
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.

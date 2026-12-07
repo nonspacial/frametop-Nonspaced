@@ -30,8 +30,10 @@ void ft_remote_key(int index, uint32_t code, bool pressed);
 // desktop's text to its host (stream/clipboard.h). Said on every click; ft-stream acts once.
 void ft_remote_focus(int index);
 // Typing went elsewhere: the keys it holds on the host come up (and gamepad mode's pad goes),
-// and the shared clipboard brings the host's text back.
-void ft_remote_blur(int index);
+// and the shared clipboard brings the host's text back. Not the n keys in keep ("blur keep 42 56",
+// which only ft-stream's Moonlight displays know: screens/touchmods.h's ft_touch_blur decides): touch
+// modifiers the right laser still holds there, which come up their own way.
+void ft_remote_blur(int index, const uint32_t *keep, unsigned n);
 // Gamepad mode's pad state for remote screen `index`: "pad B LT RT LX LY RX RY" or "pad off"
 // (from the input relay, input/vrpad.py).
 void ft_remote_pad(int index, const char *msg);

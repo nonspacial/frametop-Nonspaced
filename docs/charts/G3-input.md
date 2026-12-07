@@ -7,7 +7,7 @@ Covers the input relay (device roles, grabs, bindings, the typing target, the fd
 
 Models:
 
-- `G3-input-Keys.tla` (module `G3Keys`): every key and button that goes down comes up on the target it went down on. Configs: `Buttons`, `ButtonsRestart`, `Host`, `Keys`, `Mods`, `Stay`.
+- `G3-input-Keys.tla` (module `G3Keys`): every key and button that goes down comes up on the target it went down on. Configs: `Buttons`, `ButtonsRestart`, `Host`, `Keys`, `Mods`, `Stay`, `Touch`.
 - `G3-input-Laser.tla` (module `G3Laser`): one owner for each hand's laser, and one holder of the trigger. Configs: `Code`, and `Waits` (let-go waits for a touch to end).
 
 Results at `78e93b1`:
@@ -26,6 +26,8 @@ Results at `78e93b1`:
 The DEE-222 stuck-keys fix (`956ed81`) is drawn green.
 
 Results with the fixes (`4606ad0`): every rule holds in every config, 34 runs. States per run: Keys 52 (Buttons) to 252 (Host); Laser 82 (Code) and 70 (Waits). The models now describe the fixed code. To see the old breaks, check out `f85dff9` and run its copy of the models. Undoing K4 and K5 in the Laser model, or K6 and K7 in the Keys model, brings the old counts and breaks back, so the rules aren't vacuous.
+
+Touch modifiers (#27; `input/touchmods.py`, `screens/touchmods.h`) are the Keys model's `Touch` config: the relay says the debounced touch set to ft-screens (empty while paused or while it knows of a VR game), and ft-screens holds the modifier on the panel the right laser is on (the desktop or one of two remote displays) and lets go of it there when the laser leaves, a VR game runs (its own `g_gameRunning`), or the touch ends. A keyboard holds the same key where typing goes; a remote display typing leaves lets go of the keyboard's keys there but not the touch's (r1: a Moonlight stream's "blur keep", or a KWin window's or Together panel's releases of the other keys alone), and of both on a Mac (r2), where the touch presses its own again; a laser's click reaches its panel only after ft-screens has put the touch where the laser is. Six rules of its own beside the four: `HeldWhileHeld` (the key is down on a target exactly while the touch or the keyboard holds it there), `TouchFollowsLaser`, `TouchComesUp`, `NoTouchInGame`, `ClickHasTouch` and `NoBareUp` (the touch's key comes up on its target only the touch's way). All ten hold (82,944 states, 2026-12-07). Typing moves only with the keyboard's key up here, so what each backend gets is held by `screens/tests/touchmods-test.c` (`ft_touch_blur`), not the model. Each breaks with its fix undone: without the per-target holds, `HeldWhileHeld` (Hear -> TouchStep -> KbPress -> KbRelease, a keyboard's Shift tap dropping the touch's); with a click before the step, `ClickHasTouch` (Hear -> Click); without ft-screens' own game gate, `NoTouchInGame` (Hear -> TouchStep -> GameFlips); with a blur that lets go of the touch's key, `NoBareUp` and `HeldWhileHeld` (Hear -> TouchStep -> TypingMoves). An earlier version, where the relay made the keys from what ft-screens last said, broke `TouchFollowsLaser` on a laser that moved twice before the relay heard: the decision is ft-screens' now.
 
 The Laser model's `Waits` config (let-go paths wait for a touch) was the other way to fix K5. The fix took the code's way instead: the touch goes, with its trigger up. Both configs hold.
 

@@ -123,6 +123,7 @@
 // and handle are placed whenever their screen moves, and a dashboard pin is placed by us every
 // time the dashboard moves (MoveFramePins).
 #include "vr.h"
+#include "touchmods.h"
 #include "vrpanel.h"
 #include "vrcarry.h"
 #include "vrcommand.h"
@@ -2447,7 +2448,8 @@ void UpdateToggleCarry(Screen &s) {
         s.carryWaitUntil = 0;
         Regrab(s, eye, dir, head);
     }
-    const int mode = g_ctrl ? 1 : g_alt ? 2 : 0;
+    const int index = ScreenIndex(s);
+    const int mode = CtrlOn(index) ? 1 : AltOn(index) ? 2 : 0;
     if (mode != s.carryMode) {
         Regrab(s, eye, dir, head);
         Mat p;
@@ -3187,7 +3189,7 @@ void CarryTorn(Screen &s, int index, int gx, int gy) {
 // (g_press.torn), so nothing in the window is clicked. A screen's windows are KWin's own (its mouse
 // bindings follow the same setting: session/window-drag.sh); a PC display's, the PC's.
 bool ModCarry(Screen &s, int index, vr::TrackedDeviceIndex_t dev, uint32_t button, double x, double y) {
-    if (s.drag != Drag::None || g_press.buttons || IsHandHolder(dev) || !windowdrag::Held(g_windowDrag, g_meta, g_alt))
+    if (s.drag != Drag::None || g_press.buttons || IsHandHolder(dev) || !windowdrag::Held(g_windowDrag, g_meta, AltOn(index)))
         return false;
     const windowdrag::Action action = windowdrag::ActionOf(g_windowDrag, button);
     const char *app = s.remote ? ft_remote_app(index) : nullptr;
@@ -3228,7 +3230,7 @@ constexpr int64_t kPullMs = 10000;   // (pairing a stream client can take second
 bool PullOff(Screen &s, int index, double notches, void (*handle)(const struct ft_event *, void *), void *data) {
     const char *app = s.remote ? ft_remote_app(index) : nullptr;
     if (!app || std::strncmp(app, "display:", 8) || g_press.torn || g_press.screen != index || IsHandHolder(g_press.device) ||
-        !windowdrag::Held(g_windowDrag, g_meta, g_alt) || s.width <= 0 || s.height <= 0)
+        !windowdrag::Held(g_windowDrag, g_meta, AltOn(index)) || s.width <= 0 || s.height <= 0)
         return false;
     bool moves = false;
     for (uint32_t b : {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE})
@@ -4851,6 +4853,18 @@ int OurPointer(uint32_t d) {
     }
     return int(ours[d]);
 }
+// The right hand's controller (the touch modifiers' laser). Looked up every second: a role can move
+// (a controller switched off, the 3D mouse taking a hand's role).
+bool RightHand(uint32_t d) {
+    if (d >= vr::k_unMaxTrackedDeviceCount) return false;
+    static bool right[vr::k_unMaxTrackedDeviceCount];
+    static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
+    if (!lookedMs[d] || NowMs() - lookedMs[d] > 1000) {
+        right[d] = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(d) == vr::TrackedControllerRole_RightHand;
+        lookedMs[d] = NowMs();
+    }
+    return right[d];
+}
 // ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
 bool HandRay(uint32_t d) {
     return OurPointer(d) > 0 && NowMs() - g_rayWord.atMs < 3000 && (g_rayWord.side[0] || g_rayWord.side[1]);
@@ -6216,12 +6230,26 @@ int ft_vr_modifiers(uint32_t format, uint64_t *out, int max) {
 
 bool ft_vr_screens_shown(void) { return g_vr && ft_pin_allowed() && ModeVisible(); }
 bool ft_vr_paused(void) { return g_paused; }
+bool ft_vr_game_running(void) { return g_vr && g_gameRunning; }
 
 // The panel ft_pointer's laser went on last (its content or a popup), -1 after it left. Set in
 // ft_vr_poll from the panels' events.
 int g_mouseScreen = -1;
 vr::TrackedDeviceIndex_t g_mouseDevice = kNone;  // the 3D mouse's device, from its last event there
 
+
+// The panel the right controller's laser went on last (its content or a popup), -1 after it left.
+// Set in ft_vr_poll from the panels' events (touch modifiers).
+int g_rightScreen = -1;
+vr::TrackedDeviceIndex_t g_rightDevice = kNone;
+
+int ft_vr_right_laser_panel(void) {
+    if (!g_vr || g_paused || g_rightScreen < 0) return -1;
+    const auto it = g_screens.find(g_rightScreen);
+    if (it == g_screens.end() || !it->second.visible) return -1;
+    if (LaserOnFullKeyboard(g_rightDevice, it->second.overlay)) return -1;   // (typing on the keyboard over it)
+    return g_rightScreen;
+}
 
 int ft_vr_mouse_panel(void) {
     if (!g_vr || g_paused || g_mouseScreen < 0) return -1;
@@ -6524,6 +6552,35 @@ void ft_vr_float_output(int index, bool on) {
 void ft_vr_screen_scale(int index, double scale) { g_uiScale[index] = scale; }
 extern "C++" {
 bool ftvr::g_shift = false;   // (vrpanel.h)
+}
+
+// The touch modifiers held (compositor.c's touch_send), and the target they're on (touchmods.h). Not in
+// g_ctrl and the rest, which are a keyboard's and go to a gamescope app with its keys: a laser action
+// counts them only on their own target (CtrlOn, AltOn, ModsOn).
+static bool g_touchCtrl, g_touchAlt, g_touchShift;
+static int g_touchOn = FT_TOUCH_NONE;
+
+void ft_vr_touch_key(uint32_t code, int value, int target) {
+    if (code == KEY_LEFTCTRL) g_touchCtrl = value != 0;
+    if (code == KEY_LEFTALT) g_touchAlt = value != 0;
+    if (code == KEY_LEFTSHIFT) g_touchShift = value != 0;
+    if (value) g_touchOn = target;
+    else if (!g_touchCtrl && !g_touchAlt && !g_touchShift) g_touchOn = FT_TOUCH_NONE;
+}
+
+extern "C++" {
+static bool TouchHere(int index) {
+    const auto it = g_screens.find(index);
+    return it != g_screens.end() && ft_touch_on_panel(g_touchOn, index, it->second.remote, it->second.gsapp);
+}
+bool ftvr::CtrlOn(int index) { return g_ctrl || (g_touchCtrl && TouchHere(index)); }
+bool ftvr::AltOn(int index) { return g_alt || (g_touchAlt && TouchHere(index)); }
+bool ftvr::ModsOn(int index) { return g_meta || g_alt || g_ctrl || g_shift || ((g_touchCtrl || g_touchAlt || g_touchShift) && TouchHere(index)); }
+int ftvr::ScreenIndex(const Screen &s) {
+    for (const auto &[i, t] : g_screens)
+        if (&t == &s) return i;
+    return -1;
+}
 }
 
 void ft_vr_key(uint32_t code, int value) {
@@ -6859,7 +6916,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 std::fill(std::begin(s.hover), std::end(s.hover), false);
             }
             // Drop pointer ownership, but never terminate the compositor or apps.
-            g_mouseScreen = -1;
+            g_mouseScreen = g_rightScreen = -1;
             g_press.buttons = 0;
             g_ctrl = g_alt = false;
             for (uint32_t code : {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,
@@ -6936,6 +6993,29 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             } else if (ours > 0) {
                 g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
             }
+            // ...and the right controller's (the touch modifiers': ft_vr_right_laser_panel). The left
+            // one's leaving doesn't take it away; a leave from no device does.
+            const bool right = ours < 0 && RightHand(ev.trackedDeviceIndex);
+            if (ev.eventType == vr::VREvent_FocusLeave) {
+                if ((right || ours == 0) && g_rightScreen == index) g_rightScreen = -1;
+            } else if (right && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {
+                g_rightScreen = index, g_rightDevice = ev.trackedDeviceIndex;
+            }
+            // The touch modifiers go where the right laser is now before a click or a scroll: one queued
+            // with the move onto this panel has them, and ModCarry reads them. The laser's own moves wait
+            // for the poll's end (compositor.c's tick), so a leave and an enter queued together (onto
+            // this panel's popup) don't let go and press again (touchmods.h, ft_touch_sync_first).
+            const ft_touch_in in = ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_MouseButtonUp
+                                       ? FT_TOUCH_IN_CLICK
+                                   : ev.eventType == vr::VREvent_ScrollDiscrete || ev.eventType == vr::VREvent_ScrollSmooth
+                                       ? FT_TOUCH_IN_SCROLL
+                                   : ev.eventType == vr::VREvent_FocusLeave ? FT_TOUCH_IN_LEAVE
+                                   : ev.eventType == vr::VREvent_FocusEnter ? FT_TOUCH_IN_ENTER : FT_TOUCH_IN_MOVE;
+            if (ft_touch_sync_first(in)) {
+                ft_event sync{};
+                sync.type = FT_TOUCH_SYNC;
+                handle(&sync, data);
+            }
             if (ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_ScrollDiscrete ||
                 ev.eventType == vr::VREvent_ScrollSmooth || g_press.buttons)
                 s.useMs = NowMs();
@@ -6984,7 +7064,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                     if (e.pressed) {
                         ft_vr_app_blur();   // (a gamescope app's typing ends with a click elsewhere)
                         // A laser clicking with a modifier held: its release isn't a tap (the relay sees no laser clicks)
-                        if (g_meta || g_alt || g_ctrl || g_shift) SendRelay("notap");
+                        if (ModsOn(index)) SendRelay("notap");
                         if (!sub && ModCarry(s, index, ev.trackedDeviceIndex, e.button, e.x, e.y)) return;
                         PressDown(ev.trackedDeviceIndex, e.button, index, e.x, e.y);
                         // A floating window's title bar: carry the panel, and KWin (which starts

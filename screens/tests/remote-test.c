@@ -84,6 +84,7 @@ static int fake_stream(const char *host, const char *app) {
         }
         m[n] = 0;
         if (!strcmp(m, "focus") || !strcmp(m, "blur") || !strcmp(m, "leave")) note(m, getpid(), host, app);
+        else if (!strcmp(m, "blur keep 42 56")) note("Blur", getpid(), host, app);   // (the touch modifiers it keeps)
         else if (!strncmp(m, "move ", 5)) note("move", getpid(), host, app);
         else if (!strncmp(m, "button ", 7)) note(m[n - 1] == '1' ? "press" : "raise", getpid(), host, app);
         else if (!strncmp(m, "scroll ", 7)) note("scroll", getpid(), host, app);
@@ -136,8 +137,8 @@ struct proc {
     char host[64], app[64];
     long start, term, gone;  // 0: not yet
     bool killed;
-    // f: focus, b: blur, m: move, l: leave, p and r: a button pressed and raised, s: scroll,
-    // k: key, K: peerkey, in order
+    // f: focus, b: blur, B: a blur keeping Shift and Alt, m: move, l: leave, p and r: a button
+    // pressed and raised, s: scroll, k: key, K: peerkey, in order
     char said[32];
 };
 static struct proc g_procs[16];
@@ -169,7 +170,7 @@ static void read_log(void) {
             snprintf(p->host, sizeof p->host, "%s", host), snprintf(p->app, sizeof p->app, "%s", app);
         } else if (p && !strcmp(what, "term")) p->term = t;
         else if (p && (!strcmp(what, "reaped") || !strcmp(what, "killed"))) p->gone = t, p->killed = what[0] == 'k';
-        else if (p && strstr(" focus blur move leave press raise scroll key Key ", spaced(what)) && strlen(p->said) < sizeof p->said - 1)
+        else if (p && strstr(" focus blur Blur move leave press raise scroll key Key ", spaced(what)) && strlen(p->said) < sizeof p->said - 1)
             p->said[strlen(p->said)] = what[0];
     }
     if (f) fclose(f);
@@ -309,8 +310,9 @@ static bool focus_blur(void) {
     ft_remote_focus(100);
     ft_remote_focus(100);  // every click says it
     run(100);
-    ft_remote_blur(100);
+    ft_remote_blur(100, NULL, 0);
     ft_remote_focus(101);
+    ft_remote_blur(101, (const uint32_t[]){42, 56}, 2);  // a touch's Shift and Alt stay down there
     ft_remote_focus(7);  // not a remote screen: nothing
     run(300);
     read_log();
@@ -320,7 +322,7 @@ static bool focus_blur(void) {
     const struct proc *y = x == &g_procs[0] ? &g_procs[1] : &g_procs[0];
     EXPECT(!strcmp(x->app, "display:X") && !strcmp(y->app, "display:Y"));
     EXPECT(!strcmp(x->said, "ffb"));
-    EXPECT(!strcmp(y->said, "f"));
+    EXPECT(!strcmp(y->said, "fB"));
     return true;
 }
 

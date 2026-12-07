@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline test of the input relay's key combinations and modifier taps, of which keys and
 mouse buttons reach the desktop (ft-screens), of dictation (Frametop Voice): the keys that
-start and stop it, and the text it has the relay type, and of Full Keyboard's typing.
+start and stop it, and the text it has the relay type, of Full Keyboard's typing, and of the
+touch modifiers (the right controller's A, B and X touched: Shift, Ctrl and Alt).
 
 Runs the relay's main() against a fake pass-through keyboard, a fake mouse, and two fake nodes
 with volume keys, a keyboard's Consumer Control node and the headset's gpio-keys (pipes), with
@@ -331,7 +332,7 @@ def check(label, got, want):
 
 
 META, RMETA, SHIFT, CTRL, RCTRL, ALT, A, C, F, J, P, TAB = 125, 126, 42, 29, 97, 56, 30, 46, 33, 36, 25, 15
-F24 = ["key 194 1", "key 194 0"]
+F24 = ["key 194 1 guard", "key 194 0 guard"]  # the relay's own F24 before a Meta tap's release, marked so
 
 
 def tests():
@@ -2012,10 +2013,130 @@ def tests():
     check("a VR game runs: ft-screens' word doesn't start it", (reader(), pad_log()), ([], ["gamepad mode: not on (a VR game runs)"]))
     stub["pause"].game = False
     to_relay("keyboard steam")
+    touch_modifiers()
     use(None)
     print("FAILED: " + ", ".join(failures) if failures else "all passed", flush=True)
     shutil.rmtree(OUT, ignore_errors=True)
     os._exit(1 if failures else 0)
+
+
+def touch_modifiers():
+    """The touch modifiers (touchmods.py): the controller reader's "vrtouch right ..." in, the debounced
+    touch set out to ft-screens ("touch a x"), which decides what it holds and where (screens/touchmods.h)."""
+    def touch(*buttons, wait=0.15):
+        to_relay(" ".join(["vrtouch", "right", *buttons]))
+        time.sleep(wait)
+
+    def sets():
+        return [m for m in typed() if m.split()[0] == "touch"]
+
+    typed()
+    touch("a")
+    check("touch: A touched 80 ms: ft-screens hears it", sets(), ["touch a"])
+    touch()
+    check("touch: let go: at once", sets(), ["touch"])
+    for _ in range(3):
+        touch("a", wait=0.03)
+        touch(wait=0.03)
+    time.sleep(0.15)
+    check("touch: chatter, each touch shorter than 80 ms: nothing", sets(), [])
+    touch("a", "b")
+    check("touch: A and B together, a chord", sets(), ["touch a b"])
+    touch("a", "b", "x", "y")
+    check("touch: X and Y join it (Y is move-all's: ft-screens decides)", sets(), ["touch a b x y"])
+    touch()
+    sets()
+    to_relay("vrtouch left a b x")
+    time.sleep(0.15)
+    check("touch: the left hand's touches: nothing", sets(), [])
+    touch("a")
+    sets()
+    time.sleep(1.1)
+    check("touch: still touched: said again each second (ft-screens lets go after 3 s of silence)", sets(), ["touch a"])
+    pause("on")
+    check("touch: paused: nothing touched", sets(), ["touch"])
+    touch("a", "x")
+    check("touch: ...and nothing while paused", sets(), [])
+    pause("off")
+    check("touch: resumed, still touched: back", sets(), ["touch a x"])
+    stub["pause"].game = True  # a VR game runs with pause_auto off: not paused
+    touch("a", "x")
+    check("touch: a VR game runs, unpaused: nothing touched", sets(), ["touch"])
+    stub["pause"].game = False
+    touch("a", "x")
+    check("touch: the game ended: back", sets(), ["touch a x"])
+    touch()
+    sets()
+
+    # A press of a touched button takes its touch out until it's let go, before the press does
+    # anything: its mapping doesn't come with Shift held.
+    devices["controller"] = {"right/a": "keys:30"}
+    use(None)
+    to_relay("keyboard desktop")
+    touch("a", "b")
+    sets()
+    to_relay("vrbtn right/a 1")
+    time.sleep(0.1)
+    check("touch: A pressed while touched: Shift's touch goes before its keys: action", typed(),
+          ["touch b", "key 30 1", "key 30 0"])
+    to_relay("vrbtn right/a 0")
+    touch("a", "b")
+    check("touch: ...and still touched after the press: still out", sets(), [])
+    touch("b")
+    touch("a", "b")
+    sets()
+
+    # ...and when ft-screens' socket has no room for that cancel, the mapping waits behind it.
+    class Full:
+        """The relay's socket to ft-screens, with no room for a touch set while full."""
+        def __init__(self, sock):
+            self.sock, self.full = sock, True
+
+        def sendto(self, data, addr):
+            if self.full and data.startswith(b"touch"):
+                raise BlockingIOError(11, "full")
+            return self.sock.sendto(data, addr)
+
+        def __getattr__(self, name):
+            return getattr(self.sock, name)
+    r = RELAYS[0]
+    full = Full(r.screens_sock)
+    r.screens_sock = full
+    to_relay("vrbtn right/a 1")
+    to_relay("vrbtn right/a 0")
+    time.sleep(0.1)
+    check("touch: A pressed, the cancel not delivered: its keys: action waits", typed(), [])
+    full.full = False
+    time.sleep(0.2)
+    check("touch: ...the cancel goes, then the action, in order", typed(), ["touch b", "key 30 1", "key 30 0"])
+    # A touched while the socket is full, then pressed: what's wanted (A out) is what ft-screens has, so
+    # no touch set goes, and the mapping doesn't wait for one.
+    touch()
+    sets()
+    full.full = True
+    touch("a")
+    to_relay("vrbtn right/a 1")
+    to_relay("vrbtn right/a 0")
+    time.sleep(0.1)
+    full.full = False
+    time.sleep(0.2)
+    check("touch: A's touch never delivered, A pressed: its mapping goes all the same", typed(), ["key 30 1", "key 30 0"])
+    r.screens_sock = full.sock
+    touch("b")   # (A let go: B touched alone)
+    touch("a", "b")
+    check("touch: let go and touched again: back", sets(), ["touch b", "touch a b"])
+    to_relay("vrtouch right a b press b")  # the reader saw B's click (a button that isn't mapped)
+    time.sleep(0.05)
+    check("touch: the reader saw B pressed: out too", sets(), ["touch a"])
+    touch()
+    to_relay("vrtouch right x press x")  # a click and its touch in one snapshot: the touch never counts
+    time.sleep(0.15)
+    check("touch: X pressed as it was touched: never in the set", sets(), ["touch"])
+    touch()
+    sets()
+    devices["controller"] = {}
+    use(None)
+    to_relay("keyboard steam")
 
 
 RELAYS = []  # the relay main() makes, for the tests that set its state

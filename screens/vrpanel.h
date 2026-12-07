@@ -302,6 +302,11 @@ extern Press g_press;
 
 extern bool g_vr;
 extern bool g_ctrl, g_alt, g_meta, g_shift;   // held on a keyboard (ft_vr_key)
+// ...or, for a laser action on panel `index`, by a touch on that panel's target too (touch modifiers)
+bool CtrlOn(int index);
+bool AltOn(int index);
+bool ModsOn(int index);
+int ScreenIndex(const Screen &s);   // its g_screens key (-1: not there)
 extern bool g_manual;   // the hide key's switch
 extern bool g_paused;   // Frametop paused for a VR game: everything hidden
 extern bool g_quickOnly;   // Quick Access alone, the desktop closed (--quick-only)
