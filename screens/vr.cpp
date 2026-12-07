@@ -6554,6 +6554,29 @@ std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *jo
     }
     return out;
 }
+bool ParkedJoin(int index, edgesnap::Join *j) {
+    const auto k = g_parked.find(index);
+    if (k == g_parked.end() || g_screens.count(index)) return false;
+    if (j) *j = k->second.join;
+    return true;
+}
+
+bool SetParkedJoin(int index, const edgesnap::Join &j) {
+    const auto k = g_parked.find(index);
+    if (k == g_parked.end() || g_screens.count(index)) return false;
+    k->second.join = j.on() ? j : edgesnap::Join{};
+    return true;
+}
+
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve) {
+    if (g_screens.count(index)) return false;   // (its panel's there: `place` places it)
+    const edgesnap::Join join = g_parked.count(index) ? g_parked.at(index).join : edgesnap::Join{};
+    Parked k{};
+    k.pose = pose, k.metres = metres, k.curve = curve, k.pinned = kNone, k.pinRel = Identity(), k.alone = true;
+    k.pinMode = levelpin::Rigid, k.universe = UniverseNow(), k.curveSet = 0, k.join = join, k.height = height;
+    g_parked[index] = k;
+    return true;
+}
 }  // namespace ftvr
 }
 
@@ -7301,6 +7324,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateCarryGlow();
     UpdateSnapGlow();
     UpdateResizeSlide();
+    UpdateHiddenSlides();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();

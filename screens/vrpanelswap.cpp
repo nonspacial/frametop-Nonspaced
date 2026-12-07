@@ -109,13 +109,12 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {
-        const auto it = g_screens.find(i);
-        if (it == g_screens.end()) continue;
         const auto j = r.joins.find(i);
-        it->second.join = j == r.joins.end() ? edgesnap::Join{} : j->second;
-        if (it->second.join.on())
-            std::printf("screen %d: joined %s screen %d at its %s (a swap)\n", i + 1, edgesnap::Name(it->second.join.rel),
-                        it->second.join.to + 1, edgesnap::Name(it->second.join.point));
+        const edgesnap::Join now = j == r.joins.end() ? edgesnap::Join{} : j->second;
+        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: re-pointed where it's parked, Sol #23 S10)
+        if (now.on())
+            std::printf("screen %d: joined %s screen %d at its %s (a swap)\n", i + 1, edgesnap::Name(now.rel), now.to + 1,
+                        edgesnap::Name(now.point));
         else std::printf("screen %d: not joined (a swap)\n", i + 1);
     }
     bool desktop = s.Desktop();

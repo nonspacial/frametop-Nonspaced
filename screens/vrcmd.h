@@ -26,7 +26,7 @@ enum Verb {
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet, Tilt, Centre,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet, Tilt, Centre, Park,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
@@ -70,7 +70,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 inline Group GroupOf(Verb v) {
     switch (v) {
     case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock:
-    case Join: case Joins: case KdeSpotSet: case Tilt: case Centre:
+    case Join: case Joins: case KdeSpotSet: case Tilt: case Centre: case Park:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -114,6 +114,12 @@ inline bool ScreenNumbers(const char *s, bool none = false) {
 
 inline Verb Parse(const char *cmd, Cmd &c) {
     float *r = c.r;
+    // "park N X Y Z YAW PITCH ROLL METRES HEIGHT CURVE": a PC monitor's panel hidden with its monitor put
+    // away has no stream and so no panel: its place kept (as `place` takes it), a ghost its row closes over
+    // until it's shown (#23); w the width, da the height, db the curve
+    if (char more; std::sscanf(cmd, "park %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %c", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch, &c.roll,
+                               &c.w, &c.da, &c.db, &more) == 10)
+        return Park;
     if (std::sscanf(cmd, "place %d %lf %lf %lf %lf %lf %lf", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch, &c.roll) == 7)
         return Place;
     if (std::sscanf(cmd, "width %d %lf", &c.n, &c.w) == 2) return Width;

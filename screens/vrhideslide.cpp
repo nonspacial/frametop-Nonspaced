@@ -16,6 +16,7 @@
 
 #include "vrpanel.h"
 #include "joinslide.h"
+#include "slidewait.h"
 
 #include <cstdio>
 #include <map>
@@ -25,10 +26,24 @@ namespace ftvr {
 
 using SnapPanel = edgesnap::Panel<Mat>;
 
+namespace {
+// Panels shown again before their picture was up (a PC monitor's, its stream queued again): their rows
+// open out once it is (UpdateHiddenSlides, Sol #23 S1).
+slidewait::Waiting g_waiting;
+bool Up(const Screen &s) { return s.visible && s.drag == Drag::None; }
+}  // namespace
+
 void SlideHidden(int index, bool shown) {
+    g_waiting.Forget(index);
     const auto it = g_screens.find(index);
     if (it == g_screens.end()) return;
     Screen &x = it->second;
+    if (shown && !x.alone && !Up(x) && !x.shown) {   // (no picture yet: when it's up, Sol #23 S1)
+        g_waiting.Want(index);
+        std::printf("screen %d: shown again, its row opens out once its picture is up\n", index + 1);
+        std::fflush(stdout);
+        return;
+    }
     bool desktop = x.Desktop();
     double eye[3], centreAt[3];
     if (HeadPoint(eye)) {
@@ -38,11 +53,10 @@ void SlideHidden(int index, bool shown) {
         const auto r = joinslide::HideSlide(FreePanels(-1), hidden, joins, index, shown, centres, centreAt, eye);
         std::vector<int> changed;
         for (int i : r.changed) {
-            const auto o = g_screens.find(i);
-            if (o == g_screens.end()) continue;
             const auto j = r.joins.find(i);
-            o->second.join = j == r.joins.end() ? edgesnap::Join{} : j->second;
-            if (!o->second.join.on()) std::printf("screen %d: not joined (screen %d %s%s)\n", i + 1, index + 1, shown ? "shown" : "hidden",
+            const edgesnap::Join now = j == r.joins.end() ? edgesnap::Join{} : j->second;
+            if (!TakeJoin(i, now)) continue;
+            if (!now.on()) std::printf("screen %d: not joined (screen %d %s%s)\n", i + 1, index + 1, shown ? "shown" : "hidden",
                                                   joinslide::Has(r.stayed, i) ? ": no room in its row to ride along" : "");
             changed.push_back(i);
         }
@@ -62,6 +76,15 @@ void SlideHidden(int index, bool shown) {
     // turns its monitor off (and on again)
     if (!x.Desktop()) ArrangeAfterMove(x);
     if (desktop) ArrangeDesktopSoon();
+}
+
+void UpdateHiddenSlides() {
+    for (int i : g_waiting.Due([](int id) {
+             const auto it = g_screens.find(id);
+             if (it == g_screens.end() || it->second.alone) return slidewait::State::Gone;
+             return Up(it->second) ? slidewait::State::Ready : slidewait::State::Waiting;
+         }))
+        SlideHidden(i, true);
 }
 
 }  // namespace ftvr

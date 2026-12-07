@@ -88,11 +88,10 @@ void Slide(const std::vector<int> &movers, const std::map<int, SnapPanel> &befor
     const auto r = joinslide::Resized(FreePanels(-1), joins, movers, centres, centreAt, eye, before, hidden);   // (turns from facing kept: a tilted row stays tilted)
     if (!r.ok) return;
     for (int i : r.changed) {
-        const auto o = g_screens.find(i);
-        if (o == g_screens.end()) continue;
         const auto j = r.joins.find(i);
-        o->second.join = j == r.joins.end() ? edgesnap::Join{} : j->second;
-        if (!o->second.join.on()) std::printf("screen %d: not joined (screen %d resized%s)\n", i + 1, index + 1,
+        const edgesnap::Join now = j == r.joins.end() ? edgesnap::Join{} : j->second;
+        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: where it's parked, Sol #23 S10)
+        if (!now.on()) std::printf("screen %d: not joined (screen %d resized%s)\n", i + 1, index + 1,
                                               joinslide::Has(r.stayed, i) ? ": no room in its row to ride along" : "");
         changed->push_back(i);
     }

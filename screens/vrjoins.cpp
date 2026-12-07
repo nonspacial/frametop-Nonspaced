@@ -113,6 +113,13 @@ std::vector<edgesnap::Panel<Mat>> GhostPanels(std::map<int, edgesnap::Join> *joi
     return out;
 }
 
+bool TakeJoin(int i, const edgesnap::Join &j) {
+    const auto it = g_screens.find(i);
+    if (it == g_screens.end()) return SetParkedJoin(i, j);
+    it->second.join = j.on() ? j : edgesnap::Join{};
+    return true;
+}
+
 // The remote panels put away while hidden (ft_hostmonitors.put_away: their streams stopped, so ft-screens
 // keeps only where they were, ParkedHidden), as a joined row's ghosts, their joins added to *joins: only those
 // still their PC's display panels (one removed since is no ghost: Sol, #23 round 2).
