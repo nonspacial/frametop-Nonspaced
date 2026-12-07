@@ -1782,7 +1782,10 @@ struct Pointer {
         }
         SendTo(out, FT_SOCK_POINTER, "btn " + heldButton + " 1");
     }
-    auto releaseLeft() {
+    // lost: the hand or the ray went (endRayHold), so ft-screens hears "up lost" first, before the button's
+    // release reaches it through SteamVR: a drop it isn't, and a panel swap it armed isn't made (#21)
+    auto releaseLeft(bool lost = false) {
+        if (lost) SendTo(out, FT_SOCK_SCREENS, "up lost");
         leftHeld = false;
         tilting = false;
         // Hold the drag pose (tilt, frozen distance) while SteamVR finishes the drop.
@@ -2418,7 +2421,7 @@ struct Pointer {
             hold.released = hold.pendingPress = true;
             return;
         }
-        if (kind == 0 && hold.pressed && leftHeld) releaseLeft();
+        if (kind == 0 && hold.pressed && leftHeld) releaseLeft(lost);
         const bool scrolls = kind == 2 || hold.rayThree;
         if (scrolls && hold.scrolling) SendTo(out, FT_SOCK_POINTER, "scroll 0 0");
         std::string what;

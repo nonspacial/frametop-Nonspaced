@@ -185,7 +185,10 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "carry take %d", &c.n) == 1) return CarryTake;
     if (std::sscanf(cmd, "carryturn %lf %lf", &c.da, &c.db) == 2) return CarryTurn;
     if (std::sscanf(cmd, "carry %d", &c.n) == 1) return Carry;
-    if (std::strcmp(cmd, "up") == 0) return Up;
+    // "up", or "up lost": the pointer helper's release of a hand ray's press, lost when the hand or the ray
+    // went (not a drop: a swap armed isn't made, vrpanelswap.cpp)
+    if (std::strcmp(cmd, "up") == 0) return c.word[0] = 0, Up;
+    if (std::strcmp(cmd, "up lost") == 0) return std::strcpy(c.word, "lost"), Up;
     if (std::sscanf(cmd, "windowdrag %15s %15s %15s %15s", c.mod, c.b1, c.b2, c.b3) == 4) return WindowDrag;
     if (std::sscanf(cmd, "pulled %d %lf %lf %d", &c.n, &c.x, &c.y, &c.seq) >= 3) return Pulled;   // (no SEQ: 0, refused)
     if (!std::strncmp(cmd, "spin ", 5)) return Spin;
