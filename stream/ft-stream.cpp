@@ -1019,7 +1019,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
             } else if (ftstream::streamkeys::KeyWord k; ftstream::streamkeys::ParseKey(msg, &k)) {
                 // typing came back without a click (an older ft-screens says no "focus"); not a touch's key
                 if (k.Clips()) g_clip.Focus();
-                keys.Send(k.code, k.down);
+                keys.Send(k.code, k.down, k.touch);
             } else if (std::sscanf(msg.c_str(), "peerkey %u %d", &c, &down) == 2) {
                 keys.Send(c, down != 0);
             } else if (msg == "focus") {

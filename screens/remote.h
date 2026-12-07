@@ -20,16 +20,21 @@ void ft_remote_init(struct wl_event_loop *loop, bool vr);
 void ft_remote_shutdown(void);
 // Whether screen `index` (from 0) is a remote screen that's running.
 bool ft_remote_is(int index);
-// Pointer input on a remote screen's panel.
-void ft_remote_event(const struct ft_event *e);
+// Pointer input on a remote screen's panel. For a button or a scroll, the remote screen whose host took
+// it (a button's release goes where its press went), -1 if none did (a full queue, a stream not taking
+// input yet) or for anything else.
+int ft_remote_event(const struct ft_event *e);
 // The pointer is on a screen that isn't a remote one: a room's panel it was on is told it left.
 void ft_remote_pointer_away(void);
-// A key (linux KEY_* code) for remote screen `index`.
-void ft_remote_key(int index, uint32_t code, bool pressed);
+// A key (linux KEY_* code) for remote screen `index`: true if its host takes it (it goes, or waits its
+// turn in the socket); a press is turned away while it doesn't take input yet or with no room left, and a
+// release whose press went nowhere goes nowhere too.
+bool ft_remote_key(int index, uint32_t code, bool pressed);
 // A touch modifier's key, or its lone Alt's F24 guard (screens/touchmods.h), for remote screen `index`:
 // "key CODE 1|0 touch". Not typing: the touch follows the right laser, wherever typing goes, so ft-stream
-// sends it without sending the desktop's clipboard to that host as a typed key's press does.
-void ft_remote_touch_key(int index, uint32_t code, bool pressed);
+// sends it without sending the desktop's clipboard to that host as a typed key's press does. True as
+// ft_remote_key's.
+bool ft_remote_touch_key(int index, uint32_t code, bool pressed);
 // Typing went to remote screen `index` (a click or a spin to it): the shared clipboard sends the
 // desktop's text to its host (stream/clipboard.h). Said on every click; ft-stream acts once.
 void ft_remote_focus(int index);

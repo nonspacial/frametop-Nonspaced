@@ -518,6 +518,39 @@ static bool guarded_alt(void) {
     return true;
 }
 
+// What the host took, as compositor.c needs it (council round 5): a scroll or a button its socket dropped
+// says no host took it (-1), so it doesn't count as input between a touch's lone Alt and its release (Astra
+// R4: the host got a bare Alt tap); a touch modifier's press with no room left is turned away (false),
+// quietly, and taken once there's room (Astra R1: the touch held it all the same, and the host never had it).
+static bool what_took(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    struct ft_event sc = {.type = FT_SCROLL, .screen = 100, .x = 5, .y = 5, .dy = 1};
+    EXPECT(ft_remote_event(&sc) == 100);                               // (room: it went)
+    struct ft_event b = {.type = FT_BUTTON, .screen = 100, .x = 5, .y = 5, .button = BTN_LEFT, .pressed = true};
+    EXPECT(ft_remote_event(&b) == 100);                                // (and a click)
+    b.pressed = false;
+    EXPECT(ft_remote_event(&b) == 100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) EXPECT(ft_remote_event(&e) == -1);   // (the socket fills)
+    EXPECT(ft_remote_event(&sc) == -1);                                // dropped: no host took it
+    for (uint32_t k = 30; k < 33; ++k) EXPECT(ft_remote_key(100, k, true));   // three wait, keeping seven places
+    EXPECT(!ft_remote_touch_key(100, KEY_LEFTALT, true));              // Alt keeps three more: no room
+    b.pressed = true;
+    EXPECT(ft_remote_event(&b) == -1);                                 // its move takes the last place: dropped
+    EXPECT(!ft_remote_key(100, 33, true));                             // none now
+    b.pressed = false;
+    EXPECT(ft_remote_event(&b) == -1);                                 // (its press went nowhere: nor this)
+    for (uint32_t k = 33; k-- > 30;) EXPECT(ft_remote_key(100, k, false));
+    EXPECT(!ft_remote_touch_key(100, KEY_LEFTALT, false));             // (its press went nowhere: nor this)
+    run(1200);                                                         // the queue goes: room again
+    EXPECT(ft_remote_touch_key(100, KEY_LEFTALT, true) && ft_remote_touch_key(100, KEY_LEFTALT, false));
+    run(300);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d30 d31 d32 u32 u31 u30 d56 u56 "));
+    return true;
+}
+
 // A window closed on the host: its panel goes instead of trying again. A full host is worth
 // the usual retry.
 static bool window_closed(void) {
@@ -767,7 +800,7 @@ int main(int argc, char **argv) {
         {"apple backend", apple_backend},   {"touch keys and resets", touch_keys_and_resets},
         {"input before live", input_before_live}, {"full socket", full_socket},
         {"release where pressed", release_where_pressed}, {"owed buffers", owed_buffers},
-        {"refocus", refocus}, {"guarded alt", guarded_alt},
+        {"refocus", refocus}, {"guarded alt", guarded_alt}, {"what took", what_took},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

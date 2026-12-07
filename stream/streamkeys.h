@@ -22,12 +22,10 @@ namespace ftstream::streamkeys {
 constexpr char kShift = 0x01, kCtrl = 0x02, kAlt = 0x04, kMeta = 0x08;
 
 // A Linux key's virtual-key code (0: none). moonlight-embedded's table (src/input/keyboard.h at the
-// pinned f32e415) ends at KEY_COMPOSE, so F13 to F24 come here: VK_F13..VK_F24. F24 used to stop short
-// (F13 to F23 only), and now goes as VK_F24: it's the guard the touch modifiers press before a lone Alt's
-// release (screens/touchmods.h), a key between Alt's press and release the host must see, or it takes a
-// bare Alt tap and the app opens its menu bar. The other F24, the relay's before a bound Meta's release,
-// never gets here as a key: Keys::Send drops it with its held-back Meta (as VK_F24 with Win held, it
-// darkened the host's desktop, 2026-11-01).
+// pinned f32e415) ends at KEY_COMPOSE, so F13 to F24 come here: VK_F13..VK_F24. Only one F24 ever
+// gets here (Keys::Send drops the rest): the guard the touch modifiers press before a lone Alt's release
+// (screens/touchmods.h, marked "touch"), a key between Alt's press and release the host must see, or it
+// takes a bare Alt tap and the app opens its menu bar.
 inline unsigned Vk(unsigned code, const short *table, size_t n) {
     if (code >= KEY_F13 && code <= KEY_F24) return 0x7C + (code - KEY_F13);
     return code < n ? unsigned(table[code]) : 0;
@@ -48,11 +46,13 @@ struct Keys {
     // the desktop doesn't take it for a Meta tap. Here F24 after a held-back Meta drops the three (user,
     // 2026-11-01: "the key combo is reaching vibepollo remote desktops": dropped F24 left a Win tap,
     // which opened Start; sent as VK_F24, Win+F24 darkened the host's desktop). Any other key sends
-    // Meta first; Meta's release alone sends the tap. F24 with no Meta waiting (a touch Alt's guard)
-    // goes as VK_F24.
+    // Meta first; Meta's release alone sends the tap. Any other F24 goes nowhere, as before VK_F24 was
+    // mapped (Win held, then Left: Meta went, nothing waits, and the relay's guard F24 reached the host as
+    // Win+F24 and darkened its desktop again), but a touch's (`touch`: "key 194 1 touch", a touch Alt's
+    // guard), which goes as VK_F24.
     std::set<unsigned> metaWaiting, metaTaken;
 
-    void Send(unsigned code, bool down) {
+    void Send(unsigned code, bool down, bool touch = false) {
         const bool meta = code == KEY_LEFTMETA || code == KEY_RIGHTMETA;
         if (meta && down) return void(metaWaiting.insert(code));
         if (meta && !down) {
@@ -65,6 +65,7 @@ struct Keys {
             metaWaiting.clear();
             return;
         }
+        if (code == KEY_F24 && !touch) return;   // (typed, a peer's or the relay's guard)
         if (down)
             for (const unsigned m : metaWaiting) Put(m, true);
         if (down) metaWaiting.clear();
