@@ -1,6 +1,8 @@
 // stream/streamkeys.h, offline: the keys a streamed host gets, as Windows virtual-key codes with the
-// modifiers held, in order: a held-back Meta and its F24, a touch Alt's F24 guard, and a blur that keeps
-// the keys a touch modifier holds there.
+// modifiers held, in order: a held-back Meta and its F24, a touch Alt's F24 guard, a blur that keeps
+// the keys a touch modifier holds there, and each modifier bit held while either side's key is; which
+// key words are typing's (the shared clipboard's moment) and which a touch's; and KWin Window Stream's
+// words for ft-screens' (Forwarded).
 //   g++ -std=c++17 -Wall -Wextra -Werror -Istream -o /tmp/streamkeys-test stream/test/streamkeys-test.cpp && /tmp/streamkeys-test
 #undef NDEBUG
 #include "streamkeys.h"
@@ -33,6 +35,7 @@ Keys make() {
 
 int main() {
     table[KEY_A] = 0x41, table[KEY_LEFTALT] = 0xA4, table[KEY_LEFTSHIFT] = 0xA0, table[KEY_LEFTMETA] = 0x5B;
+    table[KEY_RIGHTSHIFT] = 0xA1, table[KEY_LEFTCTRL] = 0xA2, table[KEY_RIGHTCTRL] = 0xA3;
     constexpr unsigned VK_F13 = 0x7C, VK_F23 = 0x86, VK_F24 = 0x87, VK_ALT = 0xA4, VK_WIN = 0x5B;
 
     // Past the table's end: F13 to F24, Windows' VK_F13..VK_F24; nothing else.
@@ -72,6 +75,54 @@ int main() {
     assert((sent == std::vector<Sent>{{0x41, false, kShift | kAlt}}));
     k.Blur({});
     assert(sent.size() == 3);   // (then they go too, with a blur that keeps nothing)
+
+    // Council round 1, item 8: the keyboard's Right Shift held, a touch's Left Shift down and up: Shift
+    // stays on for the next letter (the bit is either side's), through a blur that keeps the touch's too.
+    k = make();
+    k.Send(KEY_RIGHTSHIFT, true);
+    k.Send(KEY_LEFTSHIFT, true);
+    k.Send(KEY_LEFTSHIFT, false);
+    k.Send(KEY_A, true);
+    assert((sent.back() == Sent{0x41, true, kShift}));   // (with the bit cleared by Left Shift's release: 0)
+    k.Send(KEY_A, false);
+    k.Send(KEY_LEFTSHIFT, true);
+    k.Blur({KEY_LEFTSHIFT});   // (typing left: the keyboard's Right Shift comes up, the touch's stays)
+    assert((sent.back() == Sent{0xA1, false, kShift}));
+    k.Send(KEY_LEFTCTRL, true);
+    k.Send(KEY_RIGHTCTRL, true);
+    k.Send(KEY_RIGHTCTRL, false);
+    assert((sent.back() == Sent{0xA3, false, char(kShift | kCtrl)}));
+    k.Send(KEY_LEFTCTRL, false);
+    k.Send(KEY_LEFTSHIFT, false);
+    assert((sent.back() == Sent{0xA0, false, 0}));
+
+    // Council round 1, item 1: a touch's key word is marked, and isn't the shared clipboard's moment
+    // (ft-stream sends the desktop's clipboard to the host on typing's press only)
+    KeyWord w;
+    assert(ParseKey("key 42 1", &w) && w.code == 42 && w.down && !w.touch && w.Clips());
+    assert(ParseKey("key 42 1 touch", &w) && w.code == 42 && w.down && w.touch && !w.Clips());
+    assert(ParseKey("key 194 0 touch", &w) && !w.down && w.touch && !w.Clips());
+    assert(ParseKey("key 42 0", &w) && !w.Clips());
+    assert(!ParseKey("peerkey 42 1", &w) && !ParseKey("keys release", &w) && !ParseKey("blur", &w));
+    std::set<unsigned> keep;
+    assert(ParseBlur("blur", &keep) && keep.empty());
+    assert(ParseBlur("blur keep 42 56", &keep) && (keep == std::set<unsigned>{42, 56}));
+    assert(!ParseBlur("blurred", &keep) && !ParseBlur("focus", &keep));
+
+    // Council round 1, item 12: KWin Window Stream's host knows plain words alone (one it doesn't know ends
+    // the connection), and its blur lets go of every key and mouse button: a touch's key goes plain, and
+    // "blur keep" is that blur's releases but the kept keys'
+    Forwarded f;
+    using Words = std::vector<std::string>;
+    assert((f.Words("key 42 1 touch") == Words{"key 42 1"}));
+    assert((f.Words("key 30 1") == Words{"key 30 1"}));
+    assert((f.Words("button 272 1") == Words{"button 272 1"}));
+    assert((f.Words("move 10.0 20.0") == Words{"move 10.0 20.0"}));
+    assert((f.Words("blur keep 42") == Words{"key 30 0", "button 272 0"}));
+    assert((f.Words("blur keep 42") == Words{}));   // (once)
+    assert((f.Words("key 42 0 touch") == Words{"key 42 0"}));
+    f.Words("key 56 1");
+    assert((f.Words("blur") == Words{"blur"}) && f.keys.empty());
     std::puts("ok");
     return 0;
 }

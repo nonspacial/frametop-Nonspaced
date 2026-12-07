@@ -310,6 +310,7 @@ int StreamKwinWindow(Client &client, const std::string &window, int fd, int widt
         peer.Send('J', request.dump());
         if (!conv.Init()) throw std::runtime_error("no converter");
         bool owned[3] = {}, live = false, hidden = false, described = false;  // described: a J said the stream's size
+        ftstream::streamkeys::Forwarded forwarded;   // the host's words for ft-screens' input (a touch's, "blur keep")
         std::deque<KwinPacket> packets;
         uint64_t sequence = 0, bytes = 0;
         int shown = 0, received = 0;
@@ -336,9 +337,9 @@ int StreamKwinWindow(Client &client, const std::string &window, int fd, int widt
                 } else if (message.rfind("attention ", 0) == 0) {
                     hidden = message == "attention hidden";
                     peer.Send('C', message);
-                } else if (message == "blur" || message.rfind("move ", 0) == 0 || message.rfind("button ", 0) == 0 ||
+                } else if (message == "blur" || message.rfind("blur keep", 0) == 0 || message.rfind("move ", 0) == 0 || message.rfind("button ", 0) == 0 ||
                            message.rfind("key ", 0) == 0 || message.rfind("scroll ", 0) == 0) {
-                    peer.Send('C', message);
+                    for (const std::string &word : forwarded.Words(message)) peer.Send('C', word);
                 }
             }
             if (!open) break;
