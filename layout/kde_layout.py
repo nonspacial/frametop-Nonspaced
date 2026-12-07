@@ -129,16 +129,24 @@ def _upright(panel, hinge):
     return a, axis, math.atan2(dot(cross(y, target), axis), dot(y, target))
 
 
-def carried(panels, eye, origin, centre, joins):
-    """`panels` ({name: "get"}) with each row joined further out than a tilted row read where it would
-    be with that row untilted (#24, Sol round 1: a row riding along on a tilted one is carried by it, so
-    on its own it can look level with it). Rows are panels joined side by side; a row joined above a
-    row above the centre panel (below one below it) rides on it. In order outward, each riding row is
-    turned as its row's own tilt would be undone (stood upright on its hinge edge: _upright), after the
-    turns that row has itself been given. untilted() then reads each as it stands. `joins`: {name: (the
-    name it's joined to, "left" | "right" | "above" | "below", snap point)}; `centre`: the centre
-    panel's wall."""
-    names = [n for n in panels]
+def carried(panels, eye, origin, centre, joins, centre_name):
+    """How each panel of `panels` ({name: "get"}, the centre panel `centre_name` among them) reads with
+    tilt undone: {name: (the panel, its hinge)}, the hinge as wall() takes it, or None for untilted()
+    to read it by its height.
+
+    Rows are panels joined side by side. A row's side comes from its joins first (Sol, #24 round 2: a
+    row riding on one tilted 75 degrees can hang lower than the row it rides on): the centre panel's
+    row is the centre row (hinge 0, read as it is); a row joined above the centre row or a row above it
+    is above (stood on its bottom edge, -1), one joined below the centre row or a row below it below
+    (hung from its top edge, 1). Only a row joined to none of those goes by its height (None).
+
+    A row joined to one further out than the centre row rides on it: a tilt there carried it along
+    (tiltrow.h). In order outward, each riding row is turned as the tilt of the row it rides on would
+    be undone (that panel stood upright on its hinge edge, _upright), after the turns that row has itself
+    been given, so it's read where it would be with every row under it untilted. `joins`: {name: (the
+    name it's joined to, "left" | "right" | "above" | "below", snap point)}; `centre`: the centre panel's
+    wall (for the panels read by their height)."""
+    names = list(panels)
     row = {n: n for n in names}
 
     def root(n):
@@ -146,18 +154,27 @@ def carried(panels, eye, origin, centre, joins):
             n = row[n]
         return n
     for a, (b, rel, _) in joins.items():
-        if rel in ("left", "right") and a in row and b in row:
+        if rel in ("left", "right") and a in row and b in row and root(a) != root(b):
             row[root(a)] = root(b)
-    side = {n: hinge_of(panels[n], eye, origin, centre) for n in names}
-    inner = {}   # a row -> the panel (of a row nearer the centre row) it rides on
-    for a, (b, rel, _) in joins.items():
-        if rel not in ("above", "below") or a not in row or b not in row:
-            continue
-        upper, lower = (a, b) if rel == "above" else (b, a)
-        if side[upper] == -1 and side[lower] == -1:
-            inner.setdefault(root(upper), lower)
-        elif side[upper] == 1 and side[lower] == 1:
-            inner.setdefault(root(lower), upper)
+    side = {root(centre_name): 0} if centre_name in row else {}
+    inner = {}   # a riding row -> the panel it rides on (in a row further out than the centre row)
+    stacked = [((a, b) if rel == "above" else (b, a)) for a, (b, rel, _) in joins.items()
+               if rel in ("above", "below") and a in row and b in row]
+    changed = True
+    while changed:
+        changed = False
+        for upper, lower in sorted(stacked, key=str):
+            ru, rl = root(upper), root(lower)
+            if ru == rl:
+                continue
+            if ru not in side and side.get(rl) in (0, -1):
+                side[ru], changed = -1, True
+                if side[rl] == -1:
+                    inner[ru] = lower
+            elif rl not in side and side.get(ru) in (0, 1):
+                side[rl], changed = 1, True
+                if side[ru] == 1:
+                    inner[rl] = upper
     turns = {}
 
     def turns_of(r, seen=()):
@@ -170,14 +187,14 @@ def carried(panels, eye, origin, centre, joins):
                 p = panels[n]
                 for t in before:
                     p = _turned(p, *t)
-                turns[r] = before + [_upright(p, side[n])]
+                turns[r] = before + [_upright(p, side[root(n)])]
         return turns[r]
     out = {}
     for n in names:
         p = panels[n]
         for t in turns_of(root(n)):
             p = _turned(p, *t)
-        out[n] = p
+        out[n] = (p, side.get(root(n)))
     return out
 
 
@@ -398,8 +415,8 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
     of its panel or None, "hidden": bool}], seen from `eye` (world x, y, z), centred on the one
     named `centre` (with no panel, the first in the list that has one: the list is in screen
     order). Otherwise the order of `monitors` doesn't change the layout. `snaps`: {name: snap
-    point} to take instead of the nearest. `joins` (arrange_joined's): which rows ride on a tilted
-    one (carried).
+    point} to take instead of the nearest. `joins` (arrange_joined's): which side of the centre row
+    each joined row is on, and which ride on a tilted one (carried).
 
     Returns {"positions": {name: (x, y)} with the top left at 0,0, "off": [names] (hidden or no
     panel), "primary": the centre panel used (another when it's hidden; None with none shown),
@@ -413,11 +430,15 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
     origin_panel = (c if c and c.get("panel") else with_panel[0])["panel"]
     origin = yaw_pitch(tuple(a - b for a, b in zip(origin_panel["center"], eye)))[0]
     centre_wall = wall(origin_panel, eye, origin)
-    others = {m["name"]: m["panel"] for m in with_panel if m["panel"] is not origin_panel}
-    others = carried(others, eye, origin, centre_wall, joins or {})
+    origin_name = next(m["name"] for m in with_panel if m["panel"] is origin_panel)
+    read = carried({m["name"]: m["panel"] for m in with_panel}, eye, origin, centre_wall, joins or {}, origin_name)
     items = {}
     for m in with_panel:
-        l, r, b, t = centre_wall if m["panel"] is origin_panel else untilted(others[m["name"]], eye, origin, centre_wall)
+        p, hinge = read[m["name"]]
+        if m["panel"] is origin_panel:
+            l, r, b, t = centre_wall
+        else:
+            l, r, b, t = untilted(p, eye, origin, centre_wall) if hinge is None else wall(p, eye, origin, hinge)
         items[m["name"]] = {"name": m["name"], "w": int(m["size"][0]), "h": int(m["size"][1]),
                             "l": l, "r": r, "b": b, "t": t}
     off = sorted((m["name"] for m in monitors if not m.get("panel") or m.get("hidden")), key=str)

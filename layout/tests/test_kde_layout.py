@@ -751,6 +751,25 @@ def turned(p, point, axis, degrees):
     return {**p, "center": at, "x": rot(p["x"]), "y": rot(p["y"]), "z": rot(p["z"])}
 
 
+def snapped_above(n, w, h):
+    """A w x h panel where an edge snap puts it on n's top edge at its centre: its bottom edge's middle
+    on n's top edge's middle, along it, turned about it to face the eye (edgesnap::Hinged)."""
+    axis = n["x"]
+    at = tuple(a + n["height"] / 2 * b for a, b in zip(n["center"], n["y"]))
+    v = tuple(e - a for e, a in zip(EYE, at))
+    d = sum(p * q for p, q in zip(v, axis))
+    v = tuple(p - d * q for p, q in zip(v, axis))
+    k = math.sqrt(sum(p * p for p in v))
+    v = tuple(p / k for p in v)
+    c = min(1.0, (h / 2) / k)
+    s = math.sqrt(1 - c * c)
+    b = (v[1] * axis[2] - v[2] * axis[1], v[2] * axis[0] - v[0] * axis[2], v[0] * axis[1] - v[1] * axis[0])
+    y = tuple(c * p + s * q for p, q in zip(v, b))
+    z = (axis[1] * y[2] - axis[2] * y[1], axis[2] * y[0] - axis[0] * y[2], axis[0] * y[1] - axis[1] * y[0])
+    return {"center": tuple(a + h / 2 * q for a, q in zip(at, y)), "x": axis, "y": y, "z": z,
+            "metres": w, "height": h, "curve": 0.0, "hand": "none"}
+
+
 class TiltIgnored(unittest.TestCase):
     """(#24, decision 11 on #6) The KDE layout ignores tilt: a row above or below the centre row
     tilted toward you, or away, on its edge nearest the centre row, lays out as it did."""
@@ -801,6 +820,31 @@ class TiltIgnored(unittest.TestCase):
                 mt = turned(m, hinge, axis, deg)
                 op = tilted(rode, own, -1)
                 got = kde_layout.arrange_joined(ms(mt, op), EYE, "C", joins)
+                self.assertEqual(got["positions"], flat["positions"], (deg, own))
+                self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
+
+    def test_a_snapped_stack_tilted_75_degrees(self):
+        """(Sol, #24 round 2) The same stack 2 m from the eye, each panel where a snap puts it (on the top
+        edge of the one under it, facing the eye: edgesnap::Place), the middle one tilted 75 degrees from
+        there toward the eye and the outer one put back on its top edge facing the eye, as a tilt leaves
+        it (tiltrow::Poses). The outer row's side comes from its join (above M), not from how high it is
+        now, so it's still read above M."""
+        c = panel(0.0, 0.0, 1.6, 0.9)
+        m = snapped_above(c, 1.6, 0.9)
+        o = snapped_above(m, 1.6, 0.9)
+        joins = {"M": ("C", "above", "centre"), "O": ("M", "above", "centre")}
+
+        def ms(mp, op):
+            return [monitor("C", (1920, 1080), c), monitor("M", (1920, 1080), mp), monitor("O", (1920, 1080), op)]
+        flat = kde_layout.arrange_joined(ms(m, o), EYE, "C", joins)
+        self.assertEqual(flat["snaps"]["M"], ("above", "C", "centre"))
+        self.assertEqual(flat["snaps"]["O"], ("above", "M", "centre"))
+        hinge = tuple(a - 0.45 * b for a, b in zip(m["center"], m["y"]))
+        for deg in (35, 60, 75, -30, -75):
+            mt = turned(m, hinge, m["x"], deg)
+            for own in (0, 40, -40):
+                ot = tilted(snapped_above(mt, 1.6, 0.9), own, -1)
+                got = kde_layout.arrange_joined(ms(mt, ot), EYE, "C", joins)
                 self.assertEqual(got["positions"], flat["positions"], (deg, own))
                 self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
 

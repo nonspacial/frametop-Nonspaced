@@ -3,6 +3,7 @@
 // glow's bars.
 #include "../edgesnap.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -193,7 +194,7 @@ static void curved() {
         const P on = With(wide, Place(wide, n, j, kHead));
         check("flat over curved, as wide as its chord: corner to corner", CornerGap(on, -hw, -0.45, n, -0.8, 0.45) < 1e-3 &&
                                                                              CornerGap(on, hw, -0.45, n, 0.8, 0.45) < 1e-3);
-        check("...its join holds", Holds(on, n, j));
+        check("...its join holds", Holds(on, n, j, kHead));
         const P up = Moved(on, 0, 0.02, 0);
         check("...2 cm up: it snaps, at the centre", Find(up, others, kHead, &s) && s.join == j);
         check("...6 cm up: it doesn't", !Find(Moved(on, 0, 0.06, 0), others, kHead, &s));
@@ -218,16 +219,16 @@ static void holds() {
     Snap<M> s;
     Find(RightOf(n, m0, 0.03, 0.1), others, kHead, &s);
     const P snapped = With(m0, s.pose);
-    check("a snapped panel's join holds where it is", Holds(snapped, n, s.join));
-    check("...not at another snap point", !Holds(snapped, n, Join{1, Rel::Right, Point::Centre}));
-    check("...not after its neighbour moved 3 cm away", !Holds(snapped, Moved(n, -0.03, 0, 0), s.join));
-    check("...still after both moved together (a reset)", Holds(Moved(snapped, 0.4, 0.1, -0.2), Moved(n, 0.4, 0.1, -0.2), s.join));
+    check("a snapped panel's join holds where it is", Holds(snapped, n, s.join, kHead));
+    check("...not at another snap point", !Holds(snapped, n, Join{1, Rel::Right, Point::Centre}, kHead));
+    check("...not after its neighbour moved 3 cm away", !Holds(snapped, Moved(n, -0.03, 0, 0), s.join, kHead));
+    check("...still after both moved together (a reset)", Holds(Moved(snapped, 0.4, 0.1, -0.2), Moved(n, 0.4, 0.1, -0.2), s.join, kHead));
     // placed again with a new curve (the drop fits it): the corners meet again
     P curvedNow = snapped;
     curvedNow.curve = 2;
     check("its curve changed: the corner's off", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) > 2e-3);
     curvedNow.pose = Place(curvedNow, n, s.join, kHead);
-    check("...placed again: corner to corner", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) < 1e-3 && Holds(curvedNow, n, s.join));
+    check("...placed again: corner to corner", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) < 1e-3 && Holds(curvedNow, n, s.join, kHead));
     // (Sol, #24 round 1) A join kept through a turn about the shared edge (the bar menu's Tilt) holds by
     // where the edges are, wherever the turn has taken the panel's centre; only folded back over its
     // neighbour, it doesn't. Finding a new snap still wants it on the far side (Measure).
@@ -239,13 +240,44 @@ static void holds() {
         const P t = With(up, posemath::TurnAbout(up.pose, hinge, posemath::RotX<M>(deg * M_PI / 180)));
         char what[80];
         std::snprintf(what, sizeof what, "tilted %.0f degrees on the shared edge: the join holds", deg);
-        check(what, Holds(t, n, above));
+        check(what, Holds(t, n, above, kHead));
+    }
+    // (Sol, #24 round 2) Folding is judged from where a snap faces it at the hinge (the turn a tilt added),
+    // not the planes' own angle: a 0.9 m panel snapped above an equally tall one 1 m away already stands
+    // 48.5 degrees off its plane, and 75 degrees of tilt takes it to 123.5. At 1 m and 2 m, 75 degrees
+    // either way holds; folded flat back over the centre panel, it doesn't.
+    for (double dist : {1.0, 2.0}) {
+        const P c = Facing(1, 0, dist, 0, 1.6, 0.9);
+        P top = Facing(2, 0, dist, 0, 1.6, 0.9);
+        top.pose = Place(top, c, Join{1, Rel::Above, Point::Centre}, kHead);
+        const Join j = {1, Rel::Above, Point::Centre};
+        const double h[3] = {0, -0.45, 0};
+        double ty[3], cy[3];
+        posemath::Column(top.pose, 1, ty), posemath::Column(c.pose, 1, cy);
+        const double off = std::acos(std::clamp(posemath::Dot3(ty, cy), -1.0, 1.0)) * 180 / M_PI;
+        char what[120];
+        std::snprintf(what, sizeof what, "%.0f m: snapped facing you, %.1f degrees off the centre panel's plane", dist, off);
+        check(what, dist > 1.5 || near(off, 48.5, 0.6));
+        for (double deg : {75.0, -75.0}) {
+            const P t = With(top, posemath::TurnAbout(top.pose, h, posemath::RotX<M>(deg * M_PI / 180)));
+            std::snprintf(what, sizeof what, "%.0f m: tilted %.0f degrees from facing you, the join holds", dist, deg);
+            check(what, Holds(t, c, j, kHead));
+        }
+        // folded back flat over the centre panel: turned about the hinge until its up is the centre panel's down
+        double a = 0;
+        for (double best = -2, d = 0; d < 360; d += 0.25) {
+            const M q = posemath::TurnAbout(top.pose, h, posemath::RotX<M>(d * M_PI / 180));
+            const double v = -(q.m[0][1] * c.pose.m[0][1] + q.m[1][1] * c.pose.m[1][1] + q.m[2][1] * c.pose.m[2][1]);
+            if (v > best) best = v, a = d;
+        }
+        std::snprintf(what, sizeof what, "%.0f m: folded flat back over it (%.0f degrees from facing you), not", dist, a > 180 ? 360 - a : a);
+        check(what, !Holds(With(top, posemath::TurnAbout(top.pose, h, posemath::RotX<M>(a * M_PI / 180))), c, j, kHead));
     }
     const P folded = With(up, posemath::TurnAbout(up.pose, hinge, posemath::RotX<M>(170 * M_PI / 180)));
-    check("folded back over its neighbour: not", !Holds(folded, n, above));
+    check("folded back over its neighbour: not", !Holds(folded, n, above, kHead));
     check("...nor slid 2 cm along the edge", !Holds(With(up, posemath::TurnAbout(posemath::Mul(up.pose, posemath::Translation<M>(0.02, 0, 0)), hinge,
-                                                                                    posemath::RotX<M>(0.5))), n, above));
-    check("...nor lifted 2 cm off it", !Holds(Moved(up, 0, 0.02, 0), n, above));
+                                                                                    posemath::RotX<M>(0.5))), n, above, kHead));
+    check("...nor lifted 2 cm off it", !Holds(Moved(up, 0, 0.02, 0), n, above, kHead));
     Snap<M> none;
     const P past = With(up, posemath::TurnAbout(up.pose, hinge, posemath::RotX<M>(80 * M_PI / 180)));
     check("a new snap still wants it beyond the edge: tilted 80 degrees, its centre's not", !Find(past, others, kHead, &none) || none.join.rel != Rel::Above);
@@ -270,15 +302,15 @@ static void dropped() {
     const P a0 = Facing(1, 0, 2, 0.9, 1.0, 0.5625);
     const Join j{2, Rel::Above, Point::Left};
     const P a = With(a0, Place(a0, fitted, j, kHead));
-    check("before the fit: A's join to it looks broken", !Holds(a, b, j));
+    check("before the fit: A's join to it looks broken", !Holds(a, b, j, kHead));
     const P drop = Dropped<M>(b, nullptr, Join{}, kHead, FittedCurve(b.curve, false, 2.0, b.width, cap));
-    check("as it drops: fitted, and A's join holds", near(drop.curve, 2.0) && Holds(a, drop, j));
+    check("as it drops: fitted, and A's join holds", near(drop.curve, 2.0) && Holds(a, drop, j, kHead));
     // snapped as it drops: put back on its neighbour with the fitted curve, corner to corner
     const P n = Facing(3, 0, 2, -0.9, 1.6, 0.9);
     const Join below{3, Rel::Above, Point::Centre};
     const P on = With(b, Place(b, n, below, kHead));   // (snapped with its curve before the fit)
     const P dn = Dropped(on, &n, below, kHead, 2.0);
-    check("snapped, as it drops: on its neighbour again with the fitted curve", near(dn.curve, 2.0) && Holds(dn, n, below) &&
+    check("snapped, as it drops: on its neighbour again with the fitted curve", near(dn.curve, 2.0) && Holds(dn, n, below, kHead) &&
                                                                                  CornerGap(dn, -0.8, -0.45, n, -0.8, 0.45) < 0.03);
 }
 

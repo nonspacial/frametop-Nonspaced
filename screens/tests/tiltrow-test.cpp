@@ -146,7 +146,7 @@ static void hinges() {
     const P a0 = s.at(1), a1 = With(a0, got.at(1));
     check("above: its bottom corners stay put", Moved(a0, a1, -0.8, -0.45) < 1e-4 && Moved(a0, a1, 0.8, -0.45) < 1e-4);
     check("above: its top comes toward you", ToHead(a1, 0, 0.45) < ToHead(a0, 0, 0.45) - 0.05);
-    check("above: still joined to the centre panel", edgesnap::Holds(a1, s.at(0), s.joins.at(1)));
+    check("above: still joined to the centre panel", edgesnap::Holds(a1, s.at(0), s.joins.at(1), kHead));
     check("above: turned 20 degrees", near(Dot(a0.pose, 1, a1.pose, 1), std::cos(Rad(20))));
     // (Sol, #24 round 1) far enough that its centre crosses the centre panel's edge plane: still joined
     for (double deg : {65.0, 75.0}) {
@@ -154,7 +154,7 @@ static void hinges() {
         const P o = With(s.at(4), Poses(up, Rad(deg)).at(4));
         char what[80];
         std::snprintf(what, sizeof what, "above: at %.0f degrees, still joined to the centre panel, and O to it", deg);
-        check(what, edgesnap::Holds(far, s.at(0), s.joins.at(1)) && edgesnap::Holds(o, far, s.joins.at(4)));
+        check(what, edgesnap::Holds(far, s.at(0), s.joins.at(1), kHead) && edgesnap::Holds(o, far, s.joins.at(4), kHead));
     }
 
     const Plan<M> down = Make(s.ps, s.joins, 0, 5, kHead);
@@ -164,7 +164,7 @@ static void hinges() {
     const P d0 = s.at(5), d1 = With(d0, dg.at(5));
     check("below: its top corners stay put", Moved(d0, d1, -0.8, 0.45) < 1e-4 && Moved(d0, d1, 0.8, 0.45) < 1e-4);
     check("below: its bottom comes toward you", ToHead(d1, 0, -0.45) < ToHead(d0, 0, -0.45) - 0.05);
-    check("below: still joined under the centre panel", edgesnap::Holds(d1, s.at(0), s.joins.at(5)));
+    check("below: still joined under the centre panel", edgesnap::Holds(d1, s.at(0), s.joins.at(5), kHead));
     check("toward you: a row above turns its top to its front, a row below its bottom", Toward(Side::Above, 10) > 0 && Toward(Side::Below, 10) < 0);
 }
 
@@ -178,8 +178,8 @@ static void joinedRow() {
     const Scene was = s;
     s.Set(got);
     const P &a = s.at(1), &b = s.at(2), &l = s.at(3);
-    check("joined row: B still joined to A", edgesnap::Holds(b, a, s.joins.at(2)));
-    check("joined row: L still joined to A", edgesnap::Holds(l, a, s.joins.at(3)));
+    check("joined row: B still joined to A", edgesnap::Holds(b, a, s.joins.at(2), kHead));
+    check("joined row: L still joined to A", edgesnap::Holds(l, a, s.joins.at(3), kHead));
     check("joined row: B's bottom-left corner on A's bottom-right", CornerGap(b, -0.6, -0.35, a, 0.8, -0.45) < 1e-3);
     {
         // B joined at A's bottom: its left edge on A's right edge, its bottom corner on A's
@@ -223,7 +223,7 @@ static void outerRows() {
     const Scene was = s;
     s.Set(Poses(Make(s.ps, s.joins, 0, 1, kHead), Rad(20)));
     const P &a = s.at(1), &o = s.at(4);
-    check("outer row: rides along, still joined above A", edgesnap::Holds(o, a, s.joins.at(4)));
+    check("outer row: rides along, still joined above A", edgesnap::Holds(o, a, s.joins.at(4), kHead));
     check("outer row: its bottom corners on A's top corners", CornerGap(o, -0.8, -0.45, a, -0.8, 0.45) < 1e-3 && CornerGap(o, 0.8, -0.45, a, 0.8, 0.45) < 1e-3);
     check("outer row: still facing you, as it was (snapped there: where a snap would put it on A now)",
           near(Across(o.pose, 1), Across(was.at(4).pose, 1), 2e-3) && near(Across(o.pose, 1), 0, 2e-3));
@@ -233,7 +233,7 @@ static void outerRows() {
     check("outer row: tilts on its own", pl.ok && pl.side == Side::Above && pl.hingePanel == 4 && pl.Ids().size() == 1);
     const P o2 = With(o, Poses(pl, Rad(15)).at(4));
     check("outer row: on its bottom edge, A's top", Moved(o, o2, -0.8, -0.45) < 1e-4 && Moved(o, o2, 0.8, -0.45) < 1e-4);
-    check("outer row: still joined to A", edgesnap::Holds(o2, a, s.joins.at(4)));
+    check("outer row: still joined to A", edgesnap::Holds(o2, a, s.joins.at(4), kHead));
     check("outer row: tilted further than A", near(Dot(o2.pose, 1, a.pose, 1), std::cos(std::acos(Dot(o.pose, 1, a.pose, 1)) + Rad(15)), 2e-3));
     check("outer row: further toward you", ToHead(o2, 0, 0.45) < ToHead(o, 0, 0.45) - 0.05);
 }
@@ -249,7 +249,7 @@ static void curved() {
     // the edge's middle swings about the chord: s sin 15 up or down, s (1 - cos 15) in depth (research, about 3.6 cm)
     const double mid = Moved(a0, a1, 0, -0.45);
     check("curved: a thin wedge at the edge's middle (about 3.6 cm at 15 degrees)", near(mid, 2 * sag * std::sin(Rad(15) / 2), 1e-3) && near(mid, 0.036, 0.002));
-    check("curved: still joined to the centre panel", edgesnap::Holds(a1, s.at(0), s.joins.at(1)));
+    check("curved: still joined to the centre panel", edgesnap::Holds(a1, s.at(0), s.joins.at(1), kHead));
 }
 
 // A laser from the right hand (just under and right of the head) aimed at a point in the room.
@@ -314,7 +314,7 @@ static void face() {
     const P a = With(s.at(1), got.at(1));
     check("face: then it faces you about its hinge", std::fabs(Across(a.pose, 1)) < 2e-3 && Across(a.pose, 2) > 0.9);
     check("face: its hinge didn't move", Moved(s.at(1), a, -0.8, -0.45) < 1e-4);
-    check("face: its row came with it", edgesnap::Holds(With(s.at(2), got.at(2)), a, s.joins.at(2)));
+    check("face: its row came with it", edgesnap::Holds(With(s.at(2), got.at(2)), a, s.joins.at(2), kHead));
     // the hold snaps to facing within 2 degrees; a click is under 2 degrees or 1.5 cm of laser
     check("snap: within 2 degrees of facing, facing", Snapped(f + Rad(1.5), f) == f && Snapped(f + Rad(2.5), f) == f + Rad(2.5));
     const Lever lever = MakeLever(0, 0.7);

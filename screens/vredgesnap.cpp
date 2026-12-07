@@ -77,12 +77,14 @@ void Log(int index, const char *what, const edgesnap::Join &j) {
 // drop's (SnapDropped, the joins to it) and a tilt's (JoinsAfterMove, both ways).
 void Loosen(const std::vector<int> &moved, bool own, const char *why, std::vector<int> *changed) {
     auto in = [&](int i) { return std::find(moved.begin(), moved.end(), i) != moved.end(); };
+    double head[3];
+    if (!HeadAt(head)) return;   // (no head pose: nothing to judge folding by, so nothing's broken)
     for (auto &[i, o] : g_screens) {
         if (!o.join.on() || !(in(o.join.to) || (own && in(i))) || (!own && in(i))) continue;
         const auto to = g_screens.find(o.join.to);
         Mat p, q;
         if (to != g_screens.end() && ScreenPose(to->second, &p) && Snappable(i, o, &q) &&
-            edgesnap::Holds(PanelOf(i, o, q), PanelOf(o.join.to, to->second, p), o.join))
+            edgesnap::Holds(PanelOf(i, o, q), PanelOf(o.join.to, to->second, p), o.join, head))
             continue;
         o.join = {};
         Log(i, why, o.join);
@@ -153,7 +155,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     for (auto &[i, o] : g_screens) {
         Mat q;
         if (i == index || o.join.to != index || !o.join.on()) continue;
-        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join)) broken.push_back(std::to_string(i + 1));
+        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join, eye)) broken.push_back(std::to_string(i + 1));
     }
     if (!broken.empty()) args.push_back("broken"), args.insert(args.end(), broken.begin(), broken.end());
     std::snprintf(num, sizeof num, "%.4f", drop.curve);

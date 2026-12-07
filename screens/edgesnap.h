@@ -306,16 +306,19 @@ M Place(const Panel<M> &moved, const Panel<M> &n, const Join &j, const double he
     return Hinged<M>(snapAt, axis, Stacked(j.rel), e, head, front);
 }
 
-// Whether a's join `j` to n still holds where they are: a's point at n's snap point, and a's edge along
-// n's (the far end of a's edge on the line of n's), each within `touch`, and a not folded back over n
-// (turned more than 120 degrees round their shared edge). A neighbour moved off it by hand, or a reset
-// that moved one: the join is gone. Where a's centre is doesn't matter: a tilt on the shared edge (the bar
-// menu's Tilt, tiltrow.h) takes it past the plane of n's edge and the join holds (Sol, #24 round 1). Only
-// a new snap wants the moved panel beyond the edge (Measure, Find).
+// Whether a's join `j` to n still holds where they are, seen from `head`: a's point at n's snap point,
+// and a's edge along n's (the far end of a's edge on the line of n's), each within `touch`, and a not
+// folded back: turned no more than 120 degrees round the shared edge from where a snap there faces the
+// head (Place). A neighbour moved off it by hand, or a reset that moved one: the join is gone. Neither
+// where a's centre is nor the planes' own angle matters: a tilt on the shared edge (the bar menu's Tilt,
+// tiltrow.h, up to 75 degrees from facing) takes it past n's edge plane, and a 0.9 m panel snapped over
+// an equally tall one 1 m away already stands 48.5 degrees off its plane (Sol, #24 rounds 1 and 2). One
+// test for every join kept: a drop's, a tilt's and the KDE glow's (vredgesnap.cpp's Loosen, AskKdeSpot).
+// Only a new snap wants the moved panel beyond the edge (Measure, Find).
 constexpr double kTouch = 0.01;
-constexpr double kFolded = -0.5;   // a's way off the edge against n's: under this, folded back over it
+constexpr double kFolded = -0.5;   // cos 120 degrees: turned further than this from facing, folded back
 template <class M>
-bool Holds(const Panel<M> &a, const Panel<M> &n, const Join &j, double touch = kTouch) {
+bool Holds(const Panel<M> &a, const Panel<M> &n, const Join &j, const double head[3], double touch = kTouch) {
     if (!j.on() || j.to != n.id) return false;
     double e[3], at[3], snap[3];
     MovedPoint(a, j.rel, j.point, e), ToWorld(a.pose, e, at), NeighbourPoint(n, j.rel, j.point, snap);
@@ -331,11 +334,12 @@ bool Holds(const Panel<M> &a, const Panel<M> &n, const Join &j, double touch = k
     const double along = posemath::Dot3(d, axis);
     for (int i = 0; i < 3; ++i) d[i] -= along * axis[i];
     if (Len(d) > touch) return false;
-    // a's way off the shared edge (into a) against n's way out over it: both along their own x (side by
-    // side) or y (stacked), the same sign for either, so their axes compare as they are
-    double in[3], out[3];
-    posemath::Column(a.pose, stacked ? 1 : 0, in), posemath::Column(n.pose, stacked ? 1 : 0, out);
-    return posemath::Dot3(in, out) > kFolded;
+    // a's way off the shared edge (its y stacked, its x side by side) against the way it would go
+    // facing the head there: the turn a tilt added
+    const M facing = Place(a, n, j, head);
+    double in[3], want[3];
+    posemath::Column(a.pose, stacked ? 1 : 0, in), posemath::Column(facing, stacked ? 1 : 0, want);
+    return posemath::Dot3(in, want) > kFolded;
 }
 
 // The radius a curved panel is fitted to as a move ends (vr.cpp's FitCurve, which uses this): its
