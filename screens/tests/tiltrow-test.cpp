@@ -434,7 +434,8 @@ static void pcCentre() {
     std::vector<P> without;
     for (const P &q : s.ps)
         if (q.id != 10) without.push_back(q);
-    check("pc centre: its primary's panel not in the room: Screen 1", CentreOf(without, 10, desktop) == 0 && CentreOf(s.ps, -1, desktop) == 0);
+    check("pc centre: its primary's panel not in the room: Screen 1", CentreOf(without, 10, desktop) == 0);
+    check("pc centre: no centre panel at all: Screen 1", CentreOf(s.ps, -1, desktop) == 0);
     std::vector<P> pcOnly;
     for (const P &q : without)
         if (!desktop(q.id)) pcOnly.push_back(q);
