@@ -135,7 +135,13 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
         for (int i = 0; i < 3; ++i) c[i] = was[centre].m[i][3];
     // where a join holds as it is (the same sizes: the poses exchanged exactly), it stays; only where the
     // sizes differ is it placed again, facing the head now (Sol, #21)
-    joinslide::Outward(panels, after, {a, b}, centre, c, head);
+    // each keeps the turn from facing the other had there (a tilted row stays tilted: #24), measured on the
+    // other as it was
+    joinslide::Options<M> o;
+    o.before[a] = panels[at[b]], o.before[b] = panels[at[a]];
+    o.before[a].pose = was[b], o.before[b].pose = was[a];
+    o.before[a].id = a, o.before[b].id = b;
+    joinslide::Outward(panels, after, {a, b}, centre, c, head, o);
     // (the dropped one always moves: it's where the hand let it go, not at was[a]); joins that don't hold
     // where they are now break, one with an end not in the room (hidden) is kept re-pointed, to be judged
     // once both are shown (Sol, #21)

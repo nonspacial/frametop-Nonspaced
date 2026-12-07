@@ -192,21 +192,51 @@ bool Collide(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const dou
     return nearest <= depth;
 }
 
+// A panel's turn about the edge it's joined by (its own x stacked, its y side by side) from the pose `facing`
+// (edgesnap::Place's, facing the head) to `p`: a row's tilt (tiltrow.h), radians, a row above's top
+// toward its front for > 0.
+template <class M>
+double EdgeTurn(const M &facing, const M &p, bool stacked) {
+    double r[3][3];   // p's axes in facing's frame
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) r[i][j] = facing.m[0][i] * p.m[0][j] + facing.m[1][i] * p.m[1][j] + facing.m[2][i] * p.m[2][j];
+    return stacked ? std::atan2(r[2][1], r[1][1]) : std::atan2(r[0][2], r[2][2]);
+}
+// `facing` turned by `a` (EdgeTurn's) about its own point `e` (where it meets its neighbour's snap point:
+// the shared edge's line through it stays).
+template <class M>
+M Turned(const M &facing, const double e[3], bool stacked, double a) {
+    if (std::fabs(a) < 1e-9) return facing;
+    if (stacked) return posemath::TurnAbout(facing, e, posemath::RotX<M>(a));
+    M turn = posemath::Identity<M>();
+    turn.m[0][0] = turn.m[2][2] = float(std::cos(a)), turn.m[0][2] = float(std::sin(a)), turn.m[2][0] = float(-std::sin(a));
+    return posemath::TurnAbout(facing, e, turn);
+}
+
+template <class M>
 struct Options {
-    int mover = -1;           // the panel resized: placed again on its join even where it holds (it faces the
-                              // head again), and its own rows always go
+    int mover = -1;           // the panel resized: placed again on its join even where it holds (with its turn
+                              // from facing kept), and its own rows always go
     bool needRoom = false;    // rows above and below ride along only where their own row has room
+    // Each panel as it was before the change, where that isn't how it comes in (a resized panel before its
+    // resize; a swapped one, the other as it was): what its turn from facing is measured on.
+    std::map<int, edgesnap::Panel<M>> before;
 };
 
 // The joined groups of `starts` placed again outward from their roots (above); `c` is the centre point
 // (a group without `centre` goes by its panel nearest it). Moves the panels in `panels` (those in the room)
-// and gives back the ones that stayed for want of room.
+// and gives back the ones that stayed for want of room. A panel placed again keeps its turn from facing
+// about the shared edge (EdgeTurn: a tilted row stays tilted, #24), as it was on its neighbour before the
+// change; where that join didn't hold before (it's new: a swap's), it faces the head.
 template <class M>
 std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, const std::vector<int> &starts, int centre,
-                         const double c[3], const double head[3], const Options &o = {}) {
+                         const double c[3], const double head[3], const Options<M> &o = {}) {
     std::map<int, size_t> at = IndexOf(panels);
     std::map<int, M> was;
     for (const auto &p : panels) was[p.id] = p.pose;
+    std::map<int, edgesnap::Panel<M>> then;   // as they were: what each one's turn is measured on
+    for (const auto &p : panels) then[p.id] = p;
+    for (const auto &[id, p] : o.before) then[id] = p;
     std::map<int, std::vector<int>> near;
     for (const auto &[owner, j] : joins)
         if (j.on() && at.count(owner) && at.count(j.to)) near[owner].push_back(j.to), near[j.to].push_back(owner);
@@ -225,7 +255,13 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         return false;
     };
     const auto place = [&](int u, int v, const Join &j, bool holds) {
-        if (!holds || v == o.mover) panels[at[v]].pose = edgesnap::Place(panels[at[v]], panels[at[u]], j, head);
+        if (holds && v != o.mover) return;
+        const bool stacked = edgesnap::Stacked(j.rel);
+        const edgesnap::Panel<M> &tv = then.at(v), &tu = then.at(u);
+        const double turn = edgesnap::Holds(tv, tu, j, head) ? EdgeTurn(edgesnap::Place(tv, tu, j, head), tv.pose, stacked) : 0;
+        double e[3];
+        edgesnap::MovedPoint(panels[at[v]], j.rel, j.point, e);
+        panels[at[v]].pose = Turned(edgesnap::Place(panels[at[v]], panels[at[u]], j, head), e, stacked, turn);
     };
     // each row reached across a stacked join is a unit, with the rows past it (a unit's parent: the unit
     // it was reached from; -1, a root's rows)
@@ -374,12 +410,13 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
 
 // Panel `mover` resized (#22): `panels` the panels in the room, it at its new size where the resize left
 // it; `joins` every panel's join; `centre` the centre panel (-1: none), `centreAt` its centre point when
-// it isn't in `panels` (hidden). Its joined group placed again from the centre panel outward, it on its
-// join too (so it faces the head again, where it's not the root), rows above and below riding along where
-// their row has room. Not joined to a panel in the room: nothing moves.
+// it isn't in `panels` (hidden); `before`, it as it was before the resize (its pose and size: null, as it
+// comes in). Its joined group placed again from the centre panel outward, it on its join too (where it's
+// not the root), each with its turn from facing as it was (a tilted row stays tilted), rows above and below
+// riding along where their row has room. Not joined to a panel in the room: nothing moves.
 template <class M>
 Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, int mover, int centre, const double centreAt[3],
-                  const double head[3]) {
+                  const double head[3], const edgesnap::Panel<M> *before = nullptr) {
     std::map<int, M> was;
     double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
     for (const auto &p : panels) {
@@ -391,8 +428,9 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
     std::map<int, Join> on;
     for (const auto &[owner, j] : joins)
         if (j.on()) on[owner] = j;
-    Options o;
+    Options<M> o;
     o.mover = mover, o.needRoom = true;
+    if (before) o.before[mover] = *before, o.before[mover].id = mover;
     const std::vector<int> stayed = Outward(panels, on, {mover}, centre, c, head, o);
     Placed<M> out = Settle(panels, was, joins, on, {}, {mover}, head);
     out.stayed = stayed;

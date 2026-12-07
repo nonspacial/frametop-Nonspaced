@@ -2,6 +2,7 @@
 // second and cancelling on leaving, the swap keeping each panel's size, its neighbours sliding away from
 // the centre panel, the centre point going with the centre panel, and the joins re-pointed.
 #include "../panelswap.h"
+#include "../tiltrow.h"
 
 #include <cmath>
 #include <cstdio>
@@ -313,6 +314,31 @@ static void face() {
     check("...shown dim", kFaceAlpha > 0.1f && kFaceAlpha < 0.5f);
 }
 
+// A tilted row (#24): swapping its two panels of different sizes keeps it tilted. U1 (1.2 m) above C at
+// its left edge, U2 (0.9 m) beside it, the row tilted 30 degrees toward the head; U2 dropped on U1: U2
+// takes U1's place on C, tilted as U1 was, and U1 goes beside it, turned as U2 was.
+static double TurnDeg(const P &p, const P &n, const Join &j) {
+    return joinslide::EdgeTurn(edgesnap::Place(p, n, j, kHead), p.pose, edgesnap::Stacked(j.rel)) * 180 / M_PI;
+}
+static void tiltedRow() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P u1 = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675), c, Rel::Above, Point::Left);
+    const P u2 = JoinedTo(Facing(3, -35, 2, 0.8, 0.9, 0.50625), u1, Rel::Right, Point::Bottom);
+    const std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Left}}, {3, {2, Rel::Right, Point::Bottom}}};
+    const tiltrow::Plan<M> plan = tiltrow::Make(std::vector<P>{c, u1, u2}, joins, 1, 2, kHead);
+    const auto poses = tiltrow::Poses(plan, tiltrow::Toward(tiltrow::Side::Above, 30));
+    const P t1 = With(u1, poses.at(2)), t2 = With(u2, poses.at(3));
+    const double turn1 = TurnDeg(t1, c, joins.at(2)), turn2 = TurnDeg(t2, t1, joins.at(3));
+    double at[3];
+    CentreAt(c, at);
+    const Swapped<M> r = Swap(std::vector<P>{c, t1, t2}, joins, 3, 2, 1, at, kHead);
+    const P a1 = With(t1, PoseAfter(r, t1)), a2 = With(t2, PoseAfter(r, t2));
+    check("a tilted row's two swapped: U2 on C where U1 was, joined", JoinAfter(r, 3) == (Join{1, Rel::Above, Point::Left}) && Holding(r, t2, c));
+    check("...tilted as U1 was (30 degrees)", std::fabs(std::fabs(turn1) - 30) < 0.5 && std::fabs(TurnDeg(a2, c, JoinAfter(r, 3)) - turn1) < 0.5);
+    check("...U1 beside it, joined, turned as U2 was", JoinAfter(r, 2) == (Join{3, Rel::Right, Point::Bottom}) && Holding(r, t1, t2) &&
+                                                          std::fabs(TurnDeg(a1, a2, JoinAfter(r, 2)) - turn2) < 0.5);
+}
+
 int main() {
     over();
     arming();
@@ -325,6 +351,7 @@ int main() {
     equalSizes();
     turned();
     revealed();
+    tiltedRow();
     face();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;

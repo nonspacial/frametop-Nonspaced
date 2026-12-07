@@ -3,6 +3,7 @@
 // rows above and below ride along where their row has room, and stay, their joins judged, where it
 // hasn't; curved panels; and the overlap seen from the head that "room" means.
 #include "../joinslide.h"
+#include "../tiltrow.h"
 
 #include <cmath>
 #include <cstdio>
@@ -379,6 +380,40 @@ static void millimetres() {
     check("8 mm wider: D back corner to corner on A's edge, within a millimetre", r.poses.count(3) && CornerGap(d2, -0.6, 0, a2, 0.804, 0) < 1e-3);
 }
 
+// A row's turn from facing about its join's edge: Place's pose for it on n, turned to where it is (tiltrow's
+// tilt, which a re-placing keeps).
+static double TurnDeg(const P &p, const P &n, const Join &j) {
+    return EdgeTurn(edgesnap::Place(p, n, j, kHead), p.pose, edgesnap::Stacked(j.rel)) * 180 / M_PI;
+}
+
+// A tilted row above the centre row (#22 with #24): U1 above C at its left edge, U2 beside it, the row
+// tilted 30 degrees toward the head on its bottom edge (tiltrow). U1 resized: the row stays tilted 30
+// degrees and joined, and U2 slides out with it.
+static void tilted() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P u1 = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675), c, Rel::Above, Point::Left);
+    const P u2 = JoinedTo(Facing(3, -35, 2, 0.8, 1.2, 0.675), u1, Rel::Right, Point::Bottom);
+    const std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Left}}, {3, {2, Rel::Right, Point::Bottom}}};
+    const tiltrow::Plan<M> plan = tiltrow::Make(std::vector<P>{c, u1, u2}, joins, 1, 2, kHead);
+    const auto poses = tiltrow::Poses(plan, tiltrow::Toward(tiltrow::Side::Above, 30));
+    const P t1 = With(u1, poses.at(2)), t2 = With(u2, poses.at(3));
+    const double was1 = TurnDeg(t1, c, joins.at(2)), was2 = TurnDeg(t2, t1, joins.at(3));
+    check("set up: the row above tilted 30 degrees, joined", plan.ok && std::fabs(std::fabs(was1) - 30) < 0.5 &&
+                                                                  edgesnap::Holds(t1, c, joins.at(2), kHead) && edgesnap::Holds(t2, t1, joins.at(3), kHead));
+    double at[3];
+    CentreOf(c, at);
+    for (double width : {1.6, 0.9}) {
+        const P big = Resize(t1, width, -1, -1);   // (its bottom left kept: on C's left corner)
+        const R r = Resized(std::vector<P>{c, big, t2}, joins, 2, 1, at, kHead, &t1);
+        const P a1 = After(r, big), a2 = After(r, t2);
+        char what[120];
+        std::snprintf(what, sizeof what, "tilted row, U1 %s: still tilted 30 degrees, U2 turned as it was", width > 1.2 ? "grown" : "shrunk");
+        check(what, std::fabs(TurnDeg(a1, c, joins.at(2)) - was1) < 0.5 && std::fabs(TurnDeg(a2, a1, joins.at(3)) - was2) < 0.5);
+        check("...joined", edgesnap::Holds(a1, c, joins.at(2), kHead) && edgesnap::Holds(a2, a1, joins.at(3), kHead) && r.changed.empty());
+        check("...U2 slid with U1's edge, corner to corner", r.poses.count(3) && CornerGap(a2, -0.6, -0.3375, a1, width / 2, -a1.height / 2) < 1e-3);
+    }
+}
+
 int main() {
     growRight();
     shrinkRight();
@@ -394,6 +429,7 @@ int main() {
     angled();
     onlyNeighbourHidden();
     millimetres();
+    tilted();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }
