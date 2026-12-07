@@ -163,11 +163,18 @@ namespace {
 void JudgeDeferred() {
     if (g_deferred.empty()) return;
     const std::vector<int> broken = panelswap::Judge(Swappable(-1), JoinsNow(), g_deferred);
+    bool desktop = false;
     for (int i : broken) {
-        g_screens.at(i).join = {};
+        Screen &s = g_screens.at(i);
+        s.join = {};
+        desktop = desktop || s.Desktop();
         std::printf("screen %d: shown again off where a swap re-pointed its join: not joined\n", i + 1);
     }
-    if (!broken.empty()) std::fflush(stdout), KeepJoins(broken);
+    if (broken.empty()) return;
+    std::fflush(stdout), KeepJoins(broken);
+    // the swap's own arrangement may have run while this panel was hidden: KDE follows the broken join now,
+    // not at the next move (Sol, #21 round 3)
+    if (desktop) ArrangeDesktopSoon();
 }
 }  // namespace
 
