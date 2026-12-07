@@ -145,11 +145,12 @@ the pad lets go.
 
 Touch modifiers (input/touchmods.py, screens/touchmods.h): a thumb resting on the right controller's
 A holds Shift, on B Ctrl and on X Alt, on the Frametop panel the right laser is on. The controller
-reader says which of the right hand's face buttons are touched ("vrtouch right a x", on each change),
-a touch counts once it has lasted 80 ms, and the keys go to ft-screens as "key <code> <value> touch
-<target>", never to Steam. ft-screens says where they may go as the "keyboard" message's seventh word ("none",
-"desktop" or "remote<index>"), and puts each where its press went. Nothing is held while paused, and
-a change of target lets go of them there first.
+reader says which of the right hand's face buttons are touched ("vrtouch right a x", on each change)
+and which it saw pressed ("vrfacepress right a"). A touch counts once it has lasted 80 ms, and the
+set goes to ft-screens ("touch a x", on each change and every second while not empty), which decides
+what it holds and where. The set is empty while paused or while a VR game runs, and a face button
+pressed while touched (seen by the reader, or a mapped one's "vrbtn" before its action) is out of it
+until it's let go.
 
 In gaze mode outside games, the helper keeps the pointer ("gazeawake 1", repeated every 5
 seconds; "gazeawake 0" or silence ends it): the pointer isn't released when the mouse is idle.
@@ -174,10 +175,10 @@ Back) goes there too, and ft-screens gives it the screen the pointer is on, not 
 typing goes to (it releases the button itself when the pointer leaves the screens, they
 hide, or Frametop pauses). Other buttons and keys from KEY_OK up don't go there.
 Typing goes to the panel clicked last, and ft-screens says which ("keyboard
-desktop|steam SHOWN PAUSED WHEEL PC TOUCH" on the control socket, every second; SHOWN 1|0, whether the
+desktop|steam SHOWN PAUSED WHEEL PC" on the control socket, every second; SHOWN 1|0, whether the
 screens show; PAUSED 1|0, its pause; WHEEL 1|0, whether the 3D mouse's laser is on a panel, so
-its wheel goes to ft-screens as "wheel N" and "hwheel N" and not through SteamVR's joystick; PC and
-TOUCH below). While it's the desktop,
+its wheel goes to ft-screens as "wheel N" and "hwheel N" and not through SteamVR's joystick; PC
+below). While it's the desktop,
 pass-through keyboards are grabbed, so gamescope, which reads every keyboard itself,
 doesn't type them into its focused app too. Without word from ft-screens for 3 seconds
 they're released.
@@ -1516,8 +1517,7 @@ class Relay:
         self.typing = Typing()
         self.kb = FullKeyboardLink()
         self.kb_revive = kb_revive.KeyboardRevive()  # keyboard_toggle with no keyboard running starts it
-        self.touch = touchmods.TouchMods()  # the right controller's touch modifiers (see the top)
-        self.touch_until = 0.0  # ft-screens' word for where they go holds until then
+        self.touch = touchmods.TouchSet()  # the right controller's face buttons touched (see the top)
 
         self.nodes = {}  # fd -> Node
         self.magic = magicmouse.MagicMice(log)  # Magic Mouse 2 hidraw, surface -> wheel
@@ -1551,7 +1551,7 @@ class Relay:
             self.desktop_until = 0.0  # typing goes to Steam
         else:
             self.lease.pause(False)
-        self.touch_send(self.touch.pause(paused), "paused" if paused else "resumed")
+        self.touch_tell(time.monotonic())
         self.apply_roles()
         self.vr_bind(time.monotonic())
 
@@ -1620,6 +1620,12 @@ class Relay:
             else:
                 self.reply(addr, {"t": "event", "id": VR_DEVICE, "path": "", "name": "Steam Frame controllers",
                              "type": "vr", "code": button, "value": value})
+        side, _, name = button.partition("/")
+        if value == 1 and side == "right" and name in touchmods.FACE:
+            # A touched face button pressed: its touch modifier comes up first (ft-screens processes
+            # its datagrams in order), so the press does what its mapping does, without Shift.
+            self.touch.press(name)
+            self.touch_tell(now)
         action = self.rules["controller_buttons"].get(button)
         if (self.lease.current or (action and not needs_pointer(action))) and known_action(action) \
                 and action not in ("key", "none") and action not in GAZE_ACTIONS:
@@ -2158,18 +2164,17 @@ class Relay:
                 # sees: a mark left behind would put the modifier down again with nobody holding it.
                 self.held.lifted.discard(code)
 
-    def touch_send(self, keys, why):
-        """The touch modifiers' keys (touchmods.TouchMods) to ft-screens, which puts each where its
-        press went. Not in held.desktop: no keyboard holds them, and reconcile_desktop_keys would
-        let go of them."""
-        for code, value, target in keys:
-            try:
-                self.screens_sock.sendto((f"key {code} {value} touch" + (f" {target}" if value else "")).encode(), SCREENS)
-            except OSError:
-                pass  # ft-screens not running: nothing of theirs is down there
-        if keys:
-            log(f"touch modifiers ({why}): " + ", ".join(f"{code} {f'down on {target}' if value else 'up'}"
-                                                         for code, value, target in keys))
+    def touch_tell(self, now):
+        """ft-screens hears the touch set (touchmods.TouchSet), when it's due: empty while paused or
+        while a VR game runs."""
+        self.touch.block(self.pause.paused or self.pause.game)
+        msg = self.touch.due(now)
+        if msg is None:
+            return
+        try:
+            self.screens_sock.sendto(msg.encode(), SCREENS)
+        except OSError:
+            pass  # ft-screens not running: nothing of theirs is down there
 
     def to_here(self, code, value):
         """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>
@@ -2447,7 +2452,6 @@ class Relay:
         except OSError:
             pass  # the Frametop desktop isn't running
         self.held.here.clear()  # (ft-screens let go of them)
-        self.touch.letgo()  # (and of the touch modifiers: one still touched holds nothing until it's let go)
         for code in sorted(self.held.waiting):
             self.hold_back(code, 1)  # (...and forgot these: still held, they still wait)
         log("release_keys: every key let go")
@@ -2633,11 +2637,6 @@ class Relay:
             self.shown_until = now + 3.0 if len(words) > 2 and words[2] == "1" else 0.0
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
             self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "2", "3") else "0"
-            # the seventh: where the touch modifiers go (ft-screens' touchmods.h), "none" off its panels
-            touch = words[6] if len(words) > 6 and words[6] != "none" and uid == os.getuid() else None
-            self.touch_until = now + 3.0 if touch else 0.0
-            self.touch.paused = self.pause.paused  # (a pause the relay started with, restored, never changed)
-            self.touch_send(self.touch.gate(touch), f"the right laser is on {touch or 'no panel of ours'}")
             if uid == os.getuid():
                 self.pause.screens_seen(pid)  # a desktop started while paused hides too
                 if len(words) > 3 and words[3] in ("0", "1"):
@@ -2651,7 +2650,6 @@ class Relay:
             # combination, so letting go of Meta doesn't open Plasma's launcher. Not with another
             # key it holds (Shift): that already stops it, and a terminal would type F24.
             self.held.tap = None
-            self.touch.something()
             if self.held.meta - self.held.meta_hidden - self.held.waiting and not any(
                     c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
                 self.to_screens(KEY_F24, 1)
@@ -2660,14 +2658,18 @@ class Relay:
         if cmd == "vrbtn" and len(words) == 3 and words[1] in VR_BUTTONS and words[2] in ("0", "1"):
             self.vr_button(words[1], int(words[2]), now)
             return
-        if cmd == "vrtouch" and len(words) >= 2 and words[1] in ("left", "right"):
-            # From the controller reader (no reply): the face buttons of that hand touched now. Keys
-            # come of them, so only from this user. The left hand's hold nothing (its d-pad's down is
-            # speech-to-text's).
+        if cmd in ("vrtouch", "vrfacepress") and len(words) >= 2 and words[1] in ("left", "right"):
+            # From the controller reader (no reply): the face buttons of that hand touched now, or one
+            # it saw pressed. Modifiers come of them, so only from this user. The left hand's hold
+            # nothing (its d-pad's down is speech-to-text's).
             if uid != os.getuid():
-                log(f"vrtouch from another user ({uid}): ignored")
+                log(f"{cmd} from another user ({uid}): ignored")
+            elif words[1] == "right" and cmd == "vrtouch":
+                self.touch.touch(set(words[2:]) & set(touchmods.FACE), now)
             elif words[1] == "right":
-                self.touch_send(self.touch.touch(set(words[2:]) & set(touchmods.FACE), now), "touch")
+                for b in set(words[2:]) & set(touchmods.FACE):
+                    self.touch.press(b)
+            self.touch_tell(now)
             return
         if cmd == "vrhello":
             self.vr_bind(now)
@@ -3048,9 +3050,7 @@ class Relay:
             self.vr_bind(now)
         self.volume.tick(now)
         self.typing_tick(now)
-        if self.touch.target is not None and now >= self.touch_until:
-            self.touch_send(self.touch.gate(None), "no word from ft-screens")
-        self.touch_send(self.touch.tick(now), "touch")
+        self.touch_tell(now)
         if self.kb.addr is not None and now >= self.kb.until:
             self.kb_gone("stopped (no word for 3 seconds)")
         self.kb_tell(now)
@@ -3086,8 +3086,6 @@ class Relay:
                 # A key or button going down or up (or repeating), or a scroll, in between: the
                 # modifier's release isn't a tap. A key down before the modifier counts on its release.
                 self.held.tap = None
-            if etype == EV_KEY or (etype == EV_REL and code in SCROLLS):
-                self.touch.something()  # (nor is a touch modifier's, a keyboard's modifier too)
             if (etype == EV_KEY and value == 1 and code not in MODIFIERS) or (etype == EV_REL and code in SCROLLS):
                 self.cancel_talk()
             if etype == EV_KEY and ((node.remapped and code in VOLUME_ORIGINAL)

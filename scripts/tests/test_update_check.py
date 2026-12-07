@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """scripts/update-check.py: what it says about the KWin effects the session turns off, SteamVR's saved
-universes, KWin's EIS, the eye cameras' rate, the palm menu's readouts, and the tracking cameras'
-rate under the 60 fps hand tracking switch.
+universes, KWin's EIS, the eye cameras' rate, the palm menu's readouts, the tracking cameras'
+rate under the 60 fps hand tracking switch, and the right controller's face button touches the
+touch modifiers read.
 
 KWin 6.2 has a blur and a contrast effect, each with a factory named in kwin_wayland. KWin 6.6
 (SteamOS 0.5.8) has no contrast effect of its own, which is not something to warn about; a
@@ -92,6 +93,32 @@ class SavedUniverses(unittest.TestCase):
             with self.subTest(data=data):
                 self.said.clear()
                 self.assertEqual(self.check(data)[0], "warn")
+
+
+class FaceTouch(unittest.TestCase):
+    """The touch modifiers (input/touchmods.py) read the right controller's A, B, X and Y touches."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    @staticmethod
+    def controller(side, buttons):
+        return {"controller_type": "frame_controller", "root_path": f"/user/hand/{side}", "side": side,
+                "components": [{"path": f"/input/{b}/touch"} for b in buttons] + [{"path": "/input/a/click"}]}
+
+    def test_all_four_is_ok(self):
+        state, label, _ = self.m.face_touch([self.controller("left", []), self.controller("right", "abxy")])
+        self.assertEqual((state, label), ("ok", "touch modifiers"))
+
+    def test_one_missing_warns_and_names_the_touch_modifiers(self):
+        state, label, detail = self.m.face_touch([self.controller("right", "abx")])
+        self.assertEqual((state, label), ("warn", "touch modifiers"))
+        self.assertIn("/input/y/touch", detail)
+        self.assertIn("touch modifiers", detail)
+
+    def test_no_right_controller_is_not_checked(self):
+        self.assertIsNone(self.m.face_touch([self.controller("left", "abxy")]))
 
 
 class KWinEis(unittest.TestCase):

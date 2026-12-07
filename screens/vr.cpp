@@ -4851,6 +4851,18 @@ int OurPointer(uint32_t d) {
     }
     return int(ours[d]);
 }
+// The right hand's controller (the touch modifiers' laser). Looked up every second: a role can move
+// (a controller switched off, the 3D mouse taking a hand's role).
+bool RightHand(uint32_t d) {
+    if (d >= vr::k_unMaxTrackedDeviceCount) return false;
+    static bool right[vr::k_unMaxTrackedDeviceCount];
+    static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
+    if (!lookedMs[d] || NowMs() - lookedMs[d] > 1000) {
+        right[d] = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(d) == vr::TrackedControllerRole_RightHand;
+        lookedMs[d] = NowMs();
+    }
+    return right[d];
+}
 // ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
 bool HandRay(uint32_t d) {
     return OurPointer(d) > 0 && NowMs() - g_rayWord.atMs < 3000 && (g_rayWord.side[0] || g_rayWord.side[1]);
@@ -6539,12 +6551,28 @@ extern "C++" {
 bool ftvr::g_shift = false;   // (vrpanel.h)
 }
 
+// Ctrl, Alt and Shift held on a keyboard (left, right), and by a touch (touch modifiers): either holds it.
+static bool g_kbCtrl[2], g_kbAlt[2], g_kbShift[2];
+static bool g_touchCtrl, g_touchAlt, g_touchShift;
+static void HeldMods() {
+    g_ctrl = g_kbCtrl[0] || g_kbCtrl[1] || g_touchCtrl;
+    g_alt = g_kbAlt[0] || g_kbAlt[1] || g_touchAlt;
+    g_shift = g_kbShift[0] || g_kbShift[1] || g_touchShift;
+}
+
+void ft_vr_touch_key(uint32_t code, int value) {
+    if (code == KEY_LEFTCTRL) g_touchCtrl = value != 0;
+    if (code == KEY_LEFTALT) g_touchAlt = value != 0;
+    if (code == KEY_LEFTSHIFT) g_touchShift = value != 0;
+    HeldMods();
+}
+
 void ft_vr_key(uint32_t code, int value) {
     if (value) g_keyMs = NowMs();
-    static bool ctrl[2], alt[2], shift[2];  // left, right
-    if (code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL) ctrl[code == KEY_RIGHTCTRL] = value != 0, g_ctrl = ctrl[0] || ctrl[1];
-    if (code == KEY_LEFTALT || code == KEY_RIGHTALT) alt[code == KEY_RIGHTALT] = value != 0, g_alt = alt[0] || alt[1];
-    if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) shift[code == KEY_RIGHTSHIFT] = value != 0, g_shift = shift[0] || shift[1];
+    if (code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL) g_kbCtrl[code == KEY_RIGHTCTRL] = value != 0;
+    if (code == KEY_LEFTALT || code == KEY_RIGHTALT) g_kbAlt[code == KEY_RIGHTALT] = value != 0;
+    if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) g_kbShift[code == KEY_RIGHTSHIFT] = value != 0;
+    HeldMods();
     static bool meta[2];
     if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) meta[code == KEY_RIGHTMETA] = value != 0, g_meta = meta[0] || meta[1];
 }
@@ -6951,8 +6979,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             }
             // ...and the right controller's (the touch modifiers': ft_vr_right_laser_panel). The left
             // one's leaving doesn't take it away; a leave from no device does.
-            const bool right = ours < 0 && vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(ev.trackedDeviceIndex) ==
-                                               vr::TrackedControllerRole_RightHand;
+            const bool right = ours < 0 && RightHand(ev.trackedDeviceIndex);
             if (ev.eventType == vr::VREvent_FocusLeave) {
                 if ((right || ours == 0) && g_rightScreen == index) g_rightScreen = -1;
             } else if (right && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {

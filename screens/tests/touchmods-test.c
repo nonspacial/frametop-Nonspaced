@@ -1,9 +1,32 @@
 // The touch modifiers' decision (screens/touchmods.h): where they may go, what a touch set holds there,
-// and that each key comes up on the target it went down on, whatever the laser is on by then.
+// the keys it takes to get there (a lone Alt's F24 included), that each comes up on the target it went
+// down on, and that a key stays down on a target while any source (a keyboard, a mapped button, a
+// touch) holds it there.
 #include <assert.h>
 #include <string.h>
 #include "../touchmods.h"
-#include "../waiting-keys.h"
+
+static struct ft_touch_view on(int target) {
+    struct ft_touch_view v = {.panel = -1, .shown = true};
+    if (target == FT_TOUCH_DESKTOP) v.panel = 2;
+    else if (target >= 0) v.panel = target, v.remote = true;
+    return v;
+}
+
+// One step's keys, as (code, value, target) triples, compared with the expected ones.
+static bool keys(struct ft_touch_step s, unsigned n, const int *want) {
+    if (s.n != n) return false;
+    for (unsigned i = 0; i < n; ++i)
+        if ((int)s.key[i].code != want[3 * i] || s.key[i].value != want[3 * i + 1] || s.key[i].target != want[3 * i + 2])
+            return false;
+    return true;
+}
+#define D FT_TOUCH_DESKTOP
+#define SH KEY_LEFTSHIFT
+#define CT KEY_LEFTCTRL
+#define AL KEY_LEFTALT
+#define F24 KEY_F24
+
 int main(void) {
     // The target: the right laser's panel, if it's ours, shows, and nothing's paused or a gamepad.
     struct ft_touch_view v = {.panel = 3, .shown = true};
@@ -19,73 +42,168 @@ int main(void) {
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // hidden, or Steam's PIN lock
     v.shown = true, v.gamepad = true;
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // the thumbs rest on the face buttons to play
-    v.gamepad = false;
 
-    // ...as the "keyboard" message's seventh word.
-    char w[24];
-    ft_touch_word(FT_TOUCH_DESKTOP, w, sizeof w);
-    assert(!strcmp(w, "desktop"));
-    ft_touch_word(101, w, sizeof w);
-    assert(!strcmp(w, "remote101"));
-    ft_touch_word(FT_TOUCH_NONE, w, sizeof w);
-    assert(!strcmp(w, "none"));
-    assert(ft_key_to_word("touch") == FT_KEY_TOUCH && ft_key_to_word("touched") == FT_KEY_TYPING);
-    // ...and back, from the relay's key
-    assert(ft_touch_parse("desktop") == FT_TOUCH_DESKTOP && ft_touch_parse("remote101") == 101);
-    assert(ft_touch_parse("none") == FT_TOUCH_NONE && ft_touch_parse("") == FT_TOUCH_NONE);
-    assert(ft_touch_parse("remote") == FT_TOUCH_NONE && ft_touch_parse("remote-1") == FT_TOUCH_NONE);
-    assert(ft_touch_parse("remote3x") == FT_TOUCH_NONE && ft_touch_parse("desktops") == FT_TOUCH_NONE);
+    // The relay's touch set ("touch a x"): the face buttons named, nothing else.
+    assert(ft_touch_buttons("") == 0 && ft_touch_buttons("a x") == (FT_TOUCH_A | FT_TOUCH_X));
+    assert(ft_touch_buttons("y b") == (FT_TOUCH_Y | FT_TOUCH_B) && ft_touch_buttons("a ab q x") == (FT_TOUCH_A | FT_TOUCH_X));
 
     // What a touch set holds: A Shift, B Ctrl, X Alt, in that order; Y nothing; nothing off our panels.
+    v = on(D);
     struct ft_touch_decision d = ft_touch_decide(FT_TOUCH_X | FT_TOUCH_A, &v);
-    assert(d.target == FT_TOUCH_DESKTOP && d.n == 2 && d.hold[0] == KEY_LEFTSHIFT && d.hold[1] == KEY_LEFTALT);
+    assert(d.target == D && d.n == 2 && d.hold[0] == SH && d.hold[1] == AL);
     d = ft_touch_decide(FT_TOUCH_A | FT_TOUCH_B | FT_TOUCH_X | FT_TOUCH_Y, &v);
-    assert(d.n == 3 && d.hold[0] == KEY_LEFTSHIFT && d.hold[1] == KEY_LEFTCTRL && d.hold[2] == KEY_LEFTALT);
+    assert(d.n == 3 && d.hold[0] == SH && d.hold[1] == CT && d.hold[2] == AL);
     assert(ft_touch_decide(FT_TOUCH_Y, &v).n == 0);
-    v.panel = -1;
+    v = on(FT_TOUCH_NONE);
     d = ft_touch_decide(FT_TOUCH_A | FT_TOUCH_B, &v);
     assert(d.target == FT_TOUCH_NONE && d.n == 0);
+    assert(ft_touch_is_mod(SH) && ft_touch_is_mod(CT) && ft_touch_is_mod(AL));
+    assert(!ft_touch_is_mod(F24) && !ft_touch_is_mod(KEY_LEFTMETA) && !ft_touch_is_mod(KEY_RIGHTALT));  // (AltGr)
 
-    // The keys the relay may send as touch keys: the three, and F24 (a lone Alt's guard).
-    assert(ft_touch_is_key(KEY_LEFTSHIFT) && ft_touch_is_key(KEY_LEFTCTRL) && ft_touch_is_key(KEY_LEFTALT));
-    assert(ft_touch_is_key(KEY_F24) && !ft_touch_is_key(KEY_LEFTMETA) && !ft_touch_is_key(KEY_A));
-    assert(!ft_touch_is_key(KEY_RIGHTALT));  // (AltGr on many layouts)
+    // The keys it takes (ft_touch_update): held on the laser's panel, up on the panel they went down on.
+    struct ft_touch t;
+    ft_touch_init(&t);
+    v = on(D);
+    assert(ft_touch_update(&t, &v, false).n == 0);
+    ft_touch_heard(&t, FT_TOUCH_A);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 1, D}));
+    assert(ft_touch_update(&t, &v, false).n == 0);  // nothing changed: nothing
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 0, D}));  // a Shift tap: no F24
+    // a chord, and its let-go
+    ft_touch_heard(&t, FT_TOUCH_A | FT_TOUCH_B);
+    assert(keys(ft_touch_update(&t, &v, false), 2, (int[]){SH, 1, D, CT, 1, D}));
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 2, (int[]){CT, 0, D, SH, 0, D}));
+    // a lone Alt: F24 before its release, where it is
+    ft_touch_heard(&t, FT_TOUCH_X);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 1, D}));
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 3, (int[]){F24, 1, D, F24, 0, D, AL, 0, D}));
+    // ...not with a key, click or scroll after it (Alt+click)
+    ft_touch_heard(&t, FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    ft_touch_not_alone(&t);
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 0, D}));
+    // ...nor with another modifier held there, by a keyboard (bug: Shift+F24 types in a terminal)
+    ft_touch_heard(&t, FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, true), 1, (int[]){AL, 0, D}));
+    // ...nor released with Shift still touched; but alone again after Shift goes, it is a tap
+    ft_touch_heard(&t, FT_TOUCH_A | FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    ft_touch_heard(&t, FT_TOUCH_A);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 0, D}));
+    ft_touch_heard(&t, 0);
+    ft_touch_update(&t, &v, false);
+    ft_touch_heard(&t, FT_TOUCH_A | FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);  // Shift, then Alt: Alt went down last, so it's alone since
+    ft_touch_heard(&t, FT_TOUCH_X);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 0, D}));
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 3, (int[]){F24, 1, D, F24, 0, D, AL, 0, D}));
+    // Y holds nothing
+    ft_touch_heard(&t, FT_TOUCH_Y);
+    assert(ft_touch_update(&t, &v, false).n == 0);
+    ft_touch_heard(&t, 0);
 
-    // Where they went: a press goes to the target, a chord's next one where the first is.
-    struct ft_touch_keys k;
-    ft_touch_keys_init(&k);
-    int on;
-    assert(ft_touch_keys_press(&k, KEY_LEFTSHIFT, FT_TOUCH_NONE) == FT_TOUCH_NONE && k.n == 0);  // off the panels
-    assert(!ft_touch_keys_release(&k, KEY_LEFTSHIFT, &on));  // ...so its release is nothing
-    assert(ft_touch_keys_press(&k, KEY_LEFTSHIFT, FT_TOUCH_DESKTOP) == FT_TOUCH_DESKTOP);
-    assert(ft_touch_keys_press(&k, KEY_LEFTSHIFT, FT_TOUCH_DESKTOP) == FT_TOUCH_NONE && k.n == 1);  // down already
-    // the laser moved to a PC before the relay heard: Ctrl joins Shift on the desktop, not the PC
-    assert(ft_touch_keys_press(&k, KEY_LEFTCTRL, 101) == FT_TOUCH_DESKTOP);
-    // the relay moves them: up where they went down, whatever the target is now
-    assert(ft_touch_keys_release(&k, KEY_LEFTCTRL, &on) && on == FT_TOUCH_DESKTOP);
-    assert(ft_touch_keys_release(&k, KEY_LEFTSHIFT, &on) && on == FT_TOUCH_DESKTOP && k.on == FT_TOUCH_NONE);
-    assert(ft_touch_keys_press(&k, KEY_LEFTSHIFT, 101) == 101 && ft_touch_keys_press(&k, KEY_LEFTCTRL, 101) == 101);
-    // a lone Alt's F24 goes where the Alt is
-    assert(ft_touch_keys_press(&k, KEY_LEFTALT, FT_TOUCH_DESKTOP) == 101);
-    assert(ft_touch_keys_press(&k, KEY_F24, FT_TOUCH_NONE) == 101 && ft_touch_keys_release(&k, KEY_F24, &on) && on == 101);
-    // keys release: every one comes up where it went, the last down first
-    assert(ft_touch_keys_take(&k, &on) == KEY_LEFTALT && on == 101);
-    assert(ft_touch_keys_take(&k, &on) == KEY_LEFTCTRL && on == 101);
-    assert(ft_touch_keys_take(&k, &on) == KEY_LEFTSHIFT && on == 101);
-    assert(ft_touch_keys_take(&k, &on) == 0 && k.n == 0 && k.on == FT_TOUCH_NONE);
+    // The gate and the target: off our panels nothing; onto one, down there; to another, up on the
+    // first and down on the second; paused, up.
+    ft_touch_heard(&t, FT_TOUCH_A);
+    v = on(FT_TOUCH_NONE);
+    assert(ft_touch_update(&t, &v, false).n == 0);
+    v = on(D);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 1, D}));
+    v = on(101);
+    assert(keys(ft_touch_update(&t, &v, false), 2, (int[]){SH, 0, D, SH, 1, 101}));
+    v = on(102);
+    assert(keys(ft_touch_update(&t, &v, false), 2, (int[]){SH, 0, 101, SH, 1, 102}));
+    v.paused = true;
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 0, 102}));
+    v.paused = false;
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 1, 102}));
+    ft_touch_heard(&t, 0);
+    ft_touch_update(&t, &v, false);
+    // a lone Alt moved: F24 where it was, then up there, then down on the new one
+    v = on(D);
+    ft_touch_heard(&t, FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    v = on(101);
+    assert(keys(ft_touch_update(&t, &v, false), 4, (int[]){F24, 1, D, F24, 0, D, AL, 0, D, AL, 1, 101}));
 
-    // One that went nowhere (a keyboard held it there already, or a carry took it): its release
-    // sends nothing either, and the others' still go where they went.
-    assert(ft_touch_keys_press(&k, KEY_LEFTSHIFT, FT_TOUCH_DESKTOP) == FT_TOUCH_DESKTOP);
-    ft_touch_keys_kept(&k, KEY_LEFTSHIFT);
-    assert(ft_touch_keys_press(&k, KEY_LEFTALT, 101) == FT_TOUCH_DESKTOP);
-    assert(ft_touch_keys_release(&k, KEY_LEFTSHIFT, &on) && on == FT_TOUCH_NONE);
-    assert(ft_touch_keys_release(&k, KEY_LEFTALT, &on) && on == FT_TOUCH_DESKTOP);
-    assert(k.n == 0 && k.on == FT_TOUCH_NONE);
+    // a remote screen's blur let go of every key there: they go down again, nothing more
+    ft_touch_forget(&t, 102);   // (not where they are: nothing)
+    assert(ft_touch_update(&t, &v, false).n == 0);
+    ft_touch_forget(&t, 101);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 1, 101}));
 
-    // Never more than the three and F24 at once.
-    assert(ft_touch_keys_press(&k, KEY_LEFTSHIFT, 101) == 101 && ft_touch_keys_press(&k, KEY_LEFTCTRL, 101) == 101);
-    assert(ft_touch_keys_press(&k, KEY_LEFTALT, 101) == 101 && ft_touch_keys_press(&k, KEY_F24, 101) == 101);
-    assert(ft_touch_keys_press(&k, KEY_LEFTMETA, 101) == FT_TOUCH_NONE && k.n == FT_TOUCH_KEYS_MAX);
+    // "keys release" let go of them (ft-screens did): what's still touched holds nothing until let go
+    ft_touch_letgo(&t);
+    assert(ft_touch_update(&t, &v, false).n == 0);
+    ft_touch_heard(&t, FT_TOUCH_X | FT_TOUCH_A);  // (A touched since: it holds; X doesn't)
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){SH, 1, 101}));
+    ft_touch_heard(&t, FT_TOUCH_A);
+    ft_touch_heard(&t, FT_TOUCH_A | FT_TOUCH_X);  // X let go and touched again: it holds again
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 1, 101}));
+    ft_touch_heard(&t, 0);
+    ft_touch_update(&t, &v, false);
+
+    // A release carries whether its press reached the target's holds (bug: a press a 3D mouse's carry
+    // kept from the desktop never went down there, so its release mustn't come up there either).
+    v = on(D);
+    ft_touch_heard(&t, FT_TOUCH_B);
+    struct ft_touch_step s = ft_touch_update(&t, &v, false);
+    assert(s.n == 1 && s.key[0].routed);  // (routed until the caller says otherwise)
+    ft_touch_routed(&t, CT, false);
+    ft_touch_heard(&t, 0);
+    s = ft_touch_update(&t, &v, false);
+    assert(s.n == 1 && s.key[0].code == CT && s.key[0].value == 0 && !s.key[0].routed);
+    ft_touch_heard(&t, FT_TOUCH_B);
+    ft_touch_update(&t, &v, false);
+    ft_touch_heard(&t, 0);
+    s = ft_touch_update(&t, &v, false);
+    assert(s.n == 1 && s.key[0].routed);  // a new press is routed again
+
+    // The relay's own F24 (a bound Meta tap's guard) has no place where a touch modifier is down: it
+    // already keeps the tap from being one, and a terminal would type Shift+F24 (bug: DEE-326 again).
+    ft_touch_heard(&t, FT_TOUCH_A);
+    ft_touch_update(&t, &v, false);
+    assert(!ft_touch_f24_ok(&t, D) && ft_touch_f24_ok(&t, 101));
+    ft_touch_heard(&t, FT_TOUCH_Y);  // (Y holds no key)
+    ft_touch_update(&t, &v, false);
+    assert(ft_touch_f24_ok(&t, D));
+    ft_touch_heard(&t, 0);
+
+    // Holds: a key stays down on a target while any source holds it there (bug: a keyboard's Shift
+    // let go dropped the touch's, and the touch's let go dropped the keyboard's).
+    struct ft_holds h = {0};
+    assert(ft_holds_press(&h, D, SH, FT_BY_TOUCH));    // first: it goes down
+    assert(!ft_holds_press(&h, D, SH, FT_BY_KEYS));    // the keyboard's too: already down
+    assert(!ft_holds_release(&h, D, SH, FT_BY_TOUCH)); // the thumb lifts: the keyboard still holds it
+    assert(ft_holds_release(&h, D, SH, FT_BY_KEYS));   // ...now it comes up
+    assert(ft_holds_press(&h, D, SH, FT_BY_KEYS) && !ft_holds_press(&h, D, SH, FT_BY_TOUCH));
+    assert(!ft_holds_release(&h, D, SH, FT_BY_KEYS));  // a keyboard's Shift tap: the thumb still holds it
+    assert(ft_holds_by(&h, D, SH, FT_BY_TOUCH) && !ft_holds_by(&h, D, SH, FT_BY_KEYS));
+    assert(ft_holds_release(&h, D, SH, FT_BY_TOUCH));
+    // per target: the same key on a remote screen is its own
+    assert(ft_holds_press(&h, D, SH, FT_BY_TOUCH) && ft_holds_press(&h, 101, SH, FT_BY_KEYS));
+    assert(ft_holds_release(&h, 101, SH, FT_BY_KEYS) && ft_holds_release(&h, D, SH, FT_BY_TOUCH));
+    // a release nobody holds there goes through (a key from before, or another path's)
+    assert(ft_holds_release(&h, D, CT, FT_BY_KEYS) && h.n == 0);
+    // another source's modifier on a target (a lone Alt's F24 guard)
+    assert(ft_holds_press(&h, D, AL, FT_BY_TOUCH) && !ft_holds_other_mods(&h, D, FT_BY_TOUCH));
+    assert(ft_holds_press(&h, D, KEY_LEFTMETA, FT_BY_KEYS) && ft_holds_other_mods(&h, D, FT_BY_TOUCH));
+    assert(!ft_holds_other_mods(&h, 101, FT_BY_TOUCH));
+    ft_holds_press(&h, 101, CT, FT_BY_TOUCH);
+    ft_holds_drop(&h, D);   // the desktop let go of everything: nobody holds anything there
+    assert(!ft_holds_by(&h, D, AL, FT_BY_TOUCH) && ft_holds_by(&h, 101, CT, FT_BY_TOUCH) && h.n == 1);
+    assert(ft_holds_press(&h, D, AL, FT_BY_TOUCH));
+    ft_holds_clear(&h);
+    assert(h.n == 0 && ft_holds_release(&h, D, AL, FT_BY_TOUCH));
+    // full: a press with no room still goes, untracked (its release then goes too)
+    for (int i = 0; i < FT_HOLDS_MAX; ++i) ft_holds_press(&h, i, SH, FT_BY_KEYS);
+    assert(h.n == FT_HOLDS_MAX && ft_holds_press(&h, D, SH, FT_BY_TOUCH) && h.n == FT_HOLDS_MAX);
     return 0;
 }

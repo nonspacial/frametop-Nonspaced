@@ -1000,6 +1000,24 @@ def check_native_focus():
     report("ok", label)
 
 
+FACE_TOUCH = [f"/input/{b}/touch" for b in "abxy"]
+
+
+def face_touch(devices):
+    """The right Frame controller lists A, B, X and Y's touch components, which the touch modifiers
+    read off the web socket (input/touchmods.py, screens/touchmods.h): (state, label, detail), or
+    None with no right controller on."""
+    right = [d for d in devices if d.get("controller_type") == "frame_controller" and d.get("side") == "right"]
+    if not right:
+        return None
+    missing = sorted({c for d in right for c in FACE_TOUCH
+                      if not any(x.get("path") == c for x in d.get("components", []))})
+    if missing:
+        return ("warn", "touch modifiers", f"the right controller lists no {', '.join(missing)}: the touch modifiers "
+                "(Shift, Ctrl and Alt on A, B and X touched, move-all on Y) won't hold anything for those buttons")
+    return ("ok", "touch modifiers", "the right controller lists A, B, X and Y's touch")
+
+
 def check_vr_socket():
     """vrserver's web socket, which the pause gesture reads the controllers from (input/vrws.py,
     input/game_pause.py). It's undocumented: SteamVR's controller binding page uses it."""
@@ -1028,6 +1046,8 @@ def check_vr_socket():
     if found and not all(any(str(c.get("path", "")).endswith("/touch") for c in d.get("components", [])) for d in found):
         report("warn", "controller touch sensors", "a Frame controller lists no touch component; hand interaction's "
                "handoff (pointer/helper/handoff.h) falls back to motion alone")
+    if (faces := face_touch(found)) is not None:
+        report(*faces)
     if not found:
         report("skip", label, "no Frame controller is on, so it wasn't checked")
         return

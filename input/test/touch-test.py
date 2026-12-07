@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline test of the controller touch feed for the pointer helper's handoff arbiter
 (input/game_pause.py TouchTracker): which "ctl ..." datagrams go out for made-up web socket
-messages; of the right hand's face buttons it reports for the touch modifiers (faces); and of the
-touch modifiers' keys (input/touchmods.py), with made-up times. Nothing connects to SteamVR or
+messages; of the right hand's face buttons it reports for the touch modifiers (faces, touched and
+down); and of the touch set the relay sends ft-screens (input/touchmods.py), with made-up times. Nothing connects to SteamVR or
 sends anything. input/test/keys-test.py runs them through the relay.
 
   input/test/touch-test.py
@@ -71,65 +71,43 @@ check("the left hand's touches are its own", (t.faces("left"), t.faces("right"))
 t.set_sides({LEFT: "left"})
 check("the right controller goes: its touches go with it", t.faces("right"), frozenset())
 
-# The touch modifiers' keys (TouchMods), at made-up times: a touch counts after DEBOUNCE, a let-go at once.
-SHIFT, CTRL, ALT, F24 = tm.KEY_LEFTSHIFT, tm.KEY_LEFTCTRL, tm.KEY_LEFTALT, tm.KEY_F24
-mods = tm.TouchMods()
-check("a press names its target, a release none", (mods.gate("desktop"), mods.touch({"x"}, 0.0), mods.tick(0.1),
-                                                     mods.gate("remote1")),
-      ([], [], [(ALT, 1, "desktop")], [(F24, 1, "desktop"), (F24, 0, None), (ALT, 0, None), (ALT, 1, "remote1")]))
+t.set_sides({LEFT: "left", RIGHT: "right"})
+t.feed(RIGHT, {"/input/a/click": True, "/input/a/touch": True})
+check("faces' clicks: A down", t.faces("right", clicks=True), frozenset({"a"}))
+t.feed(RIGHT, {"/input/a/click": False})
+check("...and up", t.faces("right", clicks=True), frozenset())
 
-
-class Keys:
-    """TouchMods' keys as (code, value), for the checks below."""
-
-    def __init__(self):
-        self.mods = tm.TouchMods()
-
-    def __getattr__(self, name):
-        call = getattr(self.mods, name)
-        return lambda *a: (lambda out: [(c, v) for c, v, _ in out] if isinstance(out, list) else out)(call(*a))
-
-
-m = Keys()
-check("with a target, a touch holds nothing before DEBOUNCE", (m.gate("desktop"), m.touch({"a"}, 0.0)), ([], []))
-check("...and waits for it", round(m.timeout(0.05), 3), round(tm.DEBOUNCE - 0.05, 3))
-check("...then Shift goes down", m.tick(tm.DEBOUNCE), [(SHIFT, 1)])
-check("let go: Shift up at once, no F24 (a Shift tap does nothing)", m.touch(set(), 1.0), [(SHIFT, 0)])
-check("chatter shorter than DEBOUNCE: nothing",
-      [m.touch({"a"}, 2.0), m.tick(2.05), m.touch(set(), 2.06), m.touch({"a"}, 2.07), m.tick(2.12), m.touch(set(), 2.13),
-       m.tick(3.0)], [[], [], [], [], [], [], []])
-check("nothing waits: the wait is long", m.timeout(3.0), 3600.0)
-check("A and B: a chord, in order", (m.touch({"a", "b"}, 4.0), m.tick(4.1)), ([], [(SHIFT, 1), (CTRL, 1)]))
-check("B let go, then A: each up as it goes", (m.touch({"a"}, 4.5), m.touch(set(), 4.6)), ([(CTRL, 0)], [(SHIFT, 0)]))
-check("a lone Alt: F24 before its release", (m.touch({"x"}, 5.0), m.tick(5.1), m.touch(set(), 5.5)),
-      ([], [(ALT, 1)], [(F24, 1), (F24, 0), (ALT, 0)]))
-m.touch({"x"}, 6.0)
-m.tick(6.1)
-m.something()
-check("Alt with a click in between: no F24", m.touch(set(), 6.5), [(ALT, 0)])
-check("Alt in a chord: no F24", (m.touch({"x", "a"}, 7.0), m.tick(7.1), m.touch(set(), 7.5)),
-      ([], [(SHIFT, 1), (ALT, 1)], [(ALT, 0), (SHIFT, 0)]))
-check("Y holds no key", (m.touch({"y"}, 8.0), m.tick(9.0)), ([], []))
-m.touch(set(), 9.5)
-check("off the panels: nothing held", (m.gate(None), m.touch({"a"}, 10.0), m.tick(10.1)), ([], [], []))
-check("the laser comes onto a panel while touched: Shift down there", m.gate("desktop"), [(SHIFT, 1)])
-check("the target changes: up there, then down on the new one", m.gate("remote3"), [(SHIFT, 0), (SHIFT, 1)])
-check("the same target again: nothing", m.gate("remote3"), [])
-check("paused: up", m.pause(True), [(SHIFT, 0)])
-check("resumed, still touched: down again", m.pause(False), [(SHIFT, 1)])
-m.touch({"a", "x"}, 11.0)
-m.tick(11.1)
-m.touch({"x"}, 11.2)
-check("a lone Alt (Shift let go before it): the target leaving gives it F24 too",
-      m.gate(None), [(F24, 1), (F24, 0), (ALT, 0)])
-m.touch(set(), 11.5)
-m.gate("desktop")
-m.touch({"x"}, 12.0)
-check("Alt down", m.tick(12.1), [(ALT, 1)])
-m.letgo()
-check("keys release (ft-screens let go): still touched, nothing until it's let go",
-      [m.tick(12.5), m.gate("remote1"), m.touch({"x"}, 13.0)], [[], [], []])
-check("let go and touched again: Alt again", (m.touch(set(), 13.5), m.touch({"x"}, 14.0), m.tick(14.1)), ([], [], [(ALT, 1)]))
+# The touch set for ft-screens (TouchSet), at made-up times: a touch counts after DEBOUNCE, a let-go at once.
+s = tm.TouchSet()
+s.touch({"a"}, 0.0)
+check("a touch: nothing before DEBOUNCE", s.due(0.05), None)
+check("...and waits for it", round(s.timeout(0.05), 3), round(tm.DEBOUNCE - 0.05, 3))
+check("...then the set", s.due(tm.DEBOUNCE), "touch a")
+check("nothing new: nothing", s.due(0.5), None)
+check("said again each RESEND while not empty", s.due(tm.DEBOUNCE + tm.RESEND), "touch a")
+s.touch(set(), 2.0)
+check("let go: at once", s.due(2.0), "touch")
+check("empty: not said again", s.due(5.0), None)
+check("nothing waits: the wait is long", s.timeout(5.0), 3600.0)
+for at in (6.0, 6.06):
+    s.touch({"a"}, at)
+    s.touch(set(), at + 0.03)
+check("chatter shorter than DEBOUNCE: nothing", s.due(7.0), None)
+s.touch({"x", "a", "y"}, 8.0)
+check("a chord, in the set's order", s.due(8.1), "touch a x y")
+s.block(True)
+check("paused or a VR game: empty", s.due(8.2), "touch")
+s.block(False)
+check("...and back", s.due(8.3), "touch a x y")
+s.press("x")
+check("X pressed while touched: out", s.due(8.4), "touch a y")
+s.touch({"a", "x", "y"}, 8.5)
+check("...while it stays touched", s.due(8.6), None)
+s.touch({"a", "y"}, 8.7)
+s.touch({"a", "x", "y"}, 8.8)
+check("let go and touched again: back", s.due(8.9), "touch a x y")
+s.press("b")
+check("a press of one that isn't touched: nothing", s.due(9.0), None)
 
 if failures:
     print(f"{len(failures)} failed")

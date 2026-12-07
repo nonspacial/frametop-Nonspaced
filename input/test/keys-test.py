@@ -2021,70 +2021,78 @@ def tests():
 
 
 def touch_modifiers():
-    """The touch modifiers (touchmods.py): the controller reader's "vrtouch right ..." in, keys for
-    ft-screens out, where ft-screens' "keyboard" word says the right laser is (its seventh word)."""
+    """The touch modifiers (touchmods.py): the controller reader's "vrtouch right ..." in, the debounced
+    touch set out to ft-screens ("touch a x"), which decides what it holds and where (screens/touchmods.h)."""
     def touch(*buttons, wait=0.15):
         to_relay(" ".join(["vrtouch", "right", *buttons]))
         time.sleep(wait)
 
-    def laser(word, typing="steam"):
-        to_relay(f"keyboard {typing} 1 0 0 0 {word}")
-        time.sleep(0.05)
+    def sets():
+        return [m for m in typed() if m.split()[0] == "touch"]
 
-    def keys(code, on="desktop"):  # a touch key's press, named for its target, and its release
-        return [f"key {code} 1 touch {on}", f"key {code} 0 touch"]
-    shift, ctrl, alt, f24 = keys(SHIFT), keys(CTRL), keys(ALT), keys(194)
     typed()
-    laser("desktop")
     touch("a")
-    check("touch: A held 80 ms on the desktop panel holds Shift there (typing going to Steam or not)", typed(), shift[:1])
+    check("touch: A touched 80 ms: ft-screens hears it", sets(), ["touch a"])
     touch()
-    check("touch: let go, Shift comes up at once", typed(), shift[1:])
+    check("touch: let go: at once", sets(), ["touch"])
     for _ in range(3):
         touch("a", wait=0.03)
         touch(wait=0.03)
     time.sleep(0.15)
-    check("touch: chatter, each touch shorter than 80 ms: nothing", typed(), [])
+    check("touch: chatter, each touch shorter than 80 ms: nothing", sets(), [])
     touch("a", "b")
-    check("touch: A and B, a chord: Shift and Ctrl", typed(), [shift[0], ctrl[0]])
+    check("touch: A and B together, a chord", sets(), ["touch a b"])
+    touch("a", "b", "x", "y")
+    check("touch: X and Y join it (Y is move-all's: ft-screens decides)", sets(), ["touch a b x y"])
     touch()
-    check("touch: both let go", typed(), [ctrl[1], shift[1]])
-    touch("x")
-    touch()
-    check("touch: a lone Alt gets F24 before its release (no menu bar)", typed(), alt[:1] + f24 + alt[1:])
-    touch("x")
-    to_relay("notap")  # ft-screens: a laser clicked with a modifier held
-    time.sleep(0.05)
-    touch()
-    check("touch: Alt and a laser's click (Alt+click): no F24", typed(), alt)
-    touch("y")
+    sets()
     to_relay("vrtouch left a b x")
     time.sleep(0.15)
-    check("touch: Y holds no key, nor does the left hand", typed(), [])
-    touch()
-    laser("none")
+    check("touch: the left hand's touches: nothing", sets(), [])
     touch("a")
-    check("touch: off Frametop's panels (Steam's, a VR game's): nothing", typed(), [])
-    laser("desktop")
-    check("touch: the laser comes onto a panel, A still touched: Shift there", typed(), shift[:1])
-    laser("remote2")
-    check("touch: the laser goes to a remote display: up on the desktop, down on the remote", typed(),
-          [shift[1], keys(SHIFT, "remote2")[0]])
+    sets()
+    time.sleep(1.1)
+    check("touch: still touched: said again each second (ft-screens lets go after 3 s of silence)", sets(), ["touch a"])
     pause("on")
-    check("touch: paused: up", typed(), shift[1:])
-    laser("remote2")  # (ft-screens says "none" while paused; the relay holds nothing anyway)
-    check("touch: ...and nothing while paused", typed(), [])
+    check("touch: paused: nothing touched", sets(), ["touch"])
+    touch("a", "x")
+    check("touch: ...and nothing while paused", sets(), [])
     pause("off")
-    check("touch: resumed, still touched: down again", typed(), keys(SHIFT, "remote2")[:1])
+    check("touch: resumed, still touched: back", sets(), ["touch a x"])
+    stub["pause"].game = True  # a VR game runs with pause_auto off: not paused
+    touch("a", "x")
+    check("touch: a VR game runs, unpaused: nothing touched", sets(), ["touch"])
+    stub["pause"].game = False
+    touch("a", "x")
+    check("touch: the game ended: back", sets(), ["touch a x"])
     touch()
-    typed()
-    touch("x")
-    laser("desktop")
-    check("touch: a lone Alt moved to another target: F24 there before it comes up, then down on the new one",
-          typed(), keys(ALT, "remote2")[:1] + keys(194, "remote2") + alt[1:] + alt[:1])
+    sets()
+
+    # A press of a touched button takes its touch out until it's let go, before the press does
+    # anything: its mapping doesn't come with Shift held.
+    devices["controller"] = {"right/a": "keys:30"}
+    use(None)
+    to_relay("keyboard desktop")
+    touch("a", "b")
+    sets()
+    to_relay("vrbtn right/a 1")
+    time.sleep(0.1)
+    check("touch: A pressed while touched: Shift's touch goes before its keys: action", typed(),
+          ["touch b", "key 30 1", "key 30 0"])
+    to_relay("vrbtn right/a 0")
+    touch("a", "b")
+    check("touch: ...and still touched after the press: still out", sets(), [])
+    touch("b")
+    touch("a", "b")
+    check("touch: let go and touched again: back", sets(), ["touch a b"])
+    to_relay("vrfacepress right b")  # the reader saw B's click (a button that isn't mapped)
+    time.sleep(0.05)
+    check("touch: the reader saw B pressed: out too", sets(), ["touch a"])
     touch()
-    typed()
-    laser("none")
+    sets()
+    devices["controller"] = {}
+    use(None)
+    to_relay("keyboard steam")
 
 
 RELAYS = []  # the relay main() makes, for the tests that set its state

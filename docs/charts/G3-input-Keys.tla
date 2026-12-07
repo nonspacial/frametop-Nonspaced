@@ -15,13 +15,14 @@
      "mod"    the same, a modifier (a new relay lets go of those at start) input-relay.py 2042-2050
      "host"   a host's keyboard over the network (remote displays' input) input-relay.py 2171-2176
      "button" a pointer-role mouse button (left)                          input-relay.py 2178-2194
-     "touch"  a touch modifier: the right controller's A, B or X touched (#27; input/touchmods.py,
-              screens/touchmods.h). phys is the touch, past its debounce. The relay holds the key
-              while the target ft-screens last said (heard) is a panel and nothing's paused, and
-              names that target with the press; ft-screens puts it there, or where the touch keys
-              down already are (led), and its release where the press went. A change of target is
-              the relay letting go and pressing again. The laser moves any time (laser), and the
-              relay hears of it later (Hear).
+     "touch"  a touch modifier (#27; input/touchmods.py, screens/touchmods.h), Shift say, and the same
+              key on a keyboard. phys is the touch, past its debounce; the relay says the touch set
+              to ft-screens (seen), empty while paused, and ft-screens holds the key on the panel the
+              right laser is on (the desktop or one of two remote displays) while it's seen, and lets
+              go of it there when the laser goes elsewhere or the touch ends. The keyboard's Shift
+              goes where typing goes. A key is down on a target while either holds it there
+              (struct ft_holds). A remote display typing leaves lets go of every key there (blur).
+              The seat's focus and its owed releases are left out here: the other kinds check them.
    Restarts: the relay may die and come back (systemd restarts it). Toggles: pause and POINTER=0/1. *)
 EXTENDS Naturals
 
@@ -40,27 +41,33 @@ VARIABLES
   vdev, nodeHeld,       \* the virtual device has it down, the relay's node.held says so
   drv, drvDown,         \* the driver button is down, the relay's Pointer.driver_down says so
   paused, pointerOn,    \* Frametop is paused, POINTER=1 (pointer_conf)
-  \* "touch" only (screensDown is then the relay's touchmods.down: it sent the press). The targets are
-  \* "none", "desktop" and "remote"; remoteHeld is then the remote screen the touch key went to.
-  laser,       \* the right laser's target, as ft-screens sees it now (touch_target)
-  heard,       \* ...as the relay last heard it (the "keyboard" message's seventh word)
-  relOn,       \* the target the relay sent the press to (touchmods.down_on)
-  led          \* where ft-screens put it (struct ft_touch_keys' on)
+  \* "touch" only:
+  seen,        \* ft-screens has the touch in the relay's touch set (ft_touch_heard)
+  spent,       \* ...touched through a "keys release": it holds nothing until let go
+  laser,       \* the right laser's target ("none", or one of Places)
+  tOn,         \* where ft-screens holds the touch's key ("none": not held; struct ft_touch's on)
+  kb,          \* the keyboard's Shift is physically down
+  kbOn,        \* where the relay's keys put it ("none": nowhere, or let go)
+  typingTo,    \* where typing goes (one of Places)
+  down,        \* [Places -> BOOLEAN]: the key is down on that target (KWin, or that display's host)
+  held         \* [Places -> SUBSET Sources]: who holds it there (ft_holds)
 
-TVars == <<laser, heard, relOn, led>>
+Places == {"desktop", "r1", "r2"}
+Sources == {"keys", "touch"}
+TVars == <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held>>
 vars == <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
-          frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, laser, heard, relOn, led>>
-Targets == {"none", "desktop", "remote"}
+          frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, seen, spent, laser, tOn, kb, kbOn,
+          typingTo, down, held>>
 
 Keyboard == Kind \in {"key", "mod", "host"}
-Seat == Keyboard \/ Kind = "touch"  \* reaches ft-screens' seat
 \* the relay reads the device: a pass-through keyboard only while grabbed (else Steam reads it raw)
 Reaches == relayUp /\ (Kind \in {"key", "mod"} => grabbed)
 Active == pointerOn /\ ~paused  \* state["pointer"]
 
 TypeOK == /\ \A v \in {phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
-                       frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn} : v \in BOOLEAN
-          /\ \A t \in {laser, heard, relOn, led} : t \in Targets
+                       frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, seen, spent, kb} : v \in BOOLEAN
+          /\ laser \in Places \cup {"none"} /\ tOn \in Places \cup {"none"} /\ kbOn \in Places \cup {"none"}
+          /\ typingTo \in Places /\ down \in [Places -> BOOLEAN] /\ held \in [Places -> SUBSET Sources]
 
 Init == /\ phys = FALSE /\ relayUp = TRUE /\ typing \in BOOLEAN /\ focus \in BOOLEAN
         /\ grabbed = (IF Kind \in {"key", "mod"} THEN typing ELSE Kind = "button")
@@ -68,8 +75,10 @@ Init == /\ phys = FALSE /\ relayUp = TRUE /\ typing \in BOOLEAN /\ focus \in BOO
         /\ remote = FALSE /\ remoteHeld = FALSE /\ frunner = FALSE /\ frunnerHeld = FALSE
         /\ vdev = FALSE /\ nodeHeld = FALSE /\ drv = FALSE /\ drvDown = FALSE
         /\ paused = FALSE /\ pointerOn \in (IF Kind = "button" THEN BOOLEAN ELSE {FALSE})
-        /\ laser \in (IF Kind = "touch" THEN Targets ELSE {"none"})
-        /\ heard = "none" /\ relOn = "none" /\ led = "none"
+        /\ seen = FALSE /\ spent = FALSE /\ tOn = "none" /\ kb = FALSE /\ kbOn = "none"
+        /\ laser \in (IF Kind = "touch" THEN Places \cup {"none"} ELSE {"none"})
+        /\ typingTo \in (IF Kind = "touch" THEN Places ELSE {"desktop"})
+        /\ down = [t \in Places |-> FALSE] /\ held = [t \in Places |-> {}]
 
 \* ft-screens' handle_key for a press: Frunner, else the remote, else the desktop if it types there
 \* and a screen has focus ("ok typing goes to Steam", "ok no focus"); send_key ignores a second press
@@ -134,15 +143,13 @@ ApplyRoles ==
                  vdev, nodeHeld, drv, drvDown, paused, pointerOn>>
 
 FocusLeave ==
-  /\ Seat /\ focus /\ focus' = FALSE
+  /\ Keyboard /\ focus /\ focus' = FALSE
   /\ UNCHANGED <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, remote, remoteHeld, frunner, frunnerHeld,
                  vdev, nodeHeld, drv, drvDown, paused, pointerOn>>
-\* keyboard_enter sends the releases owed (ft_lost_keys_take), but of a key down again, and then the
-\* modifiers held: a touch modifier pressed with no screen focused reaches KWin now
+\* keyboard_enter sends the releases owed (ft_lost_keys_take)
 FocusEnter ==
-  /\ Seat /\ ~focus /\ focus' = TRUE
-  /\ IF Kind = "touch" THEN kwin' = seat /\ lost' = FALSE
-     ELSE IF lost THEN kwin' = FALSE /\ lost' = FALSE ELSE UNCHANGED <<kwin, lost>>  \* (seat is up: no press without focus)
+  /\ Keyboard /\ ~focus /\ focus' = TRUE
+  /\ IF lost THEN kwin' = FALSE /\ lost' = FALSE ELSE UNCHANGED <<kwin, lost>>  \* (seat is up: no press without focus)
   /\ UNCHANGED <<phys, relayUp, grabbed, typing, screensDown, seat, remote, remoteHeld, frunner, frunnerHeld,
                  vdev, nodeHeld, drv, drvDown, paused, pointerOn>>
 \* a click on a remote display: it takes the typing, Frunner goes (spot_dismiss)
@@ -211,49 +218,61 @@ RelayStarts ==
   /\ vdev' = FALSE /\ drv' = FALSE
   /\ UNCHANGED <<phys, typing, screensDown, focus, remote, frunner, nodeHeld, drvDown, paused, pointerOn>>
 
-\* Touch modifiers. ft-screens' touch_key: a press goes where the touch keys down already are, else to
-\* the target the relay names; a release goes where its press went (ft_touch_keys).
-TouchPress(to) ==
-  LET at == IF led # "none" THEN led ELSE to IN
-  /\ led' = at
-  /\ IF at = "desktop" THEN seat' = TRUE /\ kwin' = (kwin \/ focus) /\ UNCHANGED <<lost, remoteHeld>>
-     ELSE IF at = "remote" THEN remoteHeld' = TRUE /\ UNCHANGED <<seat, kwin, lost>>
-     ELSE UNCHANGED <<seat, kwin, lost, remoteHeld>>
-TouchRelease ==
-  /\ led' = "none"
-  /\ IF led = "desktop" /\ focus THEN seat' = FALSE /\ kwin' = FALSE /\ UNCHANGED <<lost, remoteHeld>>
-     ELSE IF led = "desktop" THEN seat' = FALSE /\ lost' = TRUE /\ UNCHANGED <<kwin, remoteHeld>>
-     ELSE IF led = "remote" THEN remoteHeld' = FALSE /\ UNCHANGED <<seat, kwin, lost>>
-     ELSE UNCHANGED <<seat, kwin, lost, remoteHeld>>
-TouchSame == UNCHANGED <<phys, relayUp, grabbed, typing, focus, remote, frunner, frunnerHeld, vdev, nodeHeld, drv,
-                         drvDown, paused, pointerOn>>
+\* Touch modifiers. A source puts the key down on target t, or lets go of it there: ft_holds_press and
+\* ft_holds_release, so it's down there while anyone holds it.
+Put(t, src) == held' = [held EXCEPT ![t] = @ \cup {src}] /\ down' = [down EXCEPT ![t] = TRUE]
+Let(t, src) == held' = [held EXCEPT ![t] = @ \ {src}] /\ down' = [down EXCEPT ![t] = held'[t] # {}]
+TouchSame == UNCHANGED <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
+                         frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn>>
+\* the relay's touch set reaches ft-screens (touch_tell: empty while paused); a button let go is no longer spent
+Hear ==
+  /\ Kind = "touch" /\ relayUp /\ seen # (phys /\ ~paused)
+  /\ seen' = (phys /\ ~paused) /\ spent' = (spent /\ seen')
+  /\ UNCHANGED <<laser, tOn, kb, kbOn, typingTo, down, held>> /\ TouchSame
+\* ...and a set not heard for 3 s is empty (TOUCH_QUIET_MS: the relay went)
+Lapse ==
+  /\ Kind = "touch" /\ ~relayUp /\ seen /\ seen' = FALSE /\ spent' = FALSE
+  /\ UNCHANGED <<laser, tOn, kb, kbOn, typingTo, down, held>> /\ TouchSame
 \* the laser goes onto a panel, another, or off them (or ft-screens pauses, hides, a gamepad mode)
 LaserMoves ==
-  /\ Kind = "touch" /\ laser' \in Targets \ {laser}
-  /\ UNCHANGED <<heard, relOn, led, screensDown, seat, kwin, lost, remoteHeld>> /\ TouchSame
-\* keys_update says where they go, on a change (and every second)
-Hear ==
-  /\ Kind = "touch" /\ relayUp /\ heard # laser /\ heard' = laser
-  /\ UNCHANGED <<laser, relOn, led, screensDown, seat, kwin, lost, remoteHeld>> /\ TouchSame
-\* touchmods.update: held while touched, with a target and nothing paused; let go, on the target it
-\* went down on, when not, or the target changes (then held again: RelayHold)
-Want == phys /\ heard # "none" /\ ~paused
-RelayHold ==
-  /\ Kind = "touch" /\ relayUp /\ ~screensDown /\ Want
-  /\ screensDown' = TRUE /\ relOn' = heard /\ TouchPress(heard)
-  /\ UNCHANGED <<laser, heard>> /\ TouchSame
-RelayLetGo ==
-  /\ Kind = "touch" /\ relayUp /\ screensDown /\ (~Want \/ heard # relOn)
-  /\ screensDown' = FALSE /\ TouchRelease
-  /\ UNCHANGED <<laser, heard, relOn>> /\ TouchSame
+  /\ Kind = "touch" /\ laser' \in (Places \cup {"none"}) \ {laser}
+  /\ UNCHANGED <<seen, spent, tOn, kb, kbOn, typingTo, down, held>> /\ TouchSame
+\* ft-screens' touch_step (ft_touch_update): held where the laser is while seen and not spent; let go
+\* where it's held when not, or the laser went elsewhere (then held again there: the next step)
+Wanted == seen /\ ~spent /\ laser # "none"
+TouchStep ==
+  /\ Kind = "touch"
+  /\ \/ tOn # "none" /\ (~Wanted \/ tOn # laser) /\ Let(tOn, "touch") /\ tOn' = "none"
+     \/ tOn = "none" /\ Wanted /\ Put(laser, "touch") /\ tOn' = laser
+  /\ UNCHANGED <<seen, spent, laser, kb, kbOn, typingTo>> /\ TouchSame
+\* the keyboard's Shift: down where typing goes, up where it went down (handle_key)
+KbPress ==
+  /\ Kind = "touch" /\ relayUp /\ ~kb /\ kb' = TRUE /\ kbOn' = typingTo /\ Put(typingTo, "keys")
+  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo>> /\ TouchSame
+KbRelease ==
+  /\ Kind = "touch" /\ relayUp /\ kb /\ kb' = FALSE /\ kbOn' = "none"
+  /\ IF kbOn # "none" THEN Let(kbOn, "keys") ELSE UNCHANGED <<down, held>>
+  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo>> /\ TouchSame
+\* typing moves (with the keyboard's Shift up); a remote display it leaves lets go of every key there
+\* (remote_blur), and a touch held there goes down again with the next step
+TypingMoves ==
+  /\ Kind = "touch" /\ ~kb /\ typingTo' \in Places \ {typingTo}
+  /\ IF typingTo # "desktop"
+       THEN /\ down' = [down EXCEPT ![typingTo] = FALSE] /\ held' = [held EXCEPT ![typingTo] = {}]
+            /\ tOn' = IF tOn = typingTo THEN "none" ELSE tOn
+       ELSE UNCHANGED <<down, held, tOn>>
+  /\ UNCHANGED <<seen, spent, laser, kb, kbOn>> /\ TouchSame
 
 Next == \/ /\ \/ Press \/ Release \/ Reconcile \/ TypingFlip \/ ApplyRoles \/ FocusLeave \/ FocusEnter \/ RemoteOn
               \/ RemoteOff \/ FrunnerOpen \/ FrunnerClose \/ Pause \/ Resume \/ PointerOff \/ PointerOn
               \/ RelayDies
            /\ UNCHANGED TVars
-        \* a new relay has heard nothing yet, and ft-screens' "keys release" let go of the touch keys too
-        \/ RelayStarts /\ heard' = "none" /\ led' = "none" /\ UNCHANGED <<laser, relOn>>
-        \/ LaserMoves \/ Hear \/ RelayHold \/ RelayLetGo
+        \* a new relay: ft-screens' "keys release" lets go of every key everywhere, the touch's and the
+        \* keyboard's included; a touch still seen holds nothing until let go (ft_touch_letgo)
+        \/ /\ RelayStarts
+           /\ down' = [t \in Places |-> FALSE] /\ held' = [t \in Places |-> {}] /\ tOn' = "none" /\ kbOn' = "none"
+           /\ spent' = seen /\ UNCHANGED <<seen, laser, kb, typingTo>>
+        \/ Hear \/ Lapse \/ LaserMoves \/ TouchStep \/ KbPress \/ KbRelease \/ TypingMoves
 
 Spec == Init /\ [][Next]_vars
 
@@ -263,13 +282,17 @@ Settled == ~phys /\ relayUp /\ ~screensDown
 DesktopComesUp == Settled => (~seat /\ (~kwin \/ lost) /\ ~remoteHeld /\ ~frunnerHeld)
 VirtualComesUp == Settled => ~vdev
 DriverComesUp  == Settled => ~drv
-\* A touch key is down only where ft-screens noted it went (so its release goes there), on one target.
-TouchWhereItWentDown == Kind = "touch" => ((seat => led = "desktop") /\ (remoteHeld => led = "remote"))
-\* With the relay caught up (it heard where the laser is, and has nothing left to do), the touch key is
-\* down exactly while touched on a panel with nothing paused, and on the panel the laser is on.
+\* Touch modifiers. The key is down on a target exactly while a source holds it there: the touch where
+\* ft-screens holds it, the keyboard where its press went. So it comes up where it went down, and a
+\* keyboard's Shift let go doesn't drop the touch's, nor the other way round.
+HeldWhileHeld == Kind = "touch" => \A t \in Places : down[t] = (tOn = t \/ kbOn = t)
+\* With the relay caught up and ft-screens' step done, the touch holds the key exactly while touched,
+\* not paused nor spent, with the laser on a panel, and on that panel.
 TouchFollowsLaser ==
-  (Kind = "touch" /\ relayUp /\ heard = laser /\ ~ENABLED RelayHold /\ ~ENABLED RelayLetGo) =>
-    /\ (seat \/ remoteHeld) = (phys /\ laser # "none" /\ ~paused)
-    /\ (seat => laser = "desktop")
-    /\ (remoteHeld => laser = "remote")
+  (Kind = "touch" /\ relayUp /\ seen = (phys /\ ~paused) /\ ~ENABLED TouchStep) =>
+    /\ (tOn # "none") = (phys /\ ~paused /\ ~spent /\ laser # "none")
+    /\ (tOn # "none" => tOn = laser)
+\* Nothing touched or typed, and caught up: nothing is down anywhere.
+TouchComesUp ==
+  (Kind = "touch" /\ relayUp /\ ~phys /\ ~kb /\ ~seen /\ ~ENABLED TouchStep) => \A t \in Places : ~down[t]
 =============================================================================

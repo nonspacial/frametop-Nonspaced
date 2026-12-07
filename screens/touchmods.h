@@ -8,20 +8,22 @@
 // Touch modifiers (issue #14's spec, #27): a thumb resting on the right controller's A holds Shift,
 // on B Ctrl and on X Alt, as a keyboard's would, on the Frametop panel the right laser is on. Y's
 // touch is move-all's. The input relay reads the touches (game_pause.ControllerWatch, vrserver's web
-// socket), waits out the buttons' chatter, keeps a lone Alt from being a tap and sends the keys here
-// as "key <code> <value> touch" (input/touchmods.py). This header is ft-screens' side of it, pure, so
-// its test runs anywhere (screens/tests/touchmods-test.c):
-//   - where they go (ft_touch_target): the right laser's target, which keys_update reports to the
-//     relay as the "keyboard" message's seventh word (ft_touch_word), so the relay holds nothing off
-//     Frametop's panels, while paused, in gamepad mode or with the screens hidden;
+// socket) and waits out the buttons' chatter (input/touchmods.py); it says the touch set here as
+// "touch a x" on each change and every second, an empty one while paused or in a VR game, and takes
+// a face button out of it while it's pressed. Everything after that is ft-screens', and this header
+// is its pure part, so its test runs anywhere (screens/tests/touchmods-test.c):
+//   - where they go (ft_touch_target): the right laser's target: a desktop screen, a remote display's
+//     stream, or nowhere (off our panels, paused, the screens hidden, gamepad mode);
 //   - what a touch set holds there (ft_touch_decide): the modifiers, in the order they go down. The
 //     tinted beam (#28), move-all (#29) and the group resize (#30) add their answers to the decision;
-//   - where each key went (struct ft_touch_keys): a press goes where the touch keys already down are,
-//     else to the target the relay names (the last word it heard from us: so it's always where the
-//     relay thinks), and a release goes where its press went, whatever the laser is on by then.
-//     The relay moves them when the target changes (up there, then down on the new one), and
-//     "keys release" lets go of them wherever they are, so every key that goes down comes up on the
-//     target it went down on (docs/charts/G3-input-Keys.tla, config Touch).
+//   - the keys that takes (struct ft_touch, ft_touch_update): down on the target, up on the target
+//     they went down on when it changes or the touch ends, then down on the new one; F24 before a
+//     lone Alt's release so the app doesn't open its menu bar (as the relay does for a bound Meta
+//     tap), but not with another modifier held there (a terminal would type it);
+//   - who holds a key on a target (struct ft_holds): a keyboard, a mapped button's keys and a touch
+//     may hold the same modifier, and it stays down there while any of them does.
+// Every key that goes down comes up on the target it went down on (docs/charts/G3-input-Keys.tla,
+// config Touch).
 
 enum { FT_TOUCH_A = 1, FT_TOUCH_B = 2, FT_TOUCH_X = 4, FT_TOUCH_Y = 8 };  // the right hand's face buttons, touched
 
@@ -44,25 +46,33 @@ static inline int ft_touch_target(const struct ft_touch_view *v) {
     return v->remote ? v->panel : FT_TOUCH_DESKTOP;
 }
 
-// The target as the "keyboard" message's word: "none", "desktop" or "remote<index>".
-static inline void ft_touch_word(int target, char *out, int size) {
-    if (target == FT_TOUCH_DESKTOP) snprintf(out, (size_t)size, "desktop");
-    else if (target >= 0) snprintf(out, (size_t)size, "remote%d", target);
-    else snprintf(out, (size_t)size, "none");
+// The relay's touch set, from the words after "touch": the face buttons it names ("a", "b", "x", "y").
+static inline unsigned ft_touch_buttons(const char *words) {
+    static const char names[] = "abxy";
+    unsigned set = 0;
+    for (const char *w = words; *w;) {
+        while (*w == ' ') ++w;
+        const char *end = w;
+        while (*end && *end != ' ') ++end;
+        if (end - w == 1)
+            for (int i = 0; i < 4; ++i)
+                if (*w == names[i]) set |= 1u << i;
+        w = end;
+    }
+    return set;
 }
 
-// ...and back, from the word the relay names a touch key's target with ("key <code> 1 touch <word>").
-static inline int ft_touch_parse(const char *word) {
-    int index, end = 0;
-    if (!strcmp(word, "desktop")) return FT_TOUCH_DESKTOP;
-    if (sscanf(word, "remote%d%n", &index, &end) == 1 && index >= 0 && !word[end]) return index;
-    return FT_TOUCH_NONE;
-}
-
-// Each button's modifier, in the order a chord's go down (input/touchmods.py's KEYS). Y holds none.
+// Each button's modifier, in the order a chord's go down. Left-hand codes: Right Alt is AltGr on
+// many layouts. Y holds none.
 static const struct { unsigned button; uint32_t code; } ft_touch_mods[] = {
     {FT_TOUCH_A, KEY_LEFTSHIFT}, {FT_TOUCH_B, KEY_LEFTCTRL}, {FT_TOUCH_X, KEY_LEFTALT}};
 #define FT_TOUCH_MODS (sizeof ft_touch_mods / sizeof *ft_touch_mods)
+
+static inline bool ft_touch_is_mod(uint32_t code) {
+    for (unsigned i = 0; i < FT_TOUCH_MODS; ++i)
+        if (ft_touch_mods[i].code == code) return true;
+    return false;
+}
 
 struct ft_touch_decision {
     int target;                      // where they go (FT_TOUCH_NONE: nowhere, and nothing is held)
@@ -71,70 +81,179 @@ struct ft_touch_decision {
 };
 
 static inline struct ft_touch_decision ft_touch_decide(unsigned touched, const struct ft_touch_view *v) {
-    struct ft_touch_decision d = {.target = ft_touch_target(v)};
+    struct ft_touch_decision d;
+    memset(&d, 0, sizeof d);
+    d.target = ft_touch_target(v);
     if (d.target == FT_TOUCH_NONE) return d;
     for (unsigned i = 0; i < FT_TOUCH_MODS; ++i)
         if (touched & ft_touch_mods[i].button) d.hold[d.n++] = ft_touch_mods[i].code;
     return d;
 }
 
-// A key the relay may send as a touch key: a touch modifier, or F24, which it presses before a lone
-// Alt's release so the app doesn't take it for a tap (its menu bar).
-static inline bool ft_touch_is_key(uint32_t code) {
-    for (unsigned i = 0; i < FT_TOUCH_MODS; ++i)
-        if (ft_touch_mods[i].code == code) return true;
-    return code == KEY_F24;
-}
+// ---------------------------------------------------------------- the keys a touch set takes
 
-// Where the touch keys went. They go down on one target together (a chord on two would be two
-// lone keys), and `sent` is false for one that went nowhere though it's noted: a keyboard held it
-// already there, or the 3D mouse's carry took it. Its release then sends nothing either.
-#define FT_TOUCH_KEYS_MAX (FT_TOUCH_MODS + 1)
-struct ft_touch_keys {
-    int on;  // the target they're down on (FT_TOUCH_NONE with none down)
+struct ft_touch {
+    unsigned touched;  // the relay's touch set (FT_TOUCH_*)
+    unsigned spent;    // touched through a "keys release": they hold nothing until let go
+    int on;            // the target the keys are down on (FT_TOUCH_NONE with none down)
     unsigned n;
-    uint32_t code[FT_TOUCH_KEYS_MAX];
-    bool sent[FT_TOUCH_KEYS_MAX];
+    struct {
+        uint32_t code;
+        bool alone;    // nothing came after its press: its release would be a tap
+        bool routed;   // its press reached the target (ft_touch_routed)
+    } down[FT_TOUCH_MODS];   // in the order they went down
 };
 
-static inline void ft_touch_keys_init(struct ft_touch_keys *k) { *k = (struct ft_touch_keys){.on = FT_TOUCH_NONE}; }
-
-// A touch key's press: the target it goes to (noted as sent), or FT_TOUCH_NONE when it goes nowhere
-// (no target and none down, a key already down, or no room).
-static inline int ft_touch_keys_press(struct ft_touch_keys *k, uint32_t code, int target) {
-    if (!k->n) k->on = target;
-    if (k->on == FT_TOUCH_NONE || k->n == FT_TOUCH_KEYS_MAX) return FT_TOUCH_NONE;
-    for (unsigned i = 0; i < k->n; ++i)
-        if (k->code[i] == code) return FT_TOUCH_NONE;
-    k->code[k->n] = code, k->sent[k->n] = true, ++k->n;
-    return k->on;
+static inline void ft_touch_init(struct ft_touch *t) {
+    memset(t, 0, sizeof *t);
+    t->on = FT_TOUCH_NONE;
 }
 
-// The press just noted went nowhere after all (see struct ft_touch_keys).
-static inline void ft_touch_keys_kept(struct ft_touch_keys *k, uint32_t code) {
-    for (unsigned i = 0; i < k->n; ++i)
-        if (k->code[i] == code) k->sent[i] = false;
+// The relay's touch set came. A button let go is no longer spent.
+static inline void ft_touch_heard(struct ft_touch *t, unsigned touched) {
+    t->spent &= touched;
+    t->touched = touched;
 }
 
-// A touch key's release: false if it isn't down here. *on is where its press went (FT_TOUCH_NONE: it
-// went nowhere, so nor does this).
-static inline bool ft_touch_keys_release(struct ft_touch_keys *k, uint32_t code, int *on) {
-    for (unsigned i = 0; i < k->n; ++i)
-        if (k->code[i] == code) {
-            *on = k->sent[i] ? k->on : FT_TOUCH_NONE;
-            for (unsigned j = i + 1; j < k->n; ++j) k->code[j - 1] = k->code[j], k->sent[j - 1] = k->sent[j];
-            if (!--k->n) k->on = FT_TOUCH_NONE;
-            return true;
+// ft-screens let go of every key ("keys release"): what was down is forgotten, and a button still
+// touched holds nothing until it's let go, so a touch sensor that sticks can't keep a modifier down.
+static inline void ft_touch_letgo(struct ft_touch *t) {
+    t->n = 0, t->on = FT_TOUCH_NONE;
+    t->spent = t->touched;
+}
+
+// A key, a mouse button, a laser's click or a scroll came after what's down: no release of those is a tap.
+static inline void ft_touch_not_alone(struct ft_touch *t) {
+    for (unsigned i = 0; i < t->n; ++i) t->down[i].alone = false;
+}
+
+// Target `target` let go of every key (a remote screen's blur, the desktop's screen closing): what
+// was down there is forgotten, and goes down again with the next update if it's still wanted.
+static inline void ft_touch_forget(struct ft_touch *t, int target) {
+    if (t->on == target) t->n = 0, t->on = FT_TOUCH_NONE;
+}
+
+// A press the caller didn't put on the target after all (a 3D mouse's carry took it): its release
+// then goes nowhere either.
+static inline void ft_touch_routed(struct ft_touch *t, uint32_t code, bool routed) {
+    for (unsigned i = 0; i < t->n; ++i)
+        if (t->down[i].code == code) t->down[i].routed = routed;
+}
+
+// The relay's own F24 (a bound Meta tap's guard, input-relay.py) may go to `target`: no touch modifier
+// is down there. One that is already keeps the tap from being one, and a terminal would type the F24.
+static inline bool ft_touch_f24_ok(const struct ft_touch *t, int target) { return !t->n || t->on != target; }
+
+struct ft_touch_key {
+    uint32_t code;
+    int value;    // 1 down, 0 up
+    int target;   // where it goes
+    bool routed;  // a release: its press reached the target (a press: true until ft_touch_routed says)
+};
+struct ft_touch_step {
+    unsigned n;
+    struct ft_touch_key key[2 * FT_TOUCH_MODS + 2];   // the releases, a lone Alt's F24, the presses
+};
+
+static inline void ft_touch_key_add(struct ft_touch_step *s, uint32_t code, int value, int target, bool routed) {
+    struct ft_touch_key *k = &s->key[s->n++];
+    k->code = code, k->value = value, k->target = target, k->routed = routed;
+}
+
+// The keys that bring what's down in line with the touch set and the view, in order. `others`: another
+// source (a keyboard, a mapped button) holds a modifier where they're down now (ft_holds_other_mods).
+static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const struct ft_touch_view *v, bool others) {
+    struct ft_touch_step s;
+    memset(&s, 0, sizeof s);
+    const struct ft_touch_decision d = ft_touch_decide(t->touched & ~t->spent, v);
+    const bool moved = t->n && t->on != d.target;
+    for (unsigned i = t->n; i-- > 0;) {
+        bool wanted = false;
+        for (unsigned j = 0; j < d.n; ++j) wanted |= d.hold[j] == t->down[i].code;
+        if (wanted && !moved) continue;
+        // alone since it went down, alone now, and nothing else held there: a tap there
+        if (t->down[i].code == KEY_LEFTALT && t->down[i].alone && t->n == 1 && !others) {
+            ft_touch_key_add(&s, KEY_F24, 1, t->on, true);
+            ft_touch_key_add(&s, KEY_F24, 0, t->on, true);
         }
+        ft_touch_key_add(&s, t->down[i].code, 0, t->on, t->down[i].routed);
+        for (unsigned j = i + 1; j < t->n; ++j) t->down[j - 1] = t->down[j];
+        --t->n;
+    }
+    if (!t->n) t->on = FT_TOUCH_NONE;
+    for (unsigned j = 0; j < d.n; ++j) {
+        bool there = false;
+        for (unsigned i = 0; i < t->n; ++i) there |= t->down[i].code == d.hold[j];
+        if (there) continue;
+        if (!t->n) t->on = d.target;
+        ft_touch_not_alone(t);   // (a chord: what went down first isn't alone)
+        t->down[t->n].code = d.hold[j], t->down[t->n].alone = true, t->down[t->n].routed = true, ++t->n;
+        ft_touch_key_add(&s, d.hold[j], 1, t->on, true);
+    }
+    return s;
+}
+
+// ---------------------------------------------------------------- who holds a key, per target
+
+// The sources that can hold a modifier on a target: the relay's keys (a keyboard, a mapped button's
+// keys:, Full Keyboard) and a touch. A key goes down on a target with the first to hold it there and
+// comes up with the last; a source's own press or release of it otherwise changes nothing there.
+enum { FT_BY_KEYS = 1, FT_BY_TOUCH = 2 };
+#define FT_HOLDS_MAX 32   // the eight modifiers on four targets
+
+struct ft_hold { int target; uint32_t code; unsigned by; };
+struct ft_holds {
+    unsigned n;
+    struct ft_hold h[FT_HOLDS_MAX];
+};
+
+static inline int ft_holds_find(const struct ft_holds *h, int target, uint32_t code) {
+    for (unsigned i = 0; i < h->n; ++i)
+        if (h->h[i].target == target && h->h[i].code == code) return (int)i;
+    return -1;
+}
+
+// `by` holds `code` on `target` now: true if it goes down there (nobody held it there). With no room
+// left it goes down untracked, as it would without this.
+static inline bool ft_holds_press(struct ft_holds *h, int target, uint32_t code, unsigned by) {
+    const int i = ft_holds_find(h, target, code);
+    if (i >= 0) {
+        const bool first = !h->h[i].by;
+        h->h[i].by |= by;
+        return first;
+    }
+    if (h->n < FT_HOLDS_MAX) h->h[h->n].target = target, h->h[h->n].code = code, h->h[h->n].by = by, ++h->n;
+    return true;
+}
+
+// `by` lets go of `code` on `target`: true if it comes up there (nobody else holds it there; one
+// nobody held there goes too, as it would without this).
+static inline bool ft_holds_release(struct ft_holds *h, int target, uint32_t code, unsigned by) {
+    const int i = ft_holds_find(h, target, code);
+    if (i < 0) return true;
+    h->h[i].by &= ~by;
+    if (h->h[i].by) return false;
+    h->h[i] = h->h[--h->n];
+    return true;
+}
+
+static inline bool ft_holds_by(const struct ft_holds *h, int target, uint32_t code, unsigned by) {
+    const int i = ft_holds_find(h, target, code);
+    return i >= 0 && (h->h[i].by & by);
+}
+
+// A source other than `by` holds some key on `target` (they're all modifiers).
+static inline bool ft_holds_other_mods(const struct ft_holds *h, int target, unsigned by) {
+    for (unsigned i = 0; i < h->n; ++i)
+        if (h->h[i].target == target && (h->h[i].by & ~by)) return true;
     return false;
 }
 
-// The key down last, no longer down here (0: none), and where its press went: for ft-screens to let
-// go of them itself ("keys release").
-static inline uint32_t ft_touch_keys_take(struct ft_touch_keys *k, int *on) {
-    if (!k->n) return 0;
-    const uint32_t code = k->code[k->n - 1];
-    ft_touch_keys_release(k, code, on);
-    return code;
+// Target `target` let go of every key: nobody holds any there.
+static inline void ft_holds_drop(struct ft_holds *h, int target) {
+    for (unsigned i = h->n; i-- > 0;)
+        if (h->h[i].target == target) h->h[i] = h->h[--h->n];
 }
+
+static inline void ft_holds_clear(struct ft_holds *h) { h->n = 0; }
 #endif

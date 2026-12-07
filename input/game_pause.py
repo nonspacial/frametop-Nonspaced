@@ -216,10 +216,11 @@ class TouchTracker:
     def side_touched(self, side):
         return any(v for p, comps in self.touch.items() if self.sides.get(p) == side for v in comps.values())
 
-    def faces(self, side):
-        """The face buttons (FACE_TOUCH) of that side's controller(s) touched now."""
-        return frozenset(b for p, comps in self.touch.items() if self.sides.get(p) == side
-                         for b, c in FACE_TOUCH.items() if comps.get(c))
+    def faces(self, side, clicks=False):
+        """The face buttons (FACE_TOUCH) of that side's controller(s) touched now, or with clicks,
+        down now (FACE_CLICK)."""
+        return frozenset(b for p, comps in (self.clicks if clicks else self.touch).items() if self.sides.get(p) == side
+                         for b, c in (FACE_CLICK if clicks else FACE_TOUCH).items() if comps.get(c))
 
     def feed(self, path, components):
         side = self.sides.get(path)
@@ -253,6 +254,8 @@ class TouchTracker:
 # The right hand's face buttons' touch components, for the touch modifiers (input/touchmods.py: A
 # Shift, B Ctrl, X Alt, Y move-all). The left hand's d-pad is speech-to-text's: its touches hold nothing.
 FACE_TOUCH = {b: f"/input/{b}/touch" for b in ("a", "b", "x", "y")}
+FACE_CLICK = {b: f"/input/{b}/click" for b in FACE_TOUCH}  # a press takes a button's touch out until let go
+FACE_COMPONENTS = (*FACE_TOUCH.values(), *FACE_CLICK.values())
 FACE_SIDE = "right"
 
 
@@ -350,10 +353,10 @@ class ControllerWatch(threading.Thread):
     vrserver now and then stops answering for a controller (vrws.Hearing), so one that is
     connected and says nothing is asked for again at each lookup, and in gamepad mode each second.
     It also tells the relay which of the right hand's face buttons are touched ("vrtouch right
-    a x", on each change, and "vrtouch right" as it stops reading), for the touch modifiers
-    (input/touchmods.py), whether hand interaction is on or not.
-    Reconnects every 5 seconds while SteamVR is away. With no gesture set, no touch feed, no
-    touch modifiers and no gamepad mode, it doesn't connect."""
+    a x", on each change, and "vrtouch right" as it stops reading) and which went down
+    ("vrfacepress right a"), for the touch modifiers (input/touchmods.py), whether hand interaction
+    is on or not. So it always reads while SteamVR runs, and reconnects every 5 seconds while
+    SteamVR is away."""
 
     def __init__(self, log):
         super().__init__(name="pause-gesture", daemon=True)
@@ -361,8 +364,8 @@ class ControllerWatch(threading.Thread):
         self.lock = threading.Lock()
         self.gesture = None
         self.touch_feed = False
-        self.touch_mods = True  # the right face buttons' touches go to the relay ("vrtouch")
-        self.faces_sent = frozenset()  # the face buttons the relay was told are touched
+        self.faces_sent = frozenset()  # the right face buttons the relay was told are touched
+        self.clicks_seen = frozenset()  # ...and those seen down (a new one is a "vrfacepress")
         self.pad = False
         self.pad_starts = 0  # the gamepad modes so far: one that ends and starts within a turn of the session is a new one too
         self.tracker = TouchTracker()
@@ -391,12 +394,18 @@ class ControllerWatch(threading.Thread):
         self.resend = True
 
     def say_faces(self):
-        """The relay hears which right face buttons are touched, on a change (touch modifiers)."""
-        now = self.tracker.faces(FACE_SIDE) if self.touch_mods else frozenset()
-        if now != self.faces_sent:
-            self.faces_sent = now
+        """The relay hears which right face buttons went down, then which are touched, on a change
+        (touch modifiers)."""
+        clicks = self.tracker.faces(FACE_SIDE, clicks=True)
+        msgs = [" ".join(["vrfacepress", FACE_SIDE, *sorted(clicks - self.clicks_seen)])] if clicks - self.clicks_seen else []
+        self.clicks_seen = clicks
+        touched = self.tracker.faces(FACE_SIDE)
+        if touched != self.faces_sent:
+            self.faces_sent = touched
+            msgs.append(" ".join(["vrtouch", FACE_SIDE, *sorted(touched)]))
+        for m in msgs:
             try:
-                self.sock.sendto(" ".join(["vrtouch", FACE_SIDE, *sorted(now)]).encode(), RELAY)
+                self.sock.sendto(m.encode(), RELAY)
             except OSError:
                 pass
 
@@ -428,14 +437,6 @@ class ControllerWatch(threading.Thread):
 
     def run(self):
         while True:
-            if self.current() is None and not self.touch_feed and not self.touch_mods and not self.pad:
-                if self.connected:
-                    self.log("controller reader: no pause gesture, touch feed, touch modifiers or gamepad mode, "
-                             "stopped reading the controllers")
-                self.connected = False
-                self.changed.wait()
-                self.changed.clear()
-                continue
             try:
                 self.session()
             except (OSError, ValueError) as e:  # urllib's errors are OSErrors
@@ -470,12 +471,15 @@ class ControllerWatch(threading.Thread):
                 g = self.current()
                 touch = self.touch_feed
                 pad, pad_starts = self.pad, self.pad_starts
-                if g is None and not touch and not self.touch_mods and not pad:
-                    return
                 if touch and (not touch_was or self.resend):
                     # the feed just started, or the helper restarted: where things stand
                     self.resend = False
                     self.to_helper(["ctl ws 1"] + self.tracker.snapshot())
+                    if not touch_was:
+                        # With the feed off, only the face buttons were followed: every controller is
+                        # asked again, and answers with its whole state, so the hand's folded bit
+                        # (thumbrest, grip...) is right from here.
+                        ask(sides, time.monotonic())
                 touch_was = touch
                 now = time.monotonic()
                 lookup_at = self.lookup_at
@@ -571,7 +575,7 @@ class ControllerWatch(threading.Thread):
                     # touch and click ones.
                     feed = touch and device in sides and ("/touch" in text or "/click" in text)
                     # (with the touch modifiers, the right hand's face buttons' touches)
-                    faces = self.touch_mods and sides.get(device) == FACE_SIDE and any(c in text for c in FACE_TOUCH.values())
+                    faces = sides.get(device) == FACE_SIDE and any(c in text for c in FACE_COMPONENTS)
                     # (in gamepad mode, the sticks' and triggers' values too)
                     pad_msg = pad and device in sides and ("/click" in text or "/value" in text or "/thumbstick/" in text)
                     if not feed and not faces and not pad_msg and not any(c in text for _, c in wanted.values()):

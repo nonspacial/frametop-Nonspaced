@@ -15,14 +15,12 @@
 #define FT_WAITING_KEYS_MAX 8  // every modifier (held-keys.h, ft_modifier_keys)
 
 // Where a key from the relay goes, by the word after its value: none, where typing goes;
-// "here", to the Frame's own desktop though a remote screen has the typing; "held", nowhere yet;
-// "touch", a touch modifier, to the right laser's panel (touchmods.h).
-enum ft_key_to { FT_KEY_TYPING, FT_KEY_HERE, FT_KEY_HELD, FT_KEY_TOUCH };
+// "here", to the Frame's own desktop though a remote screen has the typing; "held", nowhere yet.
+enum ft_key_to { FT_KEY_TYPING, FT_KEY_HERE, FT_KEY_HELD };
 
 static inline enum ft_key_to ft_key_to_word(const char *word) {
     if (!strcmp(word, "here")) return FT_KEY_HERE;
     if (!strcmp(word, "held")) return FT_KEY_HELD;
-    if (!strcmp(word, "touch")) return FT_KEY_TOUCH;
     return FT_KEY_TYPING;
 }
 

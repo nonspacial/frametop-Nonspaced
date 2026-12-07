@@ -151,7 +151,10 @@ struct server {
     struct wlr_keyboard keyboard;
     struct ft_lost_keys lost_keys;  // releases that came with no screen focused (held-keys.h)
     struct ft_waiting_keys waiting;  // modifiers held that nothing has down yet (waiting-keys.h)
-    struct ft_touch_keys touch_keys;  // the touch modifiers down, and where (touchmods.h)
+    struct ft_touch touch;   // the touch modifiers: the relay's touch set, and what it holds where (touchmods.h)
+    uint32_t touch_heard_ms; // ...when that set came
+    struct ft_holds holds;   // who holds each modifier where: the relay's keys, a touch (touchmods.h)
+    bool f24_dropped;        // the relay's F24 went nowhere (a touch modifier was down there): so does its release
     struct wlr_xdg_shell *xdg_shell;
     struct wlr_xdg_decoration_manager_v1 *decoration;
     struct wl_listener new_toplevel, new_decoration, new_surface;
@@ -184,7 +187,6 @@ struct server {
     bool keys_paused;     // ...and that we're paused ("pause on" from it)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
     int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
-    int keys_touch;       // ...and where the touch modifiers go (touchmods.h: the right laser's target)
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
     int mouse_last;       // the panel the 3D mouse was on last, or the one clicked since; -1 none
     int kb_asked;         // the remote screen a click asked the relay to open the keyboard for (-1 none): remote_clicked
@@ -636,8 +638,9 @@ static void new_decoration(struct wl_listener *l, void *data) {
 // Typing goes to remote screen `index` (or to the desktop: -1). The one it leaves lets go of
 // the keys it held; the one it goes to hears "focus" (the shared clipboard).
 static void remote_clicked(struct server *s, int index);
+static void remote_blur(struct server *s, int index);
 static void set_key_remote(struct server *s, int index) {
-    if (s->key_remote >= 0 && s->key_remote != index) ft_remote_blur(s->key_remote);
+    if (s->key_remote >= 0 && s->key_remote != index) remote_blur(s, s->key_remote);
     if (index != s->kb_asked) s->kb_asked = -1;
     s->key_remote = index;
     if (index >= 0) ft_remote_focus(index), s->mouse_last = index, s->mouse_parked = true, s->parked_on = ft_vr_mouse_panel();
@@ -733,8 +736,11 @@ static void send_key(struct server *s, uint32_t code, int pressed);
 static void waiting_keys_go(struct server *s, int remote) {
     uint32_t code;
     while ((code = ft_waiting_keys_take(&s->waiting))) {
-        if (remote >= 0) ft_remote_key(remote, code, true);
-        else send_key(s, code, 1);
+        if (remote >= 0) {
+            if (ft_holds_press(&s->holds, remote, code, FT_BY_KEYS)) ft_remote_key(remote, code, true);
+        } else if (ft_holds_press(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS)) {
+            send_key(s, code, 1);
+        }
         wlr_log(WLR_INFO, "key %u, held for its combination: down on %s with a click or the wheel", code,
                 remote >= 0 ? "the remote screen" : "the desktop");
     }
@@ -743,6 +749,7 @@ static void waiting_keys_go(struct server *s, int remote) {
 static void handle_vr_event(const struct ft_event *e, void *data) {
     if (e->type != FT_QUIT && !ft_pin_allowed()) return;
     struct server *s = data;
+    if (e->type == FT_BUTTON || e->type == FT_SCROLL) ft_touch_not_alone(&s->touch);  // (Alt+click: no tap)
     if (e->type == FT_QUIT) {
         wl_display_terminate(s->display);
         return;
@@ -846,22 +853,6 @@ static void keys_follow_mouse(struct server *s, int mouse, uint32_t t) {
     typing_to(s, mouse);
 }
 
-// Where the touch modifiers go (touchmods.h): the panel the right controller's laser is on, one of
-// ours (a screen of the desktop's, a floating window's, or a remote display's stream) that shows,
-// with nothing paused and no gamepad mode.
-static int touch_target(struct server *s) {
-    const int panel = ft_vr_right_laser_panel();
-    const bool remote = panel >= 0 && remote_index(panel) && ft_remote_is(panel);
-    const struct ft_touch_view v = {
-        .panel = remote || (panel >= 0 && panel < MAX_SCREENS && s->screens[panel]) ? panel : -1,
-        .remote = remote,
-        .shown = ft_vr_screens_shown(),
-        .paused = ft_vr_paused(),
-        .gamepad = ft_vr_gamepad_screen() >= 0,
-    };
-    return ft_touch_target(&v);
-}
-
 // Tell the input relay where typing goes, and whether the screens show, on a change and every
 // second: while it's the desktop, the relay grabs pass-through keyboards so SteamVR (and the
 // Steam app with gamescope's focus) doesn't get the keys too. Without word from us for a few
@@ -914,11 +905,8 @@ static void keys_update(struct server *s) {
     // letters go to the PC, so Meta does too)
     const int pc = !remote ? 0 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
                  : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
-    // The seventh: where the touch modifiers go, the right laser's target (touch_target). The relay
-    // lets go of them on a change, on the target they went down on, so this goes at once too.
-    const int touch = touch_target(s);
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
-        pc == s->keys_pc && touch == s->keys_touch && t - s->relay_sent < 1000)
+        pc == s->keys_pc && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
     s->keys_desktop = desktop;
@@ -928,12 +916,10 @@ static void keys_update(struct server *s) {
     if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
         wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
     s->keys_pc = pc;
-    s->keys_touch = touch;
     s->relay_sent = t;
-    char msg[64], word[24];
-    ft_touch_word(touch, word, sizeof word);
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %s", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0, pc, word);
+    char msg[40];
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc);
     relay_send(s, msg);
 }
 
@@ -993,6 +979,7 @@ static void schedule(struct server *s) {
 
 // Each tick: SteamVR events, and frame callbacks for screens that committed and are due.
 static void release_all_keys(struct server *s, char *reply, int size);
+static void touch_step(struct server *s);
 static int tick(int fd, uint32_t mask, void *data) {
     struct server *s = data;
     const bool denied = s->vr && !ft_pin_allowed();
@@ -1024,6 +1011,7 @@ static int tick(int fd, uint32_t mask, void *data) {
         else present(sc, buffer);
     }
     ft_vr_poll(handle_vr_event, s);
+    touch_step(s);
     ft_remote_tick();
     ft_share_tick();
     if (s->relay_buttons.held && !relay_can_press(s))
@@ -1114,7 +1102,10 @@ static void keyboard_enter(struct server *s, struct wlr_surface *surface) {
 }
 
 // Every key ft-screens holds comes up, on the focused screen (or with the next focus).
+static void touch_forget(struct server *s, int target);
 static void release_keys(struct server *s, const char *why) {
+    touch_forget(s, FT_TOUCH_DESKTOP);   // (the touch modifiers there come up with the rest, and go down again if still wanted)
+    ft_holds_drop(&s->holds, FT_TOUCH_DESKTOP);
     if (!remote_index(s->peer.screen)) ft_peer_keys_gone(&s->peer);  // someone else's in a Together room are among them
     for (size_t n = s->keyboard.num_keycodes; n && s->keyboard.num_keycodes; --n) {
         const uint32_t code = s->keyboard.keycodes[0];
@@ -1133,12 +1124,15 @@ static void release_all_keys(struct server *s, char *reply, int size) {
     const size_t held = s->keyboard.num_keycodes;
     const uint32_t stuck = s->keyboard.modifiers.depressed;
     if (spot_open(s)) spot_send(s, "keys release");
-    if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) ft_remote_blur(s->key_remote);
+    if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) remote_blur(s, s->key_remote);
     s->waiting.n = 0;  // (nothing has them down: there is nothing to let go)
-    int on;
-    uint32_t code;
-    while ((code = ft_touch_keys_take(&s->touch_keys, &on)))   // (the desktop's come up with the rest, below)
-        if (on >= 0) ft_remote_key(on, code, false);
+    // the touch modifiers on a remote screen typing isn't on (the desktop's come up with the rest, below)
+    for (unsigned i = 0; s->touch.on >= 0 && i < s->touch.n; ++i)
+        if (ft_remote_is(s->touch.on)) ft_remote_key(s->touch.on, s->touch.down[i].code, false);
+    for (unsigned i = 0; i < s->touch.n; ++i) ft_vr_touch_key(s->touch.down[i].code, 0);
+    ft_touch_letgo(&s->touch);   // (still touched: nothing until let go)
+    ft_holds_clear(&s->holds);
+    s->f24_dropped = false;
     release_keys(s, "release all keys");
     // ...and ft-screens' own idea of them (window drag's Super, a carry's Ctrl and Alt): a relay that
     // restarted with one held never sends its release
@@ -1315,44 +1309,82 @@ static const char *peer_command(struct server *s, const char *words) {
     return ft_peer_command(&s->peer, &desk, words, now_ms());
 }
 
-// A touch modifier's key to target `on` (touchmods.h): false if it went nowhere. On the desktop that's
-// one a keyboard holds already (it stays the keyboard's), or the 3D mouse's carry takes (its mode, as
-// a keyboard's Ctrl and Alt). ft_vr_key hears it as a keyboard's, so Alt+click carries a window.
-static bool touch_send(struct server *s, int on, uint32_t code, bool pressed) {
-    if (on >= 0) {  // a remote display's stream (one that has gone takes nothing)
-        ft_vr_key(code, pressed);
-        ft_remote_key(on, code, pressed);
-        return true;
-    }
-    if (pressed && key_held(&s->keyboard, code)) return false;
-    ft_vr_key(code, pressed);
-    if (ft_vr_carry_key(code, pressed)) return false;
-    if (pressed) own_hand(s);
-    send_key(s, code, pressed);   // (with no screen focused, KWin gets its release with the next focus)
-    return true;
+// ---------------------------------------------------------------- touch modifiers (touchmods.h)
+
+// Typing's remote screen `index` lets go of every key it holds (ft-stream's "blur"): nobody holds any
+// there now, and a touch modifier still wanted there goes down again with the next touch_step.
+static void touch_forget(struct server *s, int target) {
+    for (unsigned i = 0; s->touch.on == target && i < s->touch.n; ++i) ft_vr_touch_key(s->touch.down[i].code, 0);
+    ft_touch_forget(&s->touch, target);
+}
+static void remote_blur(struct server *s, int index) {
+    ft_remote_blur(index);
+    touch_forget(s, index);
+    ft_holds_drop(&s->holds, index);
 }
 
-// "key <code> <value> touch <target>" from the input relay: a touch modifier (input/touchmods.py). A
-// press goes where the touch keys down already are, else to the target the relay names, the last one
-// we told it (keys_update; it lets go there and presses again here when it hears of another); a
-// release goes where its press went, whatever the laser is on now.
-static void touch_key(struct server *s, uint32_t code, int value, int target, char *reply, int size) {
-    if (s->vr && !ft_pin_allowed()) return (void)snprintf(reply, size, "error Steam PIN locked");
-    if (!ft_touch_is_key(code)) return (void)snprintf(reply, size, "error not a touch modifier");
-    if (value == 2) return (void)snprintf(reply, size, "ok repeat ignored");
-    int on;
-    if (value) {
-        if (target >= 0 && !ft_remote_is(target)) target = FT_TOUCH_NONE;   // (its stream has gone)
-        on = ft_touch_keys_press(&s->touch_keys, code, target);
-        if (on == FT_TOUCH_NONE) return (void)snprintf(reply, size, "ok not on our panels, or down");
-        if (!touch_send(s, on, code, true)) ft_touch_keys_kept(&s->touch_keys, code);
-        wlr_log(WLR_INFO, "touch key %u down on %s", code, on >= 0 ? "a remote screen" : "the desktop");
-        return (void)snprintf(reply, size, "ok");
+// A touch modifier's key (ft_touch_update) to its target. A modifier goes down there with the first
+// source to hold it and up with the last (ft_holds: a keyboard's Shift and a touch's are one key). On
+// the desktop during the 3D mouse's carry it goes nowhere (a carry's Ctrl and Alt are its mode,
+// read from ft_vr_touch_key), and so does its release. F24, a lone Alt's guard, goes as it is.
+static void touch_send(struct server *s, const struct ft_touch_key *k) {
+    const bool remote = k->target >= 0;
+    if (remote && !ft_remote_is(k->target)) {  // its stream went: nothing is down there
+        if (ft_touch_is_mod(k->code)) ft_vr_touch_key(k->code, k->value), ft_holds_drop(&s->holds, k->target);
+        return;
     }
-    if (!ft_touch_keys_release(&s->touch_keys, code, &on)) return (void)snprintf(reply, size, "ok not down");
-    if (on != FT_TOUCH_NONE) touch_send(s, on, code, false);
-    else if (ft_vr_carry_key(code, 0)) ft_vr_key(code, 0);   // (a carry kept it: ft_vr_key had its press)
-    snprintf(reply, size, "ok");
+    bool go = true;
+    if (ft_touch_is_mod(k->code)) {
+        ft_vr_touch_key(k->code, k->value);   // (g_shift and the rest, for Alt+click and a carry's modes)
+        if (k->value && !remote && ft_vr_carry_active()) {
+            ft_touch_routed(&s->touch, k->code, false);
+            go = false;
+        } else if (k->value) {
+            go = ft_holds_press(&s->holds, k->target, k->code, FT_BY_TOUCH);
+        } else {
+            go = k->routed && ft_holds_release(&s->holds, k->target, k->code, FT_BY_TOUCH);
+        }
+    }
+    if (!go) return;
+    if (remote) {
+        ft_remote_key(k->target, k->code, k->value != 0);
+    } else {
+        if (k->value) own_hand(s);
+        send_key(s, k->code, k->value);   // (with no screen focused, KWin gets its release with the next focus)
+    }
+    if (ft_touch_is_mod(k->code))
+        wlr_log(WLR_INFO, "touch modifier %u %s on %s", k->code, k->value ? "down" : "up",
+                remote ? "a remote screen" : "the desktop");
+}
+
+// Where the touch modifiers go now: the panel the right controller's laser is on, one of ours (a
+// screen of the desktop's, a floating window's, or a remote display's stream) that shows, with
+// nothing paused and no gamepad mode.
+static struct ft_touch_view touch_view(struct server *s) {
+    const int panel = ft_vr_right_laser_panel();
+    const bool remote = panel >= 0 && remote_index(panel) && ft_remote_is(panel);
+    const struct ft_touch_view v = {
+        .panel = remote || (panel >= 0 && panel < MAX_SCREENS && s->screens[panel]) ? panel : -1,
+        .remote = remote,
+        .shown = !s->vr || ft_vr_screens_shown(),
+        .paused = ft_vr_paused(),
+        .gamepad = ft_vr_gamepad_screen() >= 0,
+    };
+    return v;
+}
+
+// The touch modifiers in line with the relay's touch set and the right laser: each tick, and as the
+// set comes. A set not heard for TOUCH_QUIET_MS (the relay went) is empty.
+#define TOUCH_QUIET_MS 3000
+static void touch_step(struct server *s) {
+    if (s->touch.touched && now_ms() - s->touch_heard_ms > TOUCH_QUIET_MS) {
+        ft_touch_heard(&s->touch, 0);
+        wlr_log(WLR_INFO, "touch modifiers: no touch set from the input relay for %d s", TOUCH_QUIET_MS / 1000);
+    }
+    if (s->vr && !ft_pin_allowed()) return;
+    const struct ft_touch_view v = touch_view(s);
+    const struct ft_touch_step st = ft_touch_update(&s->touch, &v, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
+    for (unsigned i = 0; i < st.n; ++i) touch_send(s, &st.key[i]);
 }
 
 // Keys from the input relay (physical keyboards): "key <evdev code> <1 press|0 release>".
@@ -1366,7 +1398,6 @@ static void touch_key(struct server *s, uint32_t code, int value, int target, ch
 // modifier nothing gets yet, noted only, until a click takes it along or the relay sends it.
 static void handle_key(struct server *s, uint32_t code, int value, enum ft_key_to to, char *reply, int size) {
     if (s->vr && !ft_pin_allowed()) return (void)snprintf(reply, size, "error Steam PIN locked");
-    if (to == FT_KEY_TOUCH) return (void)snprintf(reply, size, "error a touch key names its target");
     if (to == FT_KEY_HELD) {
         if (value == 1 && !ft_is_modifier(code)) return (void)snprintf(reply, size, "error only a modifier waits");
         if (value == 1 && ft_waiting_keys_add(&s->waiting, code)) {
@@ -1382,6 +1413,7 @@ static void handle_key(struct server *s, uint32_t code, int value, enum ft_key_t
     }
     // (one the relay sends after all, with the key it was for, no longer waits)
     if (to == FT_KEY_TYPING) ft_waiting_keys_drop(&s->waiting, code);
+    if (value != 2) ft_touch_not_alone(&s->touch);   // (a touched Alt's release after a key is no tap)
     ft_vr_key(code, value);
     // a gamescope app repeats nothing itself (synthetic keys): its repeats go to it as presses
     if (value == 2) return (void)snprintf(reply, size, ft_vr_app_key(code, 2, spot_open(s)) ? "ok app" : "ok repeat ignored");  // KWin repeats itself
@@ -1393,24 +1425,44 @@ static void handle_key(struct server *s, uint32_t code, int value, enum ft_key_t
         return;
     }
     if (kind == FT_RELAY_DROP) return (void)snprintf(reply, size, "ok not a key or mouse button");
+    const bool remote = to != FT_KEY_HERE && s->key_remote >= 0 && ft_remote_is(s->key_remote);
+    // The relay's F24 (before a bound Meta tap's release) goes nowhere where a touch modifier is down
+    // (touchmods.h): that already keeps the tap from being one, and a terminal would type it. Nor its release.
+    if (code == KEY_F24 && value && !ft_touch_f24_ok(&s->touch, remote ? s->key_remote : FT_TOUCH_DESKTOP)) {
+        s->f24_dropped = true;
+        return (void)snprintf(reply, size, "ok F24 not needed: a touch modifier is down there");
+    }
+    if (code == KEY_F24 && !value && s->f24_dropped) {
+        s->f24_dropped = false;
+        return (void)snprintf(reply, size, "ok F24 not needed");
+    }
+    // A key the desktop has down for the relay's keys, not only for a touch (touchmods.h's holds).
+    const bool desk = key_held(&s->keyboard, code) && (!ft_holds_by(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_TOUCH) ||
+                                                       ft_holds_by(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS));
     // Frunner's search has the typing, except for the release of a key the desktop holds.
-    if (spot_open(s) && (value || !key_held(&s->keyboard, code))) {
+    if (spot_open(s) && (value || !desk)) {
         char msg[32];
         snprintf(msg, sizeof msg, "key %u %d", code, value);
         spot_send(s, msg);
         return (void)snprintf(reply, size, "ok frunner");
     }
     // A remote screen has the typing, except for the release of a key the desktop holds.
-    if (to != FT_KEY_HERE && s->key_remote >= 0 && ft_remote_is(s->key_remote) &&
-        (value || !key_held(&s->keyboard, code))) {
+    // A modifier stays down on a target while any source holds it there: a touch's and a keyboard's
+    // Shift are one key (ft_holds).
+    if (remote && (value || !desk)) {
         if (value && peer_at_host(s, s->key_remote)) own_hand(s);
-        ft_remote_key(s->key_remote, code, value != 0);
+        if (!ft_is_modifier(code) || (value ? ft_holds_press(&s->holds, s->key_remote, code, FT_BY_KEYS)
+                                            : ft_holds_release(&s->holds, s->key_remote, code, FT_BY_KEYS)))
+            ft_remote_key(s->key_remote, code, value != 0);
         return (void)snprintf(reply, size, "ok remote");
     }
-    if (value || !key_held(&s->keyboard, code)) {
+    if (value || !desk) {
         if (!s->seat->keyboard_state.focused_surface) return (void)snprintf(reply, size, "ok no focus");
         if (!s->keys_desktop) return (void)snprintf(reply, size, "ok typing goes to Steam");
     }
+    if (ft_is_modifier(code) && !(value ? ft_holds_press(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS)
+                                        : ft_holds_release(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS)))
+        return (void)snprintf(reply, size, "ok a touch holds it there too");
     if (value) own_hand(s);
     send_key(s, code, value);
     snprintf(reply, size, "ok");
@@ -1632,10 +1684,9 @@ static int control_readable(int fd, uint32_t mask, void *data) {
             len = sizeof from;
             continue;
         } else if (sscanf(buf, "key %u %d", &code, &value) == 2) {
-            char word[8] = "", target[24] = "";
-            sscanf(buf, "key %*u %*d %7s %23s", word, target);
-            if (ft_key_to_word(word) == FT_KEY_TOUCH) touch_key(s, code, value, ft_touch_parse(target), reply, sizeof reply);
-            else handle_key(s, code, value, ft_key_to_word(word), reply, sizeof reply);
+            char word[8] = "";
+            sscanf(buf, "key %*u %*d %7s", word);
+            handle_key(s, code, value, ft_key_to_word(word), reply, sizeof reply);
             len = sizeof from;
             continue;  // no reply: keys are fire-and-forget
         } else if (strncmp(buf, "peer ", 5) == 0) {
@@ -1733,12 +1784,20 @@ static int control_readable(int fd, uint32_t mask, void *data) {
             }
             len = sizeof from;
             continue;
+        } else if (!strncmp(buf, "touch", 5) && (!buf[5] || buf[5] == ' ')) {
+            // The input relay's touch set: the right hand's face buttons touched, debounced (on each
+            // change and every second; input/touchmods.py). What it holds, and where, is ours (touch_step).
+            ft_touch_heard(&s->touch, ft_touch_buttons(buf + 5));
+            s->touch_heard_ms = now_ms();
+            touch_step(s);
+            len = sizeof from;
+            continue;  // no reply
         } else if (strcmp(buf, "frunner on") == 0 || strcmp(buf, "frunner off") == 0) {
             // Frunner's search opened (renewed every second while open) or closed: it has the
             // typing meanwhile. A remote screen lets go of the keys it holds first.
             const bool on = strcmp(buf, "frunner on") == 0;
             if (on && !spot_open(s)) {
-                if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) ft_remote_blur(s->key_remote);
+                if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) remote_blur(s, s->key_remote);
                 wlr_log(WLR_INFO, "frunner open: typing goes to it");
             } else if (!on && spot_open(s)) {
                 wlr_log(WLR_INFO, "frunner closed");
@@ -1872,8 +1931,7 @@ int main(int argc, char **argv) {
     s.mouse_on = -1;
     s.parked_on = -1;
     s.kb_asked = -1;
-    ft_touch_keys_init(&s.touch_keys);
-    s.keys_touch = FT_TOUCH_NONE;
+    ft_touch_init(&s.touch);
     ft_peer_init(&s.peer);
     s.rate[FT_FOCUSED] = 0, s.rate[FT_IN_VIEW] = 15, s.rate[FT_HIDDEN] = 1;
     s.period_ns = 1000000000LL / 90;

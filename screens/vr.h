@@ -130,8 +130,14 @@ int ft_vr_mouse_screen(void);
 // The panel the 3D mouse's laser is on, held press or not (keys_update: Meta to a PC); -1 none.
 int ft_vr_mouse_panel(void);
 // The panel the right controller's laser is on (its content or a popup, showing, nothing paused),
-// for the touch modifiers (compositor.c's touch_target); -1 none.
+// for the touch modifiers (compositor.c's touch_view); -1 none.
 int ft_vr_right_laser_panel(void);
+// A touch modifier went down or up (KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT): it counts as held for
+// what a held modifier changes here (Alt+click carries a window, a carry's Ctrl and Alt modes),
+// beside a keyboard's (ft_vr_key), either one holding it.
+void ft_vr_touch_key(uint32_t code, int value);
+// The 3D mouse carries a panel (carry_toggle): a modifier is its mode then, not the desktop's.
+bool ft_vr_carry_active(void);
 // The relay's wheel in the ~100 ms before it hears ft_vr_mouse_screen() went -1 for a held press, a
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.

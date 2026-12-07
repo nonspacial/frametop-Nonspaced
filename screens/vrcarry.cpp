@@ -434,6 +434,12 @@ bool ft_vr_carry_wheel(int notches) {
     return g_mouseDevice != kNone && OurPointer(g_mouseDevice) > 0 && CarryWheel(g_mouseDevice, notches);
 }
 
+bool ft_vr_carry_active(void) {
+    for (auto &[i, s] : g_screens)
+        if (s.toggleCarry) return true;
+    return false;
+}
+
 bool ft_vr_carry_key(uint32_t code, int value) {
     static std::set<uint32_t> kept;  // presses the desktop didn't get: their releases don't go either
     const bool mod = code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL || code == KEY_LEFTALT || code == KEY_RIGHTALT ||
