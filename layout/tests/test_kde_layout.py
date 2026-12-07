@@ -422,6 +422,34 @@ class Review(Layouts):
         self.arrange(ms, "C")
 
 
+class ReviewTwo(Layouts):
+    """Cases from review round 2 on #18."""
+
+    def test_s1_the_row_does_not_depend_on_the_order_of_the_monitors(self):
+        """B level with a tall C and A over B, both overlapping C's height: B is in C's row and A
+        above B, whichever comes first in the list."""
+        ms = [monitor("C", (1920, 2160), panel(0.0, 0.0, 1.6, 1.8)),
+              monitor("A", (1920, 1080), panel(45.0, 0.7, 1.6, 0.6)),
+              monitor("B", (1920, 1080), panel(45.0, 0.0, 1.6, 0.6))]
+        for order in (ms, [ms[0], ms[2], ms[1]]):
+            with self.subTest([m["name"] for m in order]):
+                result, r = self.arrange(order, "C")
+                self.assertEqual(result["snaps"]["B"][:2], ("beside", "C"))
+                self.assertEqual(result["snaps"]["A"][:2], ("above", "B"))
+
+    def test_s2_past_the_end_before_a_panel_over_a_gap(self):
+        """G over the gap between L and M (overlapping neither by an eighth, M more), very wide in
+        KDE; P past R's outer end. P keeps R's outer edge, fully above R, and G takes the place
+        left on M (its centre), not P's edge, which sent P above L."""
+        ms = [monitor(n, (1920, 1080), panel(a, 0.0, 1.2, 0.675)) for n, a in (("L", -45.0), ("M", 0.0), ("R", 45.0))]
+        ms += [monitor("G", (4800, 810), panel(-22.3, 1.0, 0.5, 0.28)),
+               monitor("P", (480, 270), panel(80.0, 1.0, 0.8, 0.45))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual(result["snaps"]["P"], ("above", "R", "right"))
+        self.assertEqual(r["P"][0] + 480, r["R"][0] + 1920)
+        self.assertEqual(result["snaps"]["G"], ("above", "M", "centre"))
+
+
 def random_layout(rng, sizes, free_metres=False):
     """2 to 7 random panels round you of `sizes`, some hidden: as big in VR as their pixels, or
     (free_metres) any size, as a virtual monitor can be."""
@@ -441,14 +469,20 @@ SIZES = {"desk": [(1920, 1080), (3072, 1728), (2259, 1271), (1280, 800), (1080, 
 class Property(Layouts):
     def test_random_layouts(self):
         """Seeded random layouts, desk-like sizes and very wide and narrow ones, as big in VR as
-        their pixels or not: no problems()."""
+        their pixels or not: no problems(), and the same layout whatever the monitors' order."""
         for seed, (kind, sizes) in enumerate(SIZES.items()):
             for free in (False, True):
                 rng = random.Random(18 + 10 * seed + free)
                 for trial in range(600):
                     ms = random_layout(rng, sizes, free)
                     with self.subTest(kind=kind, free=free, trial=trial):
-                        self.arrange(ms, "M0")
+                        result, _ = self.arrange(ms, "M0")
+                        shuffled = ms[:]
+                        rng.shuffle(shuffled)
+                        again = kde_layout.arrange(shuffled, EYE, "M0")
+                        for got in (result, again):
+                            got["off"] = sorted(got["off"])
+                        self.assertEqual(again, result, "the order of the monitors changed the layout")
 
 
 class Seam(Layouts):
