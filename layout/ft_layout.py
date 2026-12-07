@@ -153,8 +153,8 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      the others in their panel's mode (Frametop's Vibepollo)
   ft-layout remote connect ID...     start their streams again (and keep them on)
   ft-layout remote disconnect ID...  stop their streams and panels until connected again
-  ft-layout remote pc-layout         (ft-screens) a remote panel's move ended: each KDE PC's
-                                     layout follows where its panels are (ft_pclayout)
+  ft-layout remote pc-layout [N...]  (ft-screens) remote panels N moved: their KDE PCs' layouts
+                                     follow where their panels are (ft_pclayout; all: no N)
   ft-layout remote pc-spot N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]
                                      (ft-screens) remote panel N dropped at POSE: its PC's KDE
                                      snap point, for the glow, as kde-spot's for a desktop screen
@@ -831,6 +831,7 @@ def apply_screens(wait=0):
         import ft_joins   # the joins the layout kept; a preset places the panels apart
         ft_joins.send(sock, layout, count, layout.get("mode") == "custom")
     placed = place_remotes(sock, layout, count, eye, heading)
+    send_pc_layouts(layout.get("hosts", []))   # (the KDE PCs' layouts, the panels placed)
     if not count and placed:
         arranged_round(sock, eye, heading)  # (streams only: the remote displays are what's round it)
     try:
@@ -1321,19 +1322,28 @@ def sync_monitors(hosts):
             h.pop("monitors_release", None)
     if released:
         _set_release_owed(released, False)
-    send_pc_layouts(hosts)  # after the plan: the PC knows by then whether its real monitors follow
+
+
+PC_LAYOUT_LOCK = LOCK_PATH + ".pc-layout"
 
 
 def send_pc_layouts(hosts):
-    """Each KDE PC's VR layout from its panels (ft_pclayout, #19), after its monitor plan: on
-    connect, profile and desktop start, the headset back on before the streams start, and when a
-    remote panel's move ends (remote pc-layout). ft-screens is asked where the panels are only for
-    a PC that answered."""
+    """Each KDE PC's VR layout from its panels (ft_pclayout, #19), once they're placed: on connect,
+    disconnect and remove, profile and desktop start, the headset back on (after the streams
+    start, so none waits on it), a size or switch change, and when a PC panel's move ends (remote
+    pc-layout). One ft-layout's sends at a time (PC_LAYOUT_LOCK), each numbered (its seq), so an
+    older one never lands over a newer one. ft-screens is asked where the panels are only for a
+    PC that answered."""
     import threading
     import ft_pclayout   # (its own module: a PC's KDE layout)
     if not any(ft_pclayout.applies(h) for h in hosts):
         return
-    lock, room = threading.Lock(), {}
+    with open(PC_LAYOUT_LOCK, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        _send_pc_layouts(hosts, ft_pclayout, threading.Lock(), {})
+
+
+def _send_pc_layouts(hosts, ft_pclayout, lock, room):
 
     def panels(host):
         with lock:   # (one conversation with ft-screens at a time; the head once)
@@ -1362,22 +1372,54 @@ def pc_panel(sock, anchor, d):
     return ft_pclayout.saved_panel(d, remote_size(d))
 
 
+PC_SPOT_CACHE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-pc-spot.json")
+PC_SPOT_ASK_S = 0.8      # within ft-screens' 1.5 s before it asks again (vredgesnap.cpp kKdeAskMs)
+PC_SPOT_KEEP_S = 10.0    # one drag's questions reuse the PC's answer this long
+
+
+def pc_monitors(host, now=None):
+    """The PC's GET /api/frametop/monitors for the glow: kept for PC_SPOT_KEEP_S (one drag's
+    questions ask once), asked in PC_SPOT_ASK_S at most. None: it didn't answer."""
+    import ft_hostmonitors
+    now = time.time() if now is None else now
+    key = f"{host.get('address')}:{ft_hostmonitors.port_of(host)}"
+    try:
+        with open(PC_SPOT_CACHE) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
+    got = kept.get(key) if isinstance(kept, dict) else None
+    if isinstance(got, dict) and 0 <= now - got.get("at", -1e9) < PC_SPOT_KEEP_S:
+        return got.get("answer")
+    try:
+        status, answer = ft_hostmonitors.ask(host, timeout=PC_SPOT_ASK_S)
+    except (OSError, ValueError):
+        return None
+    if status != 200 or not isinstance(answer, dict):
+        return None
+    try:
+        ft_store.write_json(PC_SPOT_CACHE, {key: {"at": now, "answer": answer}}, indent=None, newline=False)
+    except OSError:
+        pass
+    return answer
+
+
 def pc_spot(sock, layout, n, pose, join=None, broken=(), gen=None, curve=None):
     """The glow's data for remote panel n (a screen number) dropped at `pose` (a 3x4's rows), with
     ft-screens' edge snap `join` (TO, REL, POINT; TO a screen number) and the panels whose joins to
     it break there (`broken`), at radius `curve`: where its PC's KDE layout puts it, told to
     ft-screens as a desktop screen's is (ft_joins.kde_spot: `kdespot N TO above|below POINT`, or
-    `kdespot N none`, and `gen G`, the question's). The word it sent."""
-    import ft_hostmonitors
+    `kdespot N none`, and `gen G`, the question's). Only for a KDE PC; none for a real monitor's
+    panel with the PC's switch off. The word it sent."""
     import ft_pclayout
     word = f"kdespot {n} none"
     numbered = remote_displays(layout)
     id_of = {m: d.get("id") for m, _, d in numbered}
     found = next(((h, d) for m, h, d in numbered if m == n and not d.get("off")), None)
-    if found:
+    answer = pc_monitors(found[0]) if found and ft_pclayout.applies(found[0]) else None
+    if found and isinstance(answer, dict) and answer.get("backend") == "kscreen":
         host, d = found
-        status, answer = ft_hostmonitors.ask(host, timeout=3.0)
-        if status == 200 and isinstance(answer, dict) and answer.get("backend") == "kscreen":
+        try:
             try:
                 anchor = remote_anchor(sock, layout)
             except RuntimeError:
@@ -1395,9 +1437,12 @@ def pc_spot(sock, layout, n, pose, join=None, broken=(), gen=None, curve=None):
                 panels[d["id"]] = ft_pclayout.head_panel(g, anchor)
             to = (id_of.get(join[0]), join[1], join[2]) if join else None
             spot = ft_pclayout.kde_spot(host, answer, panels, d["id"], to, {id_of.get(m) for m in broken})
-            on = next((x.get("screen") for x in host.get("displays", []) if spot and x["id"] == spot[1]), None)
-            if spot and on:
-                word = f"kdespot {n} {on} {spot[0]} {spot[2]}"
+        except (KeyError, ValueError, TypeError, IndexError, ZeroDivisionError) as e:
+            log(f"pc-spot: {e}")
+            spot = None
+        on = next((x.get("screen") for x in host.get("displays", []) if spot and x["id"] == spot[1]), None)
+        if spot and on:
+            word = f"kdespot {n} {on} {spot[0]} {spot[2]}"
     if gen is not None:
         word += f" gen {gen}"
     try:
@@ -1550,6 +1595,7 @@ def start_remotes_now(layout, only):
             return
         eye, heading = remote_anchor(sock, layout)
         place_remotes(sock, layout, native_count(layout), eye, heading, only=only)
+        send_pc_layouts(layout.get("hosts", []))
     except NoAnswer as e:
         log(f"saved; not started now: {e}")
     except RuntimeError as e:
@@ -1642,6 +1688,7 @@ def remote_command(args):
                 ft_hostmonitors.sync(host, log)
             elif not ft_hostmonitors.release(host, log):
                 _set_release_owed({host.get("name")}, True)  # asked again before its next display stream
+            send_pc_layouts([host])  # its real monitors follow VR, or go back to their desk places
         if not restart:
             return
         # Its streams start over the new way, their panels where they are (ft-screens keeps
@@ -1694,6 +1741,7 @@ def remote_command(args):
                     place_remotes(sock, layout, native_count(layout), eye, heading, only=unplaced)
                 except RuntimeError as e:
                     log(f"not placed now: {e}")
+            send_pc_layouts([h for _, h, _ in found])  # placed now: their KDE PCs' layouts follow
             return
         try:
             sock = screens_socket()
@@ -1704,12 +1752,16 @@ def remote_command(args):
             log(f"saved; not stopped now: {e}")
         # Its monitor goes off while the others stream; after the last one, they all go back.
         sync_monitors([h for _, h, _ in found])
+        send_pc_layouts([h for _, h, _ in found])
         return
-    if what == "pc-layout" and len(args) == 1:
-        # (ft-screens) a remote panel's move ended: each KDE PC's layout follows its panels
+    if what == "pc-layout":
+        # (ft-screens) remote panels N... (screen numbers) moved: their KDE PCs' layouts follow
+        if not all(a.isdigit() for a in args[1:]):
+            raise RuntimeError("remote pc-layout [N...]")
         layout = load_layout()
-        remote_displays(layout)   # (their screen numbers)
-        return send_pc_layouts(layout.get("hosts", []))
+        moved = {int(a) for a in args[1:]}
+        hosts = [h for n, h, d in remote_displays(layout) if not moved or n in moved]
+        return send_pc_layouts(hosts)
     if what == "pc-spot":
         # (ft-screens) where a dragged PC panel would snap in its PC's KDE layout: its glow, asked
         # as kde-spot asks for a desktop screen
@@ -1916,6 +1968,7 @@ def remote_command(args):
         keys = {kv.partition("=")[0] for kv in args[2:]}
         if keys & {"size", "mode", "scale", "app"}:
             sync_monitors([host])  # another size, mode or scale, or another monitor: before the stream starts over
+            send_pc_layouts([host])  # (its size in KDE)
         # Disconnected: the new settings are for its next connection. A scale changes the PC's
         # desktop, not the stream, so the stream goes on.
         if d.get("off") or keys == {"scale"}:
@@ -1943,6 +1996,7 @@ def remote_command(args):
             profile.get("remote", {}).pop(d["id"], None)
         save_layout(layout)
         sync_monitors([host])  # its monitor goes off while the host's other panels stream
+        send_pc_layouts([host])
         if is_apple_app(d.get("app")):
             # A Mac keeps no pairing; its login stays for its other displays, until Frametop
             # Settings forgets the host (ft_hostsignin.forget).
@@ -2717,6 +2771,7 @@ def main(argv):
                                 layout = load_layout()
                                 if start_remotes(sock, layout):  # streams start, arranged or not
                                     save_layout(layout)
+                                    send_pc_layouts(layout.get("hosts", []))
                             except RuntimeError as e:
                                 log(f"visibility: {e}")
                     else:
