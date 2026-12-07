@@ -32,6 +32,10 @@ _Avoid_: composed layout, Frametop layout
 The panel the layout is centred on: the PC's primary monitor, or Screen 1 when there is no primary (the Frame's desktop, or a PC streaming only virtual monitors).
 _Avoid_: main screen, anchor
 
+**Centre row**:
+The row the centre panel is in; it never tilts, and rows above and below it hinge on the edge nearest it.
+_Avoid_: middle row, main row
+
 **Joined**:
 Two panels whose edges are snapped together in VR; a row of joined panels closes up and opens out as one.
 _Avoid_: touching, adjacent, connected
