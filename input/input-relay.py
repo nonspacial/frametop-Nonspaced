@@ -145,12 +145,12 @@ the pad lets go.
 
 Touch modifiers (input/touchmods.py, screens/touchmods.h): a thumb resting on the right controller's
 A holds Shift, on B Ctrl and on X Alt, on the Frametop panel the right laser is on. The controller
-reader says which of the right hand's face buttons are touched ("vrtouch right a x", on each change)
-and which it saw pressed ("vrtouch right a x press a", in one datagram). A touch counts once it has lasted 80 ms, and the
-set goes to ft-screens ("touch a x", on each change and every second while not empty), which decides
+reader says which of the right hand's face buttons are touched and which are down ("vrtouch right
+a x down a", in one datagram, on each change). A touch counts once it has lasted 80 ms, and the set
+goes to ft-screens ("touch a x", on each change and every second while not empty), which decides
 what it holds and where. The set is empty while paused or while a VR game runs, and a face button
 pressed while touched (seen by the reader, or a mapped one's "vrbtn" before its action) is out of it
-until it's let go.
+until it's up and let go.
 
 In gaze mode outside games, the helper keeps the pointer ("gazeawake 1", repeated every 5
 seconds; "gazeawake 0" or silence ends it): the pointer isn't released when the mouse is idle.
@@ -2685,16 +2685,15 @@ class Relay:
             return
         if cmd == "vrtouch" and len(words) >= 2 and words[1] in ("left", "right"):
             # From the controller reader (no reply): the face buttons of that hand touched now, then after
-            # "press" those it saw go down, from the same snapshot: the touch goes in, then the press
-            # takes it out. Modifiers come of them, so only from this user. The left hand's hold nothing
-            # (its d-pad's down is speech-to-text's).
+            # "down" those down now, from the same snapshot: the touch goes in, then the press takes it
+            # out. Modifiers come of them, so only from this user. The left hand's hold nothing (its
+            # d-pad's down is speech-to-text's).
             if uid != os.getuid():
                 log(f"vrtouch from another user ({uid}): ignored")
             elif words[1] == "right":
-                touched, _, pressed = " ".join(words[2:]).partition("press")
+                touched, _, down = " ".join(words[2:]).partition("down")
                 self.touch.touch(set(touched.split()) & set(touchmods.FACE), now)
-                for b in set(pressed.split()) & set(touchmods.FACE):
-                    self.touch.press(b)
+                self.touch.held(set(down.split()))
             self.touch_tell(now)
             return
         if cmd == "vrhello":

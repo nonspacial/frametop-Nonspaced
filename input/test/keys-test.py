@@ -2125,11 +2125,11 @@ def touch_modifiers():
     touch("b")   # (A let go: B touched alone)
     touch("a", "b")
     check("touch: let go and touched again: back", sets(), ["touch b", "touch a b"])
-    to_relay("vrtouch right a b press b")  # the reader saw B's click (a button that isn't mapped)
+    to_relay("vrtouch right a b down b")  # the reader saw B's click (a button that isn't mapped)
     time.sleep(0.05)
     check("touch: the reader saw B pressed: out too", sets(), ["touch a"])
     touch()
-    to_relay("vrtouch right x press x")  # a click and its touch in one snapshot: the touch never counts
+    to_relay("vrtouch right x down x")  # a click and its touch in one snapshot: the touch never counts
     time.sleep(0.15)
     check("touch: X pressed as it was touched: never in the set", sets(), ["touch"])
     touch()
