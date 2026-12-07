@@ -49,6 +49,10 @@
               Council round 4 (2026-12-07): every click on r1's panel while typing's there says "focus"
               again (Refocus), and typing's focus keeps one place however many come (R1: FocusOnce; fMore
               counts the places it would keep beyond one, none in the code).
+              Council round 5 (2026-12-07): a press r1's host turns away (its queue full, or its stream not
+              taking input yet) isn't held there (R1: Refused): the touch presses its own again each step until
+              it's taken, and a click that would go without it goes nowhere meanwhile; the keyboard's is up
+              there while held (sLost). A click counts as modified only if the host has the key down.
               The seat's focus and its owed releases are left out here: the other kinds check them.
    Restarts: the relay may die and come back (systemd restarts it). Toggles: pause and POINTER=0/1. *)
 EXTENDS Naturals
@@ -94,7 +98,7 @@ VARIABLES
   rDown,       \* r1's host has the keyboard's Right Shift down (its press went)
   fKept,       \* typing's focus went to r1 (its "focus", or a typing key's press there): its blur keeps a place
   fMore,       \* ...and the places it keeps beyond that one (0 with FocusOnce)
-  sLost        \* the Left Shift's press to r1 was turned away (its queue full): it's up there while held
+  sLost        \* the keyboard's Left Shift press to r1 was turned away (its queue full): it's up there while held
 
 Places == {"desktop", "r1", "r2"}
 Keeps == {"r1"}   \* the remote displays that keep a touch's keys as typing leaves (ft_touch_blur)
@@ -305,22 +309,36 @@ BlurGoes(frees) == IF Dropping THEN ~stall
                    ELSE ~Queues \/ qn < Cap
 \* what a message taken does to the queue
 Waits(goes) == qn' = IF goes /\ Queues /\ ~Dropping THEN qn + 1 ELSE qn
+\* Round 5's R1: a press r1's host turns away (its queue full, or its stream not taking input yet) isn't held
+\* there (touchmods.h's ft_touch_refused, ft_touch_relay_send): nobody holds it, the keyboard's Left Shift is
+\* up there while held (sLost), and the touch's is pressed again by its next step once it would be taken
+\* (TouchStep). Undo R1 (as before: held all the same, sLost for either, the touch counting it down there):
+\*   Refused == FALSE
+Refused == TRUE
+\* src's press of the key to t is taken: anywhere but r1, where a source holds it already (nothing is sent), or
+\* r1 taking input with room for it
+PutGoes(t, more) == t # "r1" \/ held[t] # {} \/ (Accepts(t) /\ PressGoes(more))
 \* The host of t gets the key's state v from ft-screens, where its message goes (`msg`: the holds changed
-\* there). r1's through its queue: a press turned away leaves the key up there (sLost).
-Say(t, msg, v, more) ==
+\* there), for source src. r1's through its queue: a press turned away leaves the key up there (sLost: with
+\* Refused, the keyboard's alone, and a keyboard's message that goes clears it).
+Say(t, msg, v, more, src) ==
   IF t = "r1" /\ msg /\ Accepts(t)
     THEN LET goes == IF v THEN PressGoes(more) ELSE ReleaseGoes(down["r1"])
          IN /\ down' = [down EXCEPT !["r1"] = IF goes THEN v ELSE @]
             /\ Waits(goes)
-            /\ sLost' = (v /\ ~goes)
+            /\ sLost' = IF Refused /\ src = "touch" THEN sLost ELSE (v /\ ~goes)
     ELSE /\ down' = [down EXCEPT ![t] = IF msg /\ Accepts(t) THEN v ELSE @]
-         /\ UNCHANGED <<qn, sLost>>
+         /\ UNCHANGED qn
+         /\ sLost' = IF Refused /\ src = "keys" THEN FALSE ELSE sLost
 \* A remote display other than r1, or the desktop, gets v (no queue).
 HostGets(t, v) == down' = [down EXCEPT ![t] = IF ~Accepts(t) THEN @ ELSE v]
 \* A source puts the key down on target t, or lets go of it there: ft_holds_press and ft_holds_release, so
 \* it's sent there with the first to hold it and the last to let go.
-Put(t, src, more) == held' = [held EXCEPT ![t] = @ \cup {src}] /\ Say(t, held[t] = {}, TRUE, more)
-Let(t, src) == held' = [held EXCEPT ![t] = @ \ {src}] /\ Say(t, held[t] = {src}, FALSE, 0)
+Put(t, src, more) ==
+  IF Refused /\ ~PutGoes(t, more)
+    THEN /\ UNCHANGED <<held, down, qn>> /\ sLost' = (sLost \/ (src = "keys" /\ Accepts(t)))   \* (r1 not taking input: forgotten as it does)
+    ELSE /\ held' = [held EXCEPT ![t] = @ \cup {src}] /\ Say(t, held[t] = {}, TRUE, more, src)
+Let(t, src) == held' = [held EXCEPT ![t] = @ \ {src}] /\ Say(t, held[t] = {src}, FALSE, 0, src)
 \* the keyboard's Right Shift is down on t (another key than the touch's Left Shift), as its host has it
 DownR(t) == IF t = "r1" THEN rDown ELSE kb /\ kbR /\ kbOn = t /\ Accepts(t)
 \* r1's Shift bit after each step: either side's Shift held there (streamkeys.h's Put). Undo item 8: the
@@ -363,7 +381,7 @@ PopupMove ==
   /\ laser' = laser
   /\ UNCHANGED <<seen, spent, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim, clipAt>>
   /\ UNCHANGED Sock /\ TouchSame
-\* ft-screens' touch_step (ft_touch_update): held where the laser is while seen and not spent; let go
+\* ft-screens' touch_step (ft_touch_keys): held where the laser is while seen and not spent; let go
 \* where it's held when not, or the laser went elsewhere (then held again there: the next step)
 \* While Move All Windows carries, the touch holds nothing (touchmods.h's ft_touch_decide: the thumb on its
 \* way from Y to the stick brushes A, B and X): what's down comes up there, and goes down again after.
@@ -371,7 +389,8 @@ Wanted == seen /\ ~spent /\ laser # "none" /\ ~game /\ ~carrying
 TouchStep ==
   /\ Kind = "touch"
   /\ \/ tOn # "none" /\ (~Wanted \/ tOn # laser) /\ Let(tOn, "touch") /\ tOn' = "none" /\ UNCHANGED clipAt
-     \/ tOn = "none" /\ Wanted /\ Put(laser, "touch", 0) /\ tOn' = laser /\ clipAt' = TouchClip(laser)
+     \/ tOn = "none" /\ Wanted /\ (~Refused \/ PutGoes(laser, 0)) /\ Put(laser, "touch", 0) /\ tOn' = laser
+        /\ clipAt' = TouchClip(laser)
   /\ UNCHANGED <<seen, spent, laser, kb, kbOn, typingTo, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup,
                  stall, rDown, fKept, fMore>>
   /\ TouchSame
@@ -500,11 +519,13 @@ CarryFlips ==
   /\ UNCHANGED Sock /\ TouchSame
 \* the right laser clicks its panel while touched there: ft-screens puts the touch where the laser is
 \* first (FT_TOUCH_SYNC runs touch_step), so no step is left to take as the click goes
-\* (A click on r1 before its new stream takes input goes nowhere: remote.c's ready.)
+\* (A click on r1 before its new stream takes input goes nowhere: remote.c's ready.) It's modified if the host
+\* has the key down. The touch's press its host turned away, tried again by that step to no avail: the click
+\* goes nowhere (compositor.c's touch_short), and clicked stays. (Round 4's rule counted a press turned away
+\* as down: the host's click was unmodified under a beam that showed the modifier.)
 Click ==
   /\ Kind = "touch" /\ Wanted /\ ~ENABLED TouchStep /\ Accepts(laser)
-  \* (a press r1's full queue turned away is the queue's, not the click's order)
-  /\ clicked' = IF tOn = laser /\ (down[laser] \/ (laser = "r1" /\ sLost)) THEN "with" ELSE "without"
+  /\ clicked' = IF tOn # laser THEN clicked ELSE IF down[laser] THEN "with" ELSE "without"
   /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, bareUp, carrying, kbR, aim, onPopup, clipAt>>
   /\ UNCHANGED Sock /\ TouchSame
 
@@ -593,7 +614,8 @@ DriverComesUp  == Settled => ~drv
 \* On r1, a press its full queue turned away leaves the key up there (sLost), and the keyboard's Right Shift is
 \* down only while held there.
 HeldWhileHeld == Kind = "touch" =>
-  /\ \A t \in Places : down[t] = (Accepts(t) /\ (tOn = t \/ (kbOn = t /\ ~kbR)) /\ ~(t = "r1" /\ sLost))
+  /\ \A t \in Places : down[t] = (Accepts(t) /\ (tOn = t \/ (kbOn = t /\ ~kbR /\ ~(t = "r1" /\ sLost)))
+                                   /\ ~(~Refused /\ t = "r1" /\ sLost))
   /\ rDown => (kb /\ kbR /\ kbOn = "r1")
 \* r1's queue keeps a place for the release of each press its host has down, and for typing's blur (R1).
 RoomForReleases == qn + Kept <= Cap
@@ -603,8 +625,10 @@ FreeTakesPress == [][(Kind = "touch" /\ ~Queues /\ ~sLost) => ~sLost']_vars
 \* With the relay caught up and ft-screens' step done, the touch holds the key exactly while touched,
 \* not paused nor spent, in no VR game, with the laser on a panel, and on that panel (where it really is:
 \* a popup and its window are one panel).
+\* (With Refused, a press r1 turns away waits for room there: the touch holds it nowhere meanwhile.)
+Waiting == Refused /\ tOn = "none" /\ Wanted /\ ~PutGoes(laser, 0)
 TouchFollowsLaser ==
-  (Kind = "touch" /\ relayUp /\ relGame = game /\ seen = RelaySays /\ ~ENABLED TouchStep) =>
+  (Kind = "touch" /\ relayUp /\ relGame = game /\ seen = RelaySays /\ ~ENABLED TouchStep /\ ~Waiting) =>
     /\ (tOn # "none") = (phys /\ ~paused /\ ~game /\ ~spent /\ ~carrying /\ aim # "none")
     /\ (tOn # "none" => tOn = aim)
 \* In a VR game the touch holds nothing, once ft-screens' step is done, whatever the relay says.

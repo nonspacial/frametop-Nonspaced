@@ -91,7 +91,8 @@ static void touch_shift(int target) {
     if (target == FT_TOUCH_NONE) return;
     struct ft_touch_view v = {.panel = target == FT_TOUCH_DESKTOP ? 1 : target, .remote = target >= 0};
     ft_touch_heard(&g_touch, FT_TOUCH_A);
-    ft_touch_update(&g_touch, &v, false);
+    const ft_touch_decision d = ft_touch_now(&g_touch, &v);
+    ft_touch_apply(&g_touch, &d, false);
 }
 
 int main() {

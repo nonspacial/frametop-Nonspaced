@@ -138,17 +138,19 @@ vr::TrackedDeviceIndex_t BarHolder() {
     return kNone;
 }
 
-bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev) {
-    while (overlay != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->PollNextOverlayEvent(overlay, ev, sizeof *ev)) {
-        TouchTriggerDown(*ev);   // (a trigger's press anywhere: its last release is no longer move-all's)
-        if (CarryScroll(*ev)) continue;
-        if (BarClaims(*ev)) {    // (a carry's release, Y's move-all's too: used up here)
-            TouchTriggerUp(*ev);
-            continue;
-        }
-        if (TouchTriggerUp(*ev)) continue;   // (the release of a trigger move-all used up, wherever it lands)
+bool UsedFirst(const vr::VREvent_t &ev) {
+    TouchTriggerDown(ev);   // (a trigger's press anywhere: its last release is no longer move-all's)
+    if (CarryScroll(ev)) return true;
+    if (BarClaims(ev)) {    // (a carry's release, Y's move-all's too: used up here)
+        TouchTriggerUp(ev);
         return true;
     }
+    return TouchTriggerUp(ev);   // (the release of a trigger move-all used up, wherever it lands)
+}
+
+bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev) {
+    while (overlay != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->PollNextOverlayEvent(overlay, ev, sizeof *ev))
+        if (!UsedFirst(*ev)) return true;
     return false;
 }
 

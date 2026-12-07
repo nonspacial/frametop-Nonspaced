@@ -595,6 +595,9 @@ bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and
 // neither comes back; a press by a laser whose bar press is still on means its release was lost.
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
+// ...what PollOverlay does with each event first: true if it used it up (ft_vr_poll's panels drain their
+// overlays themselves, to take their events in the order they happened: touchmods.h's ft_laser_order).
+bool UsedFirst(const vr::VREvent_t &ev);
 
 // ---------------------------------------------------------------- vrbarmenu.cpp's
 

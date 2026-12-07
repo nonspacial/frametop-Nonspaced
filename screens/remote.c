@@ -239,6 +239,17 @@ static bool put(struct remote *r, const char *msg, int n, unsigned keep) {
 // shared clipboard there (a typing key's: `focus`) keeps a place for the blur that brings it back too.
 // True if it went or waits.
 enum say_is { FT_SAY_PRESS, FT_SAY_RELEASE, FT_SAY_OTHER };
+// The places a press of `id` keeps besides its own: its release's, the blur's if it brings typing's focus
+// there (`focus`), and Left Alt's F24 guard's two.
+static unsigned press_focus(const struct remote *r, bool focus) { return focus && down_at(r, FT_REMOTE_FOCUS) < 0; }
+static unsigned press_guard(const struct remote *r, uint32_t id) { return id == KEY_LEFTALT ? 2 - guards(r) : 0; }
+static unsigned press_keeps(const struct remote *r, uint32_t id, bool focus) { return 1 + press_focus(r, focus) + press_guard(r, id); }
+// A press of `id` finds room now (put's test; one whose send then meets a full socket with every place
+// kept is still turned away).
+static bool press_fits(const struct remote *r, uint32_t id, bool focus) {
+    const unsigned keep = press_keeps(r, id, focus);
+    return r->fd >= 0 && (room(r) >= keep + 1 || (!r->queued && room(r) >= keep));
+}
 static bool ordered(struct remote *r, enum say_is is, uint32_t id, bool focus, const char *msg, int n) {
     if (r->fd < 0 || n <= 0 || n >= FT_REMOTE_QUEUED) return false;
     const int at = down_at(r, id);
@@ -250,9 +261,9 @@ static bool ordered(struct remote *r, enum say_is is, uint32_t id, bool focus, c
         forget_down(r, (unsigned)at);
         if (id == KEY_LEFTALT) unguard(r);
     }
-    focus = focus && is == FT_SAY_PRESS && down_at(r, FT_REMOTE_FOCUS) < 0;
-    const unsigned guard = is == FT_SAY_PRESS && id == KEY_LEFTALT ? 2 - guards(r) : 0;
-    if (!put(r, msg, n, (is == FT_SAY_PRESS) + focus + guard)) {
+    const unsigned guard = is == FT_SAY_PRESS ? press_guard(r, id) : 0;
+    focus = is == FT_SAY_PRESS && press_focus(r, focus);
+    if (!put(r, msg, n, is == FT_SAY_PRESS ? press_keeps(r, id, focus) : 0)) {
         wlr_log(WLR_ERROR, "remote %d: its socket has had no room for %u messages, \"%s\" dropped", r->index + 1, r->queued, msg);
         return false;
     }
@@ -261,14 +272,14 @@ static bool ordered(struct remote *r, enum say_is is, uint32_t id, bool focus, c
     for (unsigned g = 0; g < guard; ++g) r->down[r->n_down++] = FT_REMOTE_GUARD;
     return true;
 }
-static void say_ordered(struct remote *r, enum say_is is, uint32_t id, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
-static void say_ordered(struct remote *r, enum say_is is, uint32_t id, const char *fmt, ...) {
+static bool say_ordered(struct remote *r, enum say_is is, uint32_t id, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static bool say_ordered(struct remote *r, enum say_is is, uint32_t id, const char *fmt, ...) {
     char msg[FT_REMOTE_QUEUED];
     va_list a;
     va_start(a, fmt);
     const int n = vsnprintf(msg, sizeof msg, fmt, a);
     va_end(a);
-    ordered(r, is, id, false, msg, n);
+    return ordered(r, is, id, false, msg, n);
 }
 
 // Drops the ring's imports and closes its buffers (a new ring came, or the screen went).
@@ -545,12 +556,12 @@ static struct remote *input_to(int index) {
     return r && r->ready ? r : NULL;
 }
 
-void ft_remote_event(const struct ft_event *e) {
+int ft_remote_event(const struct ft_event *e) {
     struct remote *r = find(e->screen);
-    if (!r) return;
+    if (!r) return -1;
     if (e->type == FT_LEAVE) {
         if (g_pointer_on == r->index) pointer_on(-1);
-        return;
+        return -1;
     }
     if (e->type == FT_MOTION || e->type == FT_BUTTON || e->type == FT_SCROLL) pointer_on(r->index);
     // A button's release goes through the stream its press went down on, whether or not the one under the
@@ -570,27 +581,28 @@ void ft_remote_event(const struct ft_event *e) {
     const bool inside = e->x >= 0 && e->y >= 0 && e->x < w && e->y < h;
     if (e->type == FT_BUTTON && !e->pressed && by != r) {
         if (r->ready && inside) say(r, "move %.1f %.1f", e->x, e->y);
-        if (by) say_ordered(by, FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button, "button %u 0", e->button);
+        const bool went = by && say_ordered(by, FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button, "button %u 0", e->button);
         wlr_log(WLR_INFO, "remote %d: button %u up at %.0f,%.0f (through the stream it went down on, %s)", r->index + 1,
                 e->button, e->x, e->y, by ? "remote" : "gone");
-        return;
+        return went ? by->index : -1;
     }
-    if (!r->ready) return;   // (its connection isn't up: nothing reaches its host)
+    if (!r->ready) return -1;   // (its connection isn't up: nothing reaches its host)
     switch (e->type) {
         case FT_MOTION:
             say(r, "move %.1f %.1f", e->x, e->y);
-            break;
-        case FT_BUTTON:
+            return -1;
+        case FT_BUTTON: {
             if (inside) say_ordered(r, FT_SAY_OTHER, 0, "move %.1f %.1f", e->x, e->y);
-            say_ordered(r, e->pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button, "button %u %d", e->button,
-                        e->pressed ? 1 : 0);
-            wlr_log(WLR_INFO, "remote %d: button %u %s at %.0f,%.0f", r->index + 1, e->button, e->pressed ? "down" : "up", e->x, e->y);
-            break;
+            const bool went = say_ordered(r, e->pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button,
+                                          "button %u %d", e->button, e->pressed ? 1 : 0);
+            wlr_log(WLR_INFO, "remote %d: button %u %s at %.0f,%.0f%s", r->index + 1, e->button, e->pressed ? "down" : "up", e->x,
+                    e->y, went ? "" : " (went nowhere)");
+            return went ? r->index : -1;
+        }
         case FT_SCROLL:
-            say(r, "scroll %.3f %.3f", e->dx, e->dy);
-            break;
+            return say(r, "scroll %.3f %.3f", e->dx, e->dy) ? r->index : -1;
         default:
-            break;
+            return -1;
     }
 }
 
@@ -599,20 +611,27 @@ static struct remote *key_to(int index, bool pressed) { return pressed ? input_t
 
 // A typing key's press brings the shared clipboard there, as "focus" does (ft-stream's g_clip.Focus): it
 // keeps a place for the blur that brings it back too. A touch's key and someone else's don't.
-void ft_remote_key(int index, uint32_t code, bool pressed) {
+bool ft_remote_key(int index, uint32_t code, bool pressed) {
     struct remote *r = key_to(index, pressed);
-    if (!r) return;
+    if (!r) return false;
     char msg[32];
-    ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, true, msg, snprintf(msg, sizeof msg, "key %u %d", code, pressed ? 1 : 0));
+    return ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, true, msg,
+                   snprintf(msg, sizeof msg, "key %u %d", code, pressed ? 1 : 0));
 }
 
-// A lone Alt's F24 guard takes the places its Alt's press kept for it (its press's and its release's).
-void ft_remote_touch_key(int index, uint32_t code, bool pressed) {
+// A lone Alt's F24 guard takes the places its Alt's press kept for it (its press's and its release's). A
+// modifier's press that finds no room is turned away quietly: the touch presses it again each step until
+// there is (compositor.c's touch_step), and that's no error each tick.
+bool ft_remote_touch_key(int index, uint32_t code, bool pressed) {
     struct remote *r = key_to(index, pressed);
-    if (!r) return;
+    if (!r) return false;
+    if (pressed && code != KEY_F24 && !press_fits(r, code, false)) {
+        wlr_log(WLR_DEBUG, "remote %d: no room for the touch's key %u yet", r->index + 1, code);
+        return false;
+    }
     if (code == KEY_F24 && pressed)
         for (int k = 0, g; k < 2 && (g = down_at(r, FT_REMOTE_GUARD)) >= 0; ++k) forget_down(r, (unsigned)g);
-    say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "key %u %d touch", code, pressed ? 1 : 0);
+    return say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "key %u %d touch", code, pressed ? 1 : 0);
 }
 
 // Typing's focus keeps one place, for its blur, from the first "focus" until the blur. A click after that

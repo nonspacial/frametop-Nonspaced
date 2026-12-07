@@ -35,8 +35,8 @@ Keys make() {
 
 int main() {
     table[KEY_A] = 0x41, table[KEY_LEFTALT] = 0xA4, table[KEY_LEFTSHIFT] = 0xA0, table[KEY_LEFTMETA] = 0x5B;
-    table[KEY_RIGHTSHIFT] = 0xA1, table[KEY_LEFTCTRL] = 0xA2, table[KEY_RIGHTCTRL] = 0xA3;
-    constexpr unsigned VK_F13 = 0x7C, VK_F23 = 0x86, VK_F24 = 0x87, VK_ALT = 0xA4, VK_WIN = 0x5B;
+    table[KEY_RIGHTSHIFT] = 0xA1, table[KEY_LEFTCTRL] = 0xA2, table[KEY_RIGHTCTRL] = 0xA3, table[KEY_LEFT] = 0x25;
+    constexpr unsigned VK_LEFT = 0x25, VK_F13 = 0x7C, VK_F23 = 0x86, VK_F24 = 0x87, VK_ALT = 0xA4, VK_WIN = 0x5B;
 
     // Past the table's end: F13 to F24, Windows' VK_F13..VK_F24; nothing else.
     assert(Vk(KEY_F13, table, KEY_COMPOSE + 1) == VK_F13 && Vk(KEY_F23, table, KEY_COMPOSE + 1) == VK_F23);
@@ -46,11 +46,27 @@ int main() {
     // A touched Alt let go alone: its F24 guard reaches the host before Alt's release (a bare Alt tap
     // would open the app's menu bar there).
     Keys k = make();
-    k.Send(KEY_LEFTALT, true);
+    k.Send(KEY_LEFTALT, true, true);
+    k.Send(KEY_F24, true, true);
+    k.Send(KEY_F24, false, true);
+    k.Send(KEY_LEFTALT, false, true);
+    assert((sent == std::vector<Sent>{{VK_ALT, true, kAlt}, {VK_F24, true, kAlt}, {VK_F24, false, kAlt}, {VK_ALT, false, 0}}));
+
+    // Win held, then Left: Meta goes with Left, nothing waits, and the relay's guard F24 before Meta's
+    // release ("key 194 1 guard", typed, not a touch's) goes nowhere: as Win+F24 it darkened the host's
+    // desktop (2026-11-01). A typed F24, or someone else's, goes nowhere either; Meta's release goes.
+    k = make();
+    k.Send(KEY_LEFTMETA, true);
+    k.Send(KEY_LEFT, true);
+    k.Send(KEY_LEFT, false);
     k.Send(KEY_F24, true);
     k.Send(KEY_F24, false);
-    k.Send(KEY_LEFTALT, false);
-    assert((sent == std::vector<Sent>{{VK_ALT, true, kAlt}, {VK_F24, true, kAlt}, {VK_F24, false, kAlt}, {VK_ALT, false, 0}}));
+    k.Send(KEY_LEFTMETA, false);
+    assert((sent == std::vector<Sent>{{VK_WIN, true, kMeta}, {VK_LEFT, true, kMeta}, {VK_LEFT, false, kMeta}, {VK_WIN, false, 0}}));
+    k = make();
+    k.Send(KEY_F24, true);
+    k.Send(KEY_F24, false);
+    assert(sent.empty());
 
     // A held-back Meta whose combination was Frametop's: F24 drops it, nothing reaches the host (Win+F24
     // darkened its desktop); Meta alone is a tap.
