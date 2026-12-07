@@ -40,6 +40,9 @@ you face (yaw only), like a recenter. It lives in ~/.config/frametop-layout.json
                 "hidden": true,                       ft-screens: hidden on its own, whatever the
                                                       visibility mode (ft-layout hide N)
                 "pos": [x, y, z], "face": [yaw, pitch], "roll": 0,   custom layout
+                "join": {"to": 2, "rel": "right", "point": "top"},   ft-screens: edge-snapped in VR
+                                                      to screen 2 (a remote display: its id),
+                                                      right of it at its top edge (ft_joins.py)
                 "rotation": "normal" | "left" | "right"}, ...],      gamescope only
    "panel_size": [w, h],              gamescope: last measured panel size
    "hosts": [{"name": "desk-pc", "address": "192.0.2.20", ft-screens: other machines' displays
@@ -165,6 +168,10 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      (ft-screens) the PC resized panel N's window: keep its size
   ft-layout screen-size N WxH METRES (ft-screens) desktop screen N's edge set its resolution:
                                      KWin's output gets it, and the layout keeps it and the width
+  ft-layout join N TO REL POINT [N none ...]
+                                     (ft-screens) panel N was let go joined to panel TO (edge
+                                     snapping): REL left|right|above|below of it, at its snap point
+                                     POINT; or N isn't joined any more. Kept in N's entry (ft_joins)
   ft-layout curve-radius N RADIUS    (ft-screens) panel N's bar menu set its curve radius (metres,
                                      0: automatic): kept for that screen or remote display
                                      (ft_curveradius)
@@ -272,7 +279,8 @@ PIXELS_PER_METRE = 800         # ft-screens: a new screen's default size in VR (
 # or leaves them up (visible).
 VISIBILITY = {"mode": "always", "wrist_angle": 60, "gesture_hand": "left", "gesture_angle": 20,
               "controllers": "outside_games", "in_games": "hide"}
-SPATIAL = ("pos", "face", "roll", "metres", "curve", "pin")  # what a named layout keeps of a screen
+SPATIAL = ("pos", "face", "roll", "metres", "curve", "pin", "join")  # what a named layout keeps of a screen
+# (its join: the panel it's edge-snapped to in VR and the snap point, ft_joins.py)
 # ... and of a desktop screen with ft-screens, its resolution too: an edge of it sets that live
 # (ft_screensize.py), so opening the profile has to bring it back with the width it goes with.
 # Its curve's radius set by hand too ("curve_radius"; 0, automatic, is kept as well, so a profile
@@ -808,6 +816,8 @@ def apply_screens(wait=0):
                 log(f"screen {i + 1}: {e}")  # that controller isn't on
     if count:
         send_hidden(sock, layout)
+        import ft_joins   # the joins the layout kept; a preset places the panels apart
+        ft_joins.send(sock, layout, count, layout.get("mode") == "custom")
     placed = place_remotes(sock, layout, count, eye, heading)
     if not count and placed:
         arranged_round(sock, eye, heading)  # (streams only: the remote displays are what's round it)
@@ -959,6 +969,8 @@ def capture_screens():
     layout["screens"] = screens + layout.get("screens", [])[len(screens):]
     layout["mode"] = "custom"
     capture_remotes(sock, layout, eye, heading)
+    import ft_joins   # (as ft-screens has them: the ones it said on each drop, and any it was told)
+    ft_joins.capture(sock, layout, screen_count(layout))
     save_layout(layout)
     save_anchor(eye, heading)  # (the preview's copy: where that is in the room now)
     return screens
@@ -1356,6 +1368,8 @@ def place_remotes(sock, layout, count, eye, heading, only=None):
         if only is None or d.get("id") in only:
             try:
                 place_remote(sock, n, d, t, eye, heading)
+                import ft_joins
+                ft_joins.send_remote(sock, layout, n, d, count)
                 placed += 1
             except RuntimeError as e:
                 log(f"remote display {d.get('id')}: {e}")
@@ -2232,12 +2246,15 @@ def arrangement(sizes, layout=None):
         sock = screens_socket()
         eye = tuple(map(float, sock.ask("head").split()[1:4]))
         gets = [parse_get(sock.ask(f"get {i + 1}")) for i in range(len(sizes))]
+        import ft_joins
+        joins = ft_joins.kde_joins(layout, ft_joins.live(sock), len(sizes))
     except (RuntimeError, ValueError, IndexError):
         return None
     monitors = [{"name": i, "size": sizes[i], "panel": g if g["hand"] == "none" else None,   # (pinned: none)
                  "hidden": bool(screen_entry(layout, i).get("hidden"))} for i, g in enumerate(gets)]
     screen_1 = 0   # the centre panel: the Frame's desktop has no primary monitor (GLOSSARY.md)
-    got = kde_layout.arrange(monitors, eye, screen_1)
+    # (screens joined in VR at the snap points they're snapped at there: ft-screens' joins, or the file's)
+    got = kde_layout.arrange_joined(monitors, eye, screen_1, joins)
     return kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
 
 
@@ -2534,6 +2551,9 @@ def main(argv):
         elif cmd == "screen-size":
             import ft_screensize   # (its own module: a desktop screen's edge set its resolution)
             ft_screensize.command(argv[2:])
+        elif cmd == "join":
+            import ft_joins   # (its own module: panels joined in VR, edgesnap.h)
+            ft_joins.command(argv[2:])
         elif cmd == "curve-radius":
             import ft_curveradius   # (its own module: a display's curve radius set in its bar's menu)
             ft_curveradius.command(argv[2:])

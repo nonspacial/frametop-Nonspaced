@@ -2037,6 +2037,7 @@ void EndDrag(Screen &s) {
     s.carryMode = 0;
     s.dockOn = -1;
     s.pinTarget = s.onWrist = kNone;
+    s.snapNow = s.kdeSpot = {};   // (its glow fades: UpdateSnapGlow)
     LightBar(s, false);
     ApplyAlpha(s);
     if (moved) FitCurve(s);
@@ -2133,7 +2134,10 @@ void FinishDrag(Screen &s, int index) {
     const bool moved = s.drag == Drag::Move, resized = s.drag == Drag::Resize, all = s.layoutHeld;
     const vr::TrackedDeviceIndex_t target = s.pinTarget;
     const int dockOn = s.dockOn;
+    const edgesnap::Join snapped = s.snapNow;
     EndDrag(s);
+    // a move by hand let go: joined where it snapped, or not joined (onto a wrist, the head or a screen: not)
+    if (moved && !all) SnapDropped(s, index, target == kNone && dockOn < 0 ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
     if (resized) FaceAfterResize(s, index);
     Mat p;
@@ -2507,6 +2511,10 @@ void UpdateToggleCarry(Screen &s) {
         for (int k = 0; k < 3; ++k) at[k] = eye[k] + dir[k] * t;
         p = ToggleCarryPose(s, at, head);
     }
+    // snapped to a neighbour's edge, but not while Alt turns it about its centre (the carry's ray, plane and
+    // turn stay the hand's: vredgesnap.cpp)
+    if (mode != 2) SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
+    else s.snapNow = s.kdeSpot = {};
     SetAbsolute(s, p);
     Mat d;
     if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, p);
@@ -2556,6 +2564,8 @@ void UpdateDrag(Screen &s, int index) {
             const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
             p = Mul(FacingPose(at, head), s.dragTurn);
         }
+        // snapped to a neighbour's edge (vredgesnap.cpp): dragRel stays the hand's, so it lets go 5 cm off it
+        SnapMove(s, index, IsHandController(s.dragDevice) || s.dragFacing ? edgesnap::Move::LaserDrag : edgesnap::Move::Mouse3D, &p);
         SetAbsolute(s, p);
         CheckWristAim(s, d, p);
         return;
@@ -5796,7 +5806,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
             ApplyCurve(s);
         }
-        SetAbsolute(s, c.pose);
+        Mat p = c.pose;   // (snapped to a neighbour's edge: the carry keeps its own pose, vredgesnap.cpp)
+        SnapMove(s, c.panel, edgesnap::Move::HandPinch, &p);
+        SetAbsolute(s, p);
     }
     UpdateSteamTouches(g_handInput.carries());
     const auto &hovered = g_handInput.hovered();
@@ -6027,6 +6039,8 @@ bool ft_vr_init(void) {
     num("GRAB_BAR_PADDING_X", g_barPaddingX, 0, barhit::kMaxPaddingCm);
     num("GRAB_BAR_PADDING_Y", g_barPaddingY, 0, barhit::kMaxPaddingCm);
     g_barInside = handcut::Setting("GRAB_BAR_INSIDE", "0") == "1";
+    if (const auto glow = handcut::Setting("SNAP_GLOW_COLOR", ""); !glow.empty() && !SetSnapGlowColor(glow.c_str()))
+        std::fprintf(stderr, "frametop.conf: SNAP_GLOW_COLOR must be #RRGGBB; using cyan\n");
     g_barPreview.enabled = handcut::Setting("GRAB_BAR_PREVIEW", "0") == "1";
     g_barPreview.always = handcut::Setting("GRAB_BAR_PREVIEW_ALWAYS", "0") == "1";
     g_barPreview.haptics = handcut::Setting("GRAB_BAR_HAPTICS", "1") == "1";
@@ -7188,6 +7202,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateControls();
     UpdateGuides();
     UpdateCarryGlow();
+    UpdateSnapGlow();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();
@@ -7254,6 +7269,10 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
             }
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
+        }
+        if (!std::strcmp(key, "SNAP_GLOW_COLOR")) {   // the edge snaps' glow (vredgesnap.cpp)
+            if (!SetSnapGlowColor(word)) return (void)std::snprintf(reply, size, "error handsetting SNAP_GLOW_COLOR #RRGGBB");
+            return (void)std::snprintf(reply, size, "ok %s %s", key, word);
         }
         if (!std::strcmp(key, "RESIZE_BOTH")) {
             if (std::strcmp(word, "0") != 0 && std::strcmp(word, "1") != 0) return (void)std::snprintf(reply, size, "error handsetting RESIZE_BOTH 0|1");

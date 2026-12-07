@@ -168,6 +168,21 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         std::snprintf(reply, size, found ? "ok" : "error no such screen");
         return;
     }
+    case vrcmd::Join: {
+        // a panel's join (edgesnap.h): ft-layout gives back the ones the layout file kept
+        edgesnap::Join j;
+        if (parsed.to >= 0) {
+            j.to = parsed.to - 1;
+            if (!edgesnap::Parse(word, &j.rel) || !edgesnap::Parse(hand, &j.point) || !edgesnap::Fits(j.rel, j.point))
+                return (void)std::snprintf(reply, size, "error join <screen> <screen> left|right|above|below <snap point>, or none");
+        }
+        if (!SetJoin(n - 1, j)) return (void)std::snprintf(reply, size, "error no such screen, or joined to itself");
+        std::snprintf(reply, size, "ok");
+        return;
+    }
+    case vrcmd::Joins:
+        std::snprintf(reply, size, "%s", JoinsReply().c_str());
+        return;
     case vrcmd::Get: {
         Screen *s = Find(n);
         Mat m;
@@ -431,6 +446,11 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //                             device->screen transform (rows of a 3x4). The dashboard not seen yet
 //                             this run: "ok waiting for the dashboard to open" (it goes on when it does)
 //   unpin <screen|all>
+//   join <screen> <screen> left|right|above|below top|centre|bottom|left|right   joined to that one: beside
+//                             it at its top edge, centre or bottom edge, or above or below it at its left
+//                             edge, centre or right edge (edgesnap.h; it isn't moved). join <screen> none
+//   joins         -> "ok N:TO:REL:POINT ... glow N:TO:REL:POINT kde TO:REL:POINT"   each join; the snap a hand
+//                    has now and the KDE layout's snap point on the desktop screen under it ("-": none)
 //   get <screen>  -> "ok x y z  xx xy xz  yx yy yz  zx zy zz  width height curve pin
 //                     [12 numbers: device->screen, when pinned]"   (pin: none|left|right|head|dashboard)
 //   screens       -> "ok <count> <index>:<pixels w>x<h>:<metres> ..."

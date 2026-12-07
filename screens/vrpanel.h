@@ -9,6 +9,7 @@
 #include "battery.h"
 #include "dashanchor.h"
 #include "dashtiles.h"
+#include "edgesnap.h"
 #include "fillround.h"
 #include "gsforward.h"
 #include "handinput.h"
@@ -224,6 +225,10 @@ struct Screen {
     // (Ctrl held): it moves in carryPlane's plane; 2 (Alt held): it turns about its centre, at carryAt.
     bool toggleCarry = false;
     bool layoutHeld = false;      // Move All Windows is held from its menu: every panel goes with it (vrlayoutgrab.cpp)
+    // Edge snapping (edgesnap.h, vredgesnap.cpp): joined to a neighbour (the panel's index, its snap point),
+    // kept from the last time it was let go snapped (or told: `join`); and while a hand moves it, the snap
+    // it has now and the KDE layout's snap point on the panel under it (the glow's).
+    edgesnap::Join join, snapNow, kdeSpot;
     int carryMode = 0;
     double carryDist = 0, carryAt[3] = {};
     double carryEye[3] = {};      // the sphere's centre (no modifier): the eyes when the carry or this mode began
@@ -475,6 +480,17 @@ void SizeLockKnown(int i, const std::string &key);   // its key now: locked, if 
 void SizeLockGone(int i);
 bool SetSizeLock(int i, bool on, const char *by);   // false: no such panel
 void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, with nothing to aim at
+// vredgesnap.cpp: edge snapping (edgesnap.h). SnapMove, just before SetAbsolute on a hand's move: *p, where
+// the hand has the panel, snapped to a neighbour's edge within 5 cm (`how` that doesn't snap, or none near:
+// as it is). SnapDropped, on the drop (after EndDrag): the panel is joined at `snapped` (none: not joined),
+// placed on it again (its curve may have been fitted), and joins to it that no longer hold are broken; the
+// layout file keeps them (`ft-layout join`). UpdateSnapGlow, each tick: the snap point's short bars.
+void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p);
+void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped);
+void UpdateSnapGlow();
+bool SetJoin(int index, const edgesnap::Join &j);   // `join`: false, no such panel (or j's isn't)
+std::string JoinsReply();                           // `joins`
+bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();

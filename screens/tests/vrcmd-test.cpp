@@ -47,7 +47,8 @@ int main() {
         {"anchor focused toggle", Anchor}, {"stay 2 on", Stay}, {"tile left", Tile}, {"tiles", Tiles},
         {"tiles set 1 tile 0 0 0 1 1 1 0", Tiles}, {"floatapp 5 org.kde.dolphin", FloatApp},
         {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
-        {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock},
+        {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock}, {"join 2 1 right top", Join}, {"join 2 none", Join},
+        {"joins", Joins},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -177,6 +178,11 @@ int main() {
                                                        Parse("sizelock 3 off", t) == SizeLock && !std::strcmp(t.word, "off")); }
     check("sizelock: on or off is needed", V("sizelock 3") == Unknown && V("sizelock 3 maybe") == Unknown);
     check("groups: a hand-set curve and the size lock are panels'", GroupOf(CurveSet) == PanelGroup && GroupOf(SizeLock) == PanelGroup);
+    { Cmd t; check("join: panel, the one it's joined to, where and at which snap point",
+                   Parse("join 3 101 above left", t) == Join && t.n == 3 && t.to == 101 && !std::strcmp(t.word, "above") && !std::strcmp(t.hand, "left")); }
+    { Cmd t; check("join none: not joined", Parse("join 3 none", t) == Join && t.n == 3 && t.to == -1); }
+    check("join: a place and a point, or none", V("join 3") == Unknown && V("join 3 2 above") == Unknown && V("join 3 nothing") == Unknown);
+    check("groups: joins are panels'", GroupOf(Join) == PanelGroup && GroupOf(Joins) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 
     // Which handler runs each verb (ft_vr_command's dispatch): every verb has one, Unknown none.

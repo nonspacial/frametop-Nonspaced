@@ -33,7 +33,7 @@ the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout
 - A monitor whose panel is hidden, or that has no panel, is off, and the rest close up. With the
   centre panel hidden, the shown panel nearest the centre point takes its place, as the primary.
 
-A snap point given for a panel (`snap`: "top", "centre" or "bottom" beside its neighbour in the
+A snap point given for a panel (`snaps`: "top", "centre" or "bottom" beside its neighbour in the
 centre row, "left", "centre" or "right" for the row above or below one, given for the panel of it
 nearest the centre panel) is taken instead of the nearest.
 
@@ -337,6 +337,32 @@ def arrange(monitors, eye, centre, snaps=None):
     y0 = min(r[1] for r in rects.values())
     return {"positions": {n: (r[0] - x0, r[1] - y0) for n, r in rects.items()}, "off": off,
             "primary": first["name"], "snaps": out}
+
+
+def given_snaps(placed, joins):
+    """The snap points to give arrange() for panels joined in VR (edge snapping, ft_joins.py), so
+    KDE's snap point between two joined panels is the one they're snapped at. `joins`: {name: (the
+    name it's joined to, "left" | "right" | "above" | "below", snap point)}; `placed`: a first
+    arrange()'s "snaps". A snap point lines the two panels up the same way whichever one it's
+    given for (top edges level, say), so it goes to whichever of the two the rule places on the
+    other, beside it for a join beside, above or below for one above or below. Joins the rule
+    doesn't keep (it put the panel on a third one) give nothing."""
+    out = {}
+    for a, (b, rel, point) in joins.items():
+        kinds = ("beside",) if rel in ("left", "right") else ("above", "below")
+        for x, y in ((a, b), (b, a)):
+            got = placed.get(x)
+            if got and got[1] == y and got[0] in kinds and point in (BESIDE if got[0] == "beside" else OVER):
+                out[x] = point
+                break
+    return out
+
+
+def arrange_joined(monitors, eye, centre, joins):
+    """arrange(), the panels joined in VR at the snap points they're snapped at there (given_snaps)."""
+    got = arrange(monitors, eye, centre)
+    snaps = given_snaps(got["snaps"], joins or {})
+    return arrange(monitors, eye, centre, snaps) if snaps else got
 
 
 def parked(positions, sizes, names):
