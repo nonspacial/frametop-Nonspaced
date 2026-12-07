@@ -2,7 +2,8 @@
 // #5 point 9; joinslide.h's HideSlide has the rule). `conceal N slide` and `reveal N slide`, the user's own
 // hide and show (ft-layout hide and show, Frametop Settings), run it once the panel is hidden or shown
 // (vrcommand.cpp); a profile's or desktopless mode's conceal and reveal slide nothing, as they place the
-// panels themselves.
+// panels themselves. A panel shown before its picture is up (a PC monitor's, its stream queued again)
+// opens its row once it is (slidewait.h, UpdateHiddenSlides: Sol, #23 S1).
 //   Every panel hidden on its own is a ghost of no width where it was last shown: the panels past it slide
 // in toward the centre panel (CentrePanelsFor, vrjoins.cpp: a PC's display panel's is its PC's primary
 // monitor's panel, else Screen 1), and the centre panel hidden, both sides close in by half its width, its

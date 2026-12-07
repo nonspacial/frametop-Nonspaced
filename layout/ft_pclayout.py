@@ -8,7 +8,7 @@ answers GET /api/frametop/monitors). The result goes to the PC on POST /api/fram
 the token Frametop already has for its monitors:
 
   {"real_monitors": BOOL, "monitors": {ID: {"x", "y"}}, "virtual": {CLIENT: {"x", "y"}},
-   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}}
+   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}, "primary": ID|CLIENT}
 
 final places in one frame, anchored on a real monitor ("anchor": its id and its place in the frame:
 with the switch on the centre panel's monitor, the PC's primary; off, the desk's primary at its
