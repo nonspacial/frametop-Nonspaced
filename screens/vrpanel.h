@@ -544,6 +544,7 @@ void KeepJoins(const std::vector<int> &changed);
 struct SwapDrop {
     int with = -1;      // the panel to swap with (-1: none armed)
     Mat from{};         // where the dropped panel was when the hand took it
+    double fromCurve = 0;   // ...and its curve then (EndDrag has refitted it by the drop)
 };
 bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw);
 int SwapArmed(int index);

@@ -78,18 +78,21 @@ inline int Armed(const Hover &h, int64_t now) { return h.armed && h.target >= 0 
 
 // One hand's move of one panel, as the hover tracks it: the drag's generation (each drag's its own: a new
 // drag, or a panel made again at the same index, never takes an old one's), where the panel was when the
-// hand took it, and what it's over.
+// hand took it and its curve then (the drop refits it before a swap reads it: Sol, #22 round 3), and what
+// it's over.
 template <class M>
 struct Held {
     uint64_t gen = 0;
     M from{};
+    double fromCurve = 0;
     Hover hover;
 };
-// Panel `index`'s entry in `drags` for its drag `gen`: the one kept, or a new one from `now` (where it is).
+// Panel `index`'s entry in `drags` for its drag `gen`: the one kept, or a new one from `now` (where it is)
+// at `curve` (its curve now).
 template <class M>
-Held<M> &Track(std::map<int, Held<M>> &drags, int index, uint64_t gen, const M &now) {
+Held<M> &Track(std::map<int, Held<M>> &drags, int index, uint64_t gen, const M &now, double curve) {
     auto it = drags.find(index);
-    if (it == drags.end() || it->second.gen != gen) it = drags.insert_or_assign(index, Held<M>{gen, now, {}}).first;
+    if (it == drags.end() || it->second.gen != gen) it = drags.insert_or_assign(index, Held<M>{gen, now, curve, {}}).first;
     return it->second;
 }
 

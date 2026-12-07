@@ -38,7 +38,7 @@ std::map<int, panelswap::Held<Mat>> g_drags;
 bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw) {
     Mat p;   // (this drag's first move: SetAbsolute hasn't moved it yet)
     if (s.drag != Drag::Move || !ScreenPose(s, &p)) return false;   // (a let-go's settle: SnapSettle, after the drop)
-    panelswap::Hover &h = panelswap::Track(g_drags, index, s.dragGen, p).hover;
+    panelswap::Hover &h = panelswap::Track(g_drags, index, s.dragGen, p, s.curve).hover;
     // not in carry-all: the panels follow the head, so where this one began is stale (review, #21)
     int over = -1;
     double head[3];
@@ -65,7 +65,7 @@ SwapDrop SwapTake(int index) {
     SwapDrop d;
     const auto it = g_drags.find(index);
     if (it == g_drags.end()) return d;
-    d.with = panelswap::Armed(it->second.hover, NowMs()), d.from = it->second.from;
+    d.with = panelswap::Armed(it->second.hover, NowMs()), d.from = it->second.from, d.fromCurve = it->second.fromCurve;
     g_drags.erase(it);
     return d;
 }
@@ -101,8 +101,9 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     panels.push_back(a);
     double centreAt[3];
     const int centre = CentrePanelAt(eye, centreAt);
-    // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 round 2)
-    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye, {{index, s.curve}, {d.with, bt->second.curve}});
+    // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 rounds 2 and 3;
+    // the dragged one's own was refitted by EndDrag already, so its curve where its drag began)
+    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye, {{index, d.fromCurve}, {d.with, bt->second.curve}});
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {

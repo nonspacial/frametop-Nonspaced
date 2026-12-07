@@ -248,7 +248,7 @@ static void equalSizes() {
 static void turned() {
     std::map<int, Held<M>> drags;
     const P a = Facing(1, 0, 2, 0, 1.6, 0.9);
-    Held<M> &h = Track(drags, 1, 3, a.pose);
+    Held<M> &h = Track(drags, 1, 3, a.pose, a.curve);
     for (int64_t t = 0; t <= 400; t += 100) Step(h.hover, 2, t);
     Restart(h.hover);
     check("a turn begun: not armed, the start kept", Armed(h.hover, 400) == -1 && SamePose(h.from, a.pose));
@@ -261,10 +261,10 @@ static void turned() {
 static void tracked() {
     std::map<int, Held<M>> drags;
     const P a = Facing(1, 0, 2, 0, 1.6, 0.9), there = Facing(1, 60, 2, 0, 1.6, 0.9);
-    Held<M> &first = Track(drags, 1, 7, a.pose);
+    Held<M> &first = Track(drags, 1, 7, a.pose, a.curve);
     for (int64_t t = 0; t <= 600; t += 100) Step(first.hover, 2, t);
-    check("a drag's start, kept through it", SamePose(Track(drags, 1, 7, there.pose).from, a.pose) && Armed(drags.at(1).hover, 600) == 2);
-    const Held<M> &next = Track(drags, 1, 8, there.pose);
+    check("a drag's start, kept through it", SamePose(Track(drags, 1, 7, there.pose, there.curve).from, a.pose) && Armed(drags.at(1).hover, 600) == 2);
+    const Held<M> &next = Track(drags, 1, 8, there.pose, there.curve);
     check("the next drag of that index: from where it is now, nothing armed", SamePose(next.from, there.pose) && next.gen == 8 &&
                                                                                     Armed(next.hover, 600) == -1);
     check("...one entry per panel", drags.size() == 1);
@@ -361,6 +361,36 @@ static void refitted() {
     check("...tilted as U1 was, its turn measured with U1's curve as it was", std::fabs(TurnDeg(bOn, c, JoinAfter(r, 4)) - turn1) < 0.5);
 }
 
+// The other way round (Sol, #22 round 3): the tilted, automatically curved panel is the one dragged. Its
+// drop refits it (EndDrag's FitCurve, 2.0 to 2.6 m for where it was let go) before the swap reads it, so the
+// curve it had where its drag began is kept with its pose there (Held::fromCurve), and its turn is measured
+// on those: B, taking its place on C, is tilted 30 degrees as it was.
+static void refittedDragged() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9, 2.0);
+    const P u1 = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675, 2.0), c, Rel::Above, Point::Centre);
+    const P b = Facing(4, 60, 2.6, 0, 1.0, 0.5625, 2.6);
+    const std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Centre}}};
+    const tiltrow::Plan<M> plan = tiltrow::Make(std::vector<P>{c, u1}, joins, 1, 2, kHead);
+    const P t1 = With(u1, tiltrow::Poses(plan, tiltrow::Toward(tiltrow::Side::Above, 30)).at(2));
+    const double turn1 = TurnDeg(t1, c, joins.at(2));
+    // the drag: begun where t1 is at 2.0 m, moved over B, let go and refitted to 2.6 m
+    std::map<int, Held<M>> drags;
+    Track(drags, 2, 5, t1.pose, t1.curve);
+    Track(drags, 2, 5, b.pose, 2.6);   // (a later move of the same drag: its start kept)
+    const Held<M> &held = drags.at(2);
+    check("a drag's start keeps its curve then", SamePose(held.from, t1.pose) && std::fabs(held.fromCurve - 2.0) < 1e-9);
+    double at[3];
+    CentreAt(c, at);
+    P go1 = t1, goB = b;   // (each at the curve it's refitted to where it goes)
+    go1.pose = held.from, go1.curve = 2.6, goB.curve = 2.0;
+    const Swapped<M> r = Swap(std::vector<P>{c, go1, goB}, joins, 2, 4, 1, at, kHead, {{2, held.fromCurve}, {4, b.curve}});
+    const P bOn = With(goB, PoseAfter(r, goB));
+    check("the tilted one dragged onto B: B on C where it was, joined", JoinAfter(r, 4) == (Join{1, Rel::Above, Point::Centre}) &&
+                                                                            edgesnap::Holds(bOn, c, JoinAfter(r, 4), kHead));
+    check("...tilted 30 degrees as it was, measured with its curve where its drag began",
+          std::fabs(std::fabs(turn1) - 30) < 0.5 && std::fabs(TurnDeg(bOn, c, JoinAfter(r, 4)) - turn1) < 0.5);
+}
+
 int main() {
     over();
     arming();
@@ -375,6 +405,7 @@ int main() {
     revealed();
     tiltedRow();
     refitted();
+    refittedDragged();
     face();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
