@@ -622,18 +622,33 @@ Mat g_levelHead{};
 bool g_levelOk = false;
 float g_vsyncToPhotons = -1;
 
+// Seconds from now to when the next frame shows: what SteamVR predicts device-pinned overlays for.
+float PredictAhead() {
+    if (g_vsyncToPhotons < 0)
+        g_vsyncToPhotons = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                                         vr::Prop_SecondsFromVsyncToPhotons_Float);
+    double since = 0, hz = 90;
+    ft_vr_vsync(&since, &hz);
+    return float(std::clamp(1 / hz - since + g_vsyncToPhotons, 0.0, 0.05));
+}
+
+// Device `dev`'s pose predicted for when the next frame shows (PredictAhead), as SteamVR draws it then.
+bool PredictedPose(vr::TrackedDeviceIndex_t dev, Mat *out) {
+    if (dev >= vr::k_unMaxTrackedDeviceCount) return false;
+    vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, PredictAhead(), poses, dev + 1);
+    if (!poses[dev].bPoseIsValid) return false;
+    *out = poses[dev].mDeviceToAbsoluteTracking;
+    return true;
+}
+
 // A floor pin's frame this tick (levelpin.h, for `mode`), from the head pose predicted for when the next
 // frame shows (a floor pin lags otherwise: SteamVR moves device-pinned overlays with its own prediction).
 bool FloorFrame(levelpin::Mode mode, Mat *out) {
     if (g_levelTick != g_tick) {
         g_levelTick = g_tick;
         g_levelOk = false;
-        if (g_vsyncToPhotons < 0)
-            g_vsyncToPhotons = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
-                                                                             vr::Prop_SecondsFromVsyncToPhotons_Float);
-        double since = 0, hz = 90;
-        ft_vr_vsync(&since, &hz);
-        const float ahead = float(std::clamp(1 / hz - since + g_vsyncToPhotons, 0.0, 0.05));
+        const float ahead = PredictAhead();
         vr::TrackedDevicePose_t hp;
         vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, ahead, &hp, 1);
         if (hp.bPoseIsValid) g_levelHead = hp.mDeviceToAbsoluteTracking, g_levelOk = true;
@@ -6243,6 +6258,7 @@ vr::TrackedDeviceIndex_t g_mouseDevice = kNone;  // the 3D mouse's device, from 
 // Set in ft_vr_poll from the panels' events (touch modifiers).
 int g_rightScreen = -1;
 vr::TrackedDeviceIndex_t g_rightDevice = kNone;
+static bool g_beamDue = false;   // a whole poll ran this tick: the touch beam may be drawn (ft_vr_draw_touch_beam)
 
 int ft_vr_right_laser_panel(void) {
     if (!g_vr || g_paused || g_rightScreen < 0) return -1;
@@ -7275,8 +7291,15 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateCatcher();
     PlaceTileBorder();   // (after everything that moves panels this tick)
     PlaceCentreGlow();
-    UpdateTouchBeam(ft_vr_right_laser_panel(), g_rightDevice);   // (after everything that moves panels too)
+    g_beamDue = true;   // (the touch beam: after the tick's touch decision, ft_vr_draw_touch_beam)
     SaveTileMemoryDue();
+}
+
+// The touch modifiers' tinted beam, after compositor.c's touch_step has decided this tick's colours for the
+// right laser's panel now: only after a whole poll (not a PIN-locked one, nor the first tick after it).
+void ft_vr_draw_touch_beam(void) {
+    if (!g_vr || !std::exchange(g_beamDue, false)) return;
+    UpdateTouchBeam(ft_vr_right_laser_panel(), g_rightDevice);
 }
 
 

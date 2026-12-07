@@ -87,6 +87,19 @@ M OnDevice(const M &device, const M &pose) {
     return posemath::Mul(posemath::Inverse(device), pose);
 }
 
+// The beam on `device` (OnDevice's pose) from one pose of it: its laser from the tip (`tipOffset`, in the
+// device's frame, pointing down -z) to `hit`, where that pose's laser meets the panel, facing `eye`. Give
+// it the pose predicted for when the frame shows, and the hit cast from that pose (vrbeam.cpp): SteamVR
+// draws the beam at that pose, so its end is on the panel even through a sweep.
+template <class M>
+Placed<M> OnLaser(const M &device, const M &tipOffset, const double hit[3], const double eye[3]) {
+    const M l = posemath::Mul(device, tipOffset);
+    const double tip[3] = {l.m[0][3], l.m[1][3], l.m[2][3]};
+    Placed<M> p = Place<M>(tip, hit, eye);
+    if (p.ok) p.pose = OnDevice(device, p.pose);
+    return p;
+}
+
 // The texture: kTexW x kTexH RGBA, the colours (0xRRGGBB) in turn every kSegPx rows from the top (the
 // controller's end), opaque across but its outermost texel each side, which is half see-through so the
 // edge isn't a hard step. One colour: all of it that colour.

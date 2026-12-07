@@ -120,6 +120,50 @@ int main() {
         const double hit2[3] = {tip2[0] - l2.m[0][2] * d, tip2[1] - l2.m[1][2] * d, tip2[2] - l2.m[2][2] * d};
         check("...swept on, it starts at the tip and runs down its laser", same3(start, tip2) && same3(end, hit2));
     }
+    // Swept toward a panel that stays put: SteamVR draws the strip at the controller's predicted pose, so
+    // its length must be that pose's laser's to the panel, not the tick's (Sol #28 S1: a 1 degree sweep
+    // toward a panel 2 m away left it about 5 cm short). OnLaser places it from one pose, the predicted one.
+    {
+        // a flat panel 2 m ahead, turned 60 degrees: the laser meets it farther as it sweeps
+        const M panel = posemath::PanelPose<M>(0, 1.2, -2, 60, 0, 0);
+        double n[3], c[3];
+        posemath::Column(panel, 2, n);
+        for (int k = 0; k < 3; ++k) c[k] = panel.m[k][3];
+        auto meet = [&](const M &l, double hit[3]) {   // (ComputeOverlayIntersection, on a plane)
+            const double o[3] = {l.m[0][3], l.m[1][3], l.m[2][3]}, d[3] = {-l.m[0][2], -l.m[1][2], -l.m[2][2]};
+            const double oc[3] = {c[0] - o[0], c[1] - o[1], c[2] - o[2]};
+            const double t = posemath::Dot3(oc, n) / posemath::Dot3(d, n);
+            for (int k = 0; k < 3; ++k) hit[k] = o[k] + d[k] * t;
+        };
+        auto onPanel = [&](const double q[3]) {
+            const double cq[3] = {q[0] - c[0], q[1] - c[1], q[2] - c[2]};
+            return std::fabs(posemath::Dot3(cq, n));
+        };
+        const M tipOffset = posemath::Mul(posemath::Translation<M>(0, -0.01, -0.05), posemath::PanelPose<M>(0, 0, 0, 0, -40, 0));
+        const M tick = posemath::PanelPose<M>(0.1, 1.0, -0.2, 0, 40, 0);   // (aims level: the tip's -40 down)
+        const M predicted = posemath::Mul(tick, posemath::PanelPose<M>(0, 0, 0, 1, 0, 0));   // a 1 degree sweep on
+        const double eye[3] = {0, 1.6, 0};
+        double hitTick[3], hitNow[3];
+        meet(posemath::Mul(tick, tipOffset), hitTick);
+        meet(posemath::Mul(predicted, tipOffset), hitNow);
+        const Placed<M> p = laserbeam::OnLaser(predicted, tipOffset, hitNow, eye);
+        double s[3], e[3];
+        Ends(p, s, e);
+        double sd[3], ed[3];   // where SteamVR draws them: on the predicted pose
+        for (int k = 0; k < 3; ++k) {
+            sd[k] = predicted.m[k][0] * s[0] + predicted.m[k][1] * s[1] + predicted.m[k][2] * s[2] + predicted.m[k][3];
+            ed[k] = predicted.m[k][0] * e[0] + predicted.m[k][1] * e[1] + predicted.m[k][2] * e[2] + predicted.m[k][3];
+        }
+        const M lNow = posemath::Mul(predicted, tipOffset);
+        const double tipNow[3] = {lNow.m[0][3], lNow.m[1][3], lNow.m[2][3]};
+        check("swept toward a still panel: drawn from its tip to the panel, from the predicted pose",
+              p.ok && same3(sd, tipNow) && same3(ed, hitNow) && onPanel(ed) < 1e-4);
+        // the tick's hit, kept on the predicted pose (the old way), falls short of the panel by centimetres
+        const Placed<M> stale = laserbeam::OnLaser(tick, tipOffset, hitTick, eye);
+        Ends(stale, s, e);
+        for (int k = 0; k < 3; ++k) ed[k] = predicted.m[k][0] * e[0] + predicted.m[k][1] * e[1] + predicted.m[k][2] * e[2] + predicted.m[k][3];
+        check("...where the tick's hit, carried by the predicted pose, would miss it by centimetres", onPanel(ed) > 0.01);
+    }
     // A hit at the tip: nothing to draw.
     {
         const double tip[3] = {0, 1, 0}, hit[3] = {0, 1, -0.005}, eye[3] = {0, 1.6, 0.2};

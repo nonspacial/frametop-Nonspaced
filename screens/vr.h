@@ -140,8 +140,11 @@ int ft_vr_right_laser_panel(void);
 void ft_vr_touch_key(uint32_t code, int value, int target);
 // The touch modifiers' tinted beam (vrbeam.cpp): its colours now (0xRRGGBB, in order from the controller;
 // n 0: none), touchmods.h's decision for the touch set and the right laser on `panel`, from compositor.c's
-// touch_step. Drawn from the next tick on, over SteamVR's laser while that is still on that panel.
+// touch_step. Drawn by ft_vr_draw_touch_beam, over SteamVR's laser while that is still on that panel.
 void ft_vr_touch_beam(const uint32_t *rgb, unsigned n, int panel);
+// Draw the beam, each tick after ft_vr_poll and the tick's touch_step, so its colours and panel are this
+// tick's. Nothing unless ft_vr_poll ran whole this tick.
+void ft_vr_draw_touch_beam(void);
 // A VR game runs (Frametop gives way to it, paused or not).
 bool ft_vr_game_running(void);
 // The 3D mouse carries a panel (carry_toggle): a modifier is its mode then, not the desktop's.

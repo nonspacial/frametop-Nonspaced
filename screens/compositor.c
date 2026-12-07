@@ -1020,6 +1020,7 @@ static int tick(int fd, uint32_t mask, void *data) {
     }
     ft_vr_poll(handle_vr_event, s);
     touch_step(s);
+    ft_vr_draw_touch_beam();   // (with this tick's touch decision)
     ft_remote_tick();
     ft_share_tick();
     if (s->relay_buttons.held && !relay_can_press(s))
