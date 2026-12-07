@@ -5,7 +5,8 @@
 // top, as a floating window's crop) so the segments stay put as the beam grows or shrinks. The texture
 // changes only with the colours, so a frame's cost is its pose, its bounds and the hit test. The overlay
 // rides on the controller (OnDevice), so SteamVR moves it with the controller's predicted pose, as it
-// does its own laser: only its length and its turn to the eyes come from the tick's (unpredicted) poses.
+// does its own laser. Its length comes from a hit test cast from that same predicted pose (OnLaser);
+// only its turn about its length to face the eyes uses the tick's (unpredicted) head pose.
 //   M is any type with a float m[3][4] (vr::HmdMatrix34_t in vrbeam.cpp). Header only, no OpenVR, so its
 // test runs anywhere (screens/tests/laserbeam-test.cpp).
 #pragma once
