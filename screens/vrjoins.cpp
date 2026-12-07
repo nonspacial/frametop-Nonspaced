@@ -1,0 +1,70 @@
+// What edge snapping's joins share between a swap (vrpanelswap.cpp) and a resize's slide
+// (vrresizeslide.cpp): where the head is, the panels they go by, the centre panel, and the joins either
+// left to judge because one end was hidden (joinslide.h's Placed::deferred), judged once both are shown.
+
+#include "vrpanel.h"
+#include "joinslide.h"
+
+#include <cstdio>
+#include <map>
+#include <vector>
+
+namespace ftvr {
+
+namespace {
+// Joins a swap re-pointed, or a resize's slide moved one end of, with the other end hidden: judged once
+// both are shown (JudgeDeferred, each tick while there are any).
+std::map<int, edgesnap::Join> g_deferred;
+}  // namespace
+
+bool HeadPoint(double out[3]) {
+    Mat head;
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
+    for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
+    return true;
+}
+
+std::vector<edgesnap::Panel<Mat>> FreePanels(int index) {
+    std::vector<edgesnap::Panel<Mat>> out;
+    for (const edgesnap::Panel<Mat> &p : SnapOthers(index)) {
+        const auto it = g_screens.find(p.id);
+        if (it != g_screens.end() && it->second.drag == Drag::None) out.push_back(p);
+    }
+    return out;
+}
+
+// Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or not; a PC's panels
+// too until ft-screens knows the PC's primary monitor (#19).
+int CentrePanelAt(const double eye[3], double out[3]) {
+    for (int k = 0; k < 3; ++k) out[k] = eye[k];
+    const auto c = g_screens.find(0);
+    Mat cp;
+    if (c != g_screens.end() && ScreenPose(c->second, &cp))
+        for (int k = 0; k < 3; ++k) out[k] = cp.m[k][3];
+    return c != g_screens.end() ? 0 : -1;
+}
+
+void JudgeLater(const std::map<int, edgesnap::Join> &deferred) {
+    for (const auto &[i, j] : deferred) g_deferred[i] = j;
+}
+
+// A panel shown again: the joins left to judge with it, judged now by the drop's rule (Holds), the ones
+// that don't hold broken and told to ft-layout once (Sol, #21 round 2).
+void JudgeDeferred() {
+    if (g_deferred.empty()) return;
+    const std::vector<int> broken = joinslide::Judge(FreePanels(-1), JoinsNow(), g_deferred);
+    bool desktop = false;
+    for (int i : broken) {
+        Screen &s = g_screens.at(i);
+        s.join = {};
+        desktop = desktop || s.Desktop();
+        std::printf("screen %d: shown again off where its join was: not joined\n", i + 1);
+    }
+    if (broken.empty()) return;
+    std::fflush(stdout), KeepJoins(broken);
+    // the arrangement after the swap or the slide may have run while this panel was hidden: KDE follows the
+    // broken join now, not at the next move (Sol, #21 round 3)
+    if (desktop) ArrangeDesktopSoon();
+}
+
+}  // namespace ftvr

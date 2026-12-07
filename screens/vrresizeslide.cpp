@@ -13,7 +13,7 @@
 // once it has rested a moment (ResizeWheeled). A size that settles later (a floating window's answer, a PC
 // window's picture at its new size, a desktop screen's stretch given up) is watched until then, and slides
 // again if it changed. ft-layout hears the changed joins once a tick (KeepJoins), and the KDE layout follows
-// (ArrangeDesktopSoon). The centre panel is Screen 1 for now, as a swap's (vrpanelswap.cpp, until #19).
+// (ArrangeDesktopSoon). The centre panel is Screen 1 for now, as a swap's (CentrePanelAt, vrjoins.cpp, until #19).
 
 #include "vrpanel.h"
 #include "joinslide.h"
@@ -40,28 +40,13 @@ struct Watch {
 };
 std::map<int, Watch> g_watch;
 
-bool HeadAt(double out[3]) {
-    Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
-    for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
-    return true;
-}
-// The panels a slide goes by: those a snap can go to that no hand has.
-std::vector<SnapPanel> InRoom() {
-    std::vector<SnapPanel> out;
-    for (const SnapPanel &p : SnapOthers(-1)) {
-        const auto it = g_screens.find(p.id);
-        if (it != g_screens.end() && it->second.drag == Drag::None) out.push_back(p);
-    }
-    return out;
-}
-// Joined to a panel in the room (one a hand has too: both of a grab between two are let go together).
-bool JoinedInRoom(int index) {
-    const std::vector<SnapPanel> room = SnapOthers(-1);
-    const auto in = [&](int id) { return std::any_of(room.begin(), room.end(), [&](const SnapPanel &p) { return p.id == id; }); };
-    if (!in(index)) return false;
+// Shown and joined to a panel that is (one a hand has too: both of a grab between two are let go together).
+bool JoinedToShown(int index) {
+    const std::vector<SnapPanel> shown = SnapOthers(-1);
+    const std::map<int, size_t> at = joinslide::IndexOf(shown);
+    if (!at.count(index)) return false;
     for (const auto &[owner, j] : JoinsNow())
-        if ((owner == index && in(j.to)) || (j.to == index && in(owner))) return true;
+        if ((owner == index && at.count(j.to)) || (j.to == index && at.count(owner))) return true;
     return false;
 }
 
@@ -69,9 +54,9 @@ bool JoinedInRoom(int index) {
 void Slide(int index, std::vector<int> *changed, bool *desktop) {
     const auto it = g_screens.find(index);
     double eye[3], centreAt[3];
-    if (it == g_screens.end() || it->second.drag != Drag::None || !HeadAt(eye)) return;
+    if (it == g_screens.end() || it->second.drag != Drag::None || !HeadPoint(eye)) return;
     const int centre = CentrePanelAt(eye, centreAt);
-    const auto r = joinslide::Resized(InRoom(), JoinsNow(), index, centre, centreAt, eye);
+    const auto r = joinslide::Resized(FreePanels(-1), JoinsNow(), index, centre, centreAt, eye);
     if (!r.ok) return;
     for (int i : r.changed) {
         const auto o = g_screens.find(i);
@@ -79,7 +64,7 @@ void Slide(int index, std::vector<int> *changed, bool *desktop) {
         const auto j = r.joins.find(i);
         o->second.join = j == r.joins.end() ? edgesnap::Join{} : j->second;
         if (!o->second.join.on()) std::printf("screen %d: not joined (screen %d resized%s)\n", i + 1, index + 1,
-                                              std::count(r.stayed.begin(), r.stayed.end(), i) ? ": no room in its row to ride along" : "");
+                                              joinslide::Has(r.stayed, i) ? ": no room in its row to ride along" : "");
         changed->push_back(i);
     }
     for (const auto &[i, pose] : r.poses) {
@@ -98,14 +83,14 @@ void Slide(int index, std::vector<int> *changed, bool *desktop) {
 }  // namespace
 
 bool ResizeLetGo(Screen &s, int index) {
-    if (!JoinedInRoom(index)) return false;
+    if (!JoinedToShown(index)) return false;
     const int64_t now = NowMs();
     g_watch[index] = {s.metres, s.heightMetres(), now, now, now};   // (the next tick: its drag's over everywhere then)
     return true;
 }
 
 void ResizeWheeled(Screen &s, int index) {
-    if (!g_watch.count(index) && !JoinedInRoom(index)) return;
+    if (!g_watch.count(index) && !JoinedToShown(index)) return;
     const int64_t now = NowMs();
     g_watch[index] = {s.metres, s.heightMetres(), now + kQuietMs, now, now};
 }

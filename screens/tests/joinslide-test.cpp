@@ -68,10 +68,8 @@ static double CornerGap(const P &a, double au, double av, const P &b, double bu,
     edgesnap::At(a, au, av, x), edgesnap::At(b, bu, bv, y);
     return std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
 }
-static bool Has(const std::vector<int> &v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); }
-static double CentreOf(const P &p, double out[3]) {
+static void CentreOf(const P &p, double out[3]) {
     for (int i = 0; i < 3; ++i) out[i] = p.pose.m[i][3];
-    return 0;
 }
 
 // A row: LL - L - C - A - D, the centre panel C (1.6 m), A (1.6 m) right of it, D (1.2 m) right of A,
@@ -215,6 +213,31 @@ static void stacked() {
     room.back() = With(Facing(9, 0, 2, 0, 0.6, 0.3), over.pose);
     const R o = Resized(room, joins, 2, 1, at, kHead);
     check("a panel it already overlapped doesn't hold it back", o.poses.count(6) && o.stayed.empty());
+
+    // a small panel 6 m out, lined up behind where U goes (review, #22): it only lines up, so there's room
+    {
+        // on the line from the head through U's right part where it rides to (0.4 m right of its centre)
+        const P u2 = After(r, u);
+        double pt[3];
+        edgesnap::At(u2, 0.4, 0, pt);
+        const double d[3] = {pt[0] - kHead[0], pt[1] - kHead[1], pt[2] - kHead[2]}, flat = std::hypot(d[0], d[2]);
+        const double yaw = std::atan2(-d[0], -d[2]) * 180 / M_PI, up = d[1] * 6 / flat;
+        const P far = Facing(9, yaw, 6, up, 0.4, 0.225);
+        check("...the probe is seen over where U rides to, and not over where it was",
+              Overlap(u2, far, kHead) && !Overlap(u, far, kHead));
+        room.back() = far;
+        const R b = Resized(room, joins, 2, 1, at, kHead);
+        check("a panel far behind the row above only lines up with it: U rides along, joined", b.poses.count(6) && Holding(b, u, w.d) &&
+                                                                                                  b.stayed.empty() && b.changed.empty());
+    }
+
+    // the row below with no room: X touching W on the right; W stays and its join to D breaks; U rides along
+    const P x = JoinedTo(Facing(9, -110, 2, -0.8, 1.0, 0.5625), wb, Rel::Right, Point::Centre);
+    room.back() = x;
+    const R y = Resized(room, joins, 2, 1, at, kHead);
+    check("no room in the row below: W stays", !y.poses.count(8) && Has(y.stayed, 8) && !y.poses.count(9));
+    check("...its join to D breaks", !JoinAfter(y, 8).on() && Has(y.changed, 8));
+    check("...the row above, with room, still rides along", y.poses.count(6) && Holding(y, u, w.d));
 }
 
 // The panel resized in a row above: its own rows always go, room or not.
@@ -290,6 +313,13 @@ static void overlap() {
     check("a centimetre in: still touching", !Overlap(a, Along(b, -0.01, 0, 0), kHead));
     check("in front of it, seen over it from the head: overlap", Overlap(a, Facing(4, 0, 1.2, 0, 0.5, 0.3), kHead));
     check("behind the head: no overlap", !Overlap(a, Facing(5, 180, 2, 0, 1.6, 0.9), kHead));
+    check("slid 10 cm into it at its depth: they collide", Collide(a, Along(b, -0.1, 0, 0), kHead));
+    check("seen over it 0.8 m nearer the head: they don't collide", !Collide(a, Facing(4, 0, 1.2, 0, 0.5, 0.3), kHead));
+    check("...nor 4 m behind it", !Collide(a, Facing(6, 0, 6, 0, 0.4, 0.225), kHead));
+    check("...but 0.2 m behind it, they do", Collide(a, Facing(7, 5, 2.2, 0, 0.6, 0.3), kHead));
+    const P curvedA = Facing(8, 0, 2, 0, 1.6, 0.9, 2.0);
+    check("curved: a panel at its edge's depth (its edges come 16 cm nearer) collides there",
+          Collide(curvedA, Facing(10, -20, 1.9, 0, 0.4, 0.3), kHead));
 }
 
 int main() {

@@ -114,8 +114,7 @@ template <class M>
 Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b, int centre,
                 const double centreAt[3], const double head[3]) {
     using edgesnap::Join;
-    std::map<int, size_t> at;
-    for (size_t k = 0; k < panels.size(); ++k) at[panels[k].id] = k;
+    std::map<int, size_t> at = joinslide::IndexOf(panels);
     if (a == b || !at.count(a) || !at.count(b)) return {};
     const auto sigma = [&](int x) { return x == a ? b : x == b ? a : x; };
     std::map<int, M> was;
@@ -143,31 +142,8 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     return joinslide::Settle(panels, was, joins, std::move(after), {a}, {a, b});
 }
 
-// The joins a swap left to judge (Swapped::deferred), judged once both their ends are in `shown` by the
-// same rule (edgesnap::Holds): those that don't hold are returned, to break; each judged leaves `deferred`.
-// One whose join in `joins` isn't the one deferred any more (a drop, a profile since) leaves it unjudged.
-template <class M>
-std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::map<int, edgesnap::Join> &joins,
-                       std::map<int, edgesnap::Join> &deferred) {
-    std::map<int, const edgesnap::Panel<M> *> by;
-    for (const auto &p : shown) by[p.id] = &p;
-    std::vector<int> broken;
-    for (auto it = deferred.begin(); it != deferred.end();) {
-        const auto j = joins.find(it->first);
-        if (j == joins.end() || !(j->second == it->second)) {
-            it = deferred.erase(it);
-            continue;
-        }
-        const auto o = by.find(it->first), t = by.find(it->second.to);
-        if (o == by.end() || t == by.end()) {
-            ++it;
-            continue;
-        }
-        if (!edgesnap::Holds(*o->second, *t->second, it->second)) broken.push_back(it->first);
-        it = deferred.erase(it);
-    }
-    return broken;
-}
+// The joins a swap left to judge, judged once both ends are shown (joinslide.h's, which a resize's use too).
+using joinslide::Judge;
 
 // The glow over the target's whole face: `w` x `h` RGBA (straight alpha) in `rgb` (0xRRGGBB, the edge
 // snaps' colour), solid, softening over its outer `soft` pixels. Shown dim (kFaceAlpha).

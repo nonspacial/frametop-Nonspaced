@@ -5,9 +5,10 @@
 // edgesnap::Place), so where a panel changed size its neighbours slide away from the centre panel to stay
 // joined. A panel whose join still holds where it is stays exactly there (nothing re-faces the head).
 //   Rows go first: a row of side-by-side joins is placed whole before the rows above and below it, which
-// go outward from the centre row a row at a time. With `room` (a resize), a row above or below, and the
-// rows past it, ride along only where their own row has room: moved, none of them may come to overlap a
-// panel, seen from the head, that it didn't overlap before. Where one would, that row and those past it
+// go outward from the centre row a row at a time. With `needRoom` (a resize), a row above or below, and the
+// rows past it, ride along only where their own row has room: moved, none of them may come to collide with
+// a panel it didn't collide with before (Collide: over it seen from the head, and near its depth there, not
+// a panel far behind or in front that only lines up with it). Where one would, that row and those past it
 // stay where they were, and their joins are judged like any others (Settle: those that don't hold break,
 // as a drop's do: edgesnap.h). The resized panel's own rows always go.
 //   Settle then says which panels moved and which joins changed. Header only, no OpenVR, so its test runs
@@ -30,6 +31,18 @@ using edgesnap::Join;
 // Two panels seen from the head overlapping by no more than this (metres, at the nearer one's distance)
 // only touch, as joined ones do.
 constexpr double kTouch = 0.02;
+// ...and they collide only where their surfaces are this near along the line from the head (metres): a
+// panel further out or nearer in than that only lines up with the other.
+constexpr double kDepth = 0.3;
+
+// Each panel's place in `panels` by its id.
+template <class M>
+std::map<int, size_t> IndexOf(const std::vector<edgesnap::Panel<M>> &panels) {
+    std::map<int, size_t> at;
+    for (size_t k = 0; k < panels.size(); ++k) at[panels[k].id] = k;
+    return at;
+}
+inline bool Has(const std::vector<int> &ids, int id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
 
 template <class M>
 bool SamePose(const M &a, const M &b, double tol = 1e-5) {
@@ -57,9 +70,10 @@ bool Seen(const edgesnap::Panel<M> &p, const double head[3], const double fwd[3]
 }
 // Whether a and b overlap seen from the head, by more than `touch` (metres, at the nearer one's
 // distance) every way: the two corner outlines, each convex, overlap past `touch` along every one of
-// their edges' normals (separating axes).
+// their edges' normals (separating axes). `ray`, if given: the way from the head through the middle of
+// where they overlap (of the two outlines' bounds' overlap).
 template <class M>
-bool Overlap(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double touch = kTouch) {
+bool Overlap(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double touch = kTouch, double ray[3] = nullptr) {
     double da[3], db[3], fwd[3], right[3], up[3];
     for (int i = 0; i < 3; ++i) da[i] = a.pose.m[i][3] - head[i], db[i] = b.pose.m[i][3] - head[i];
     const double la = edgesnap::Len(da), lb = edgesnap::Len(db);
@@ -91,13 +105,55 @@ bool Overlap(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const dou
             }
             if (std::min(amax, bmax) - std::max(amin, bmin) <= tol) return false;   // apart, or only touching, along it
         }
+    if (ray) {
+        double mid[2];
+        for (int x = 0; x < 2; ++x) {
+            double alo = 1e9, ahi = -1e9, blo = 1e9, bhi = -1e9;
+            for (int q = 0; q < 4; ++q)
+                alo = std::min(alo, pa[q][x]), ahi = std::max(ahi, pa[q][x]), blo = std::min(blo, pb[q][x]), bhi = std::max(bhi, pb[q][x]);
+            mid[x] = (std::max(alo, blo) + std::min(ahi, bhi)) / 2;
+        }
+        for (int i = 0; i < 3; ++i) ray[i] = fwd[i] + mid[0] * right[i] + mid[1] * up[i];
+        const double lr2 = edgesnap::Len(ray);
+        for (int i = 0; i < 3; ++i) ray[i] /= lr2;
+    }
     return true;
 }
 
+// How far from the head, along `ray` (a unit direction), it meets panel p's surface: its plane, then
+// (curved) the surface's depth where that lands, once more. Negative: it doesn't, in front of the head.
+template <class M>
+double DepthAlong(const edgesnap::Panel<M> &p, const double head[3], const double ray[3]) {
+    double h[3], r[3];
+    edgesnap::ToLocal(p.pose, head, h);
+    for (int j = 0; j < 3; ++j) r[j] = p.pose.m[0][j] * ray[0] + p.pose.m[1][j] * ray[1] + p.pose.m[2][j] * ray[2];
+    if (std::fabs(r[2]) < 1e-6) return -1;
+    double z = 0, t = -1;
+    for (int k = 0; k < 2; ++k) {   // the plane z = 0, then the curve's z where the ray met it
+        t = (z - h[2]) / r[2];
+        if (p.curve > 0) {
+            const double x = std::clamp(h[0] + t * r[0], -p.curve * 0.999, p.curve * 0.999);
+            z = p.curve - std::sqrt(p.curve * p.curve - x * x);
+        }
+    }
+    return t;
+}
+
+// Whether a and b collide: they overlap seen from the head (Overlap), and where they do their surfaces
+// are within `depth` of each other along the line from the head. One far behind the other only lines up
+// with it.
+template <class M>
+bool Collide(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double depth = kDepth) {
+    double ray[3];
+    if (!Overlap(a, b, head, kTouch, ray)) return false;
+    const double ta = DepthAlong(a, head, ray), tb = DepthAlong(b, head, ray);
+    return ta > 0 && tb > 0 && std::fabs(ta - tb) <= depth;
+}
+
 struct Options {
-    std::vector<int> force;   // placed again by their join even where it holds (a resized panel: it faces the head again)
-    bool room = false;        // rows above and below ride along only where their own row has room
-    int mover = -1;           // the panel resized: its own rows always go
+    int mover = -1;           // the panel resized: placed again on its join even where it holds (it faces the
+                              // head again), and its own rows always go
+    bool needRoom = false;    // rows above and below ride along only where their own row has room
 };
 
 // The joined groups of `starts` placed again outward from their roots (above); `c` is the centre point
@@ -106,13 +162,12 @@ struct Options {
 template <class M>
 std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, const std::vector<int> &starts, int centre,
                          const double c[3], const double head[3], const Options &o = {}) {
-    std::map<int, size_t> at;
+    std::map<int, size_t> at = IndexOf(panels);
     std::map<int, M> was;
-    for (size_t k = 0; k < panels.size(); ++k) at[panels[k].id] = k, was[panels[k].id] = panels[k].pose;
+    for (const auto &p : panels) was[p.id] = p.pose;
     std::map<int, std::vector<int>> near;
     for (const auto &[owner, j] : joins)
         if (j.on() && at.count(owner) && at.count(j.to)) near[owner].push_back(j.to), near[j.to].push_back(owner);
-    const auto forced = [&](int id) { return std::find(o.force.begin(), o.force.end(), id) != o.force.end(); };
     // v's join to u (or u's to v, turned round), and whether it holds where they are
     const auto link = [&](int u, int v, Join *j, bool *holds) {
         const auto jv = joins.find(v), ju = joins.find(u);
@@ -128,7 +183,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         return false;
     };
     const auto place = [&](int u, int v, const Join &j, bool holds) {
-        if (!holds || forced(v)) panels[at[v]].pose = edgesnap::Place(panels[at[v]], panels[at[u]], j, head);
+        if (!holds || v == o.mover) panels[at[v]].pose = edgesnap::Place(panels[at[v]], panels[at[u]], j, head);
     };
     // each row reached across a stacked join is a unit, with the rows past it (a unit's parent: the unit
     // it was reached from; -1, a root's rows)
@@ -181,7 +236,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         }
     }
     std::vector<int> stayed;
-    if (!o.room) return stayed;
+    if (!o.needRoom) return stayed;
     // a unit's panels: its rows and those past it
     const auto within = [&](int id, int unit) {
         for (int u = unitOf.count(id) ? unitOf[id] : -1; u >= 0; u = parent[u])
@@ -202,15 +257,15 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
                 moved = moved || (in && !SamePose(panels[k].pose, was[panels[k].id]));
             }
             if (!moved) continue;
-            bool room = true;
+            bool fits = true;
             for (size_t a : mine)
                 for (size_t b : others) {
-                    if (!room) break;
+                    if (!fits) break;
                     edgesnap::Panel<M> a0 = panels[a], b0 = panels[b];
                     a0.pose = was[a0.id], b0.pose = was[b0.id];
-                    room = !Overlap(panels[a], panels[b], head) || Overlap(a0, b0, head);
+                    fits = !Collide(panels[a], panels[b], head) || Collide(a0, b0, head);
                 }
-            if (room) continue;
+            if (fits) continue;
             for (size_t a : mine)   // no room: it stays, and the rows past it
                 if (!SamePose(panels[a].pose, was[panels[a].id])) panels[a].pose = was[panels[a].id], stayed.push_back(panels[a].id);
             again = true;
@@ -238,18 +293,16 @@ template <class M>
 Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<int, M> &was, const std::map<int, Join> &before,
                  std::map<int, Join> after, const std::vector<int> &always, const std::vector<int> &touched) {
     Placed<M> out;
-    std::map<int, size_t> at;
-    for (size_t k = 0; k < panels.size(); ++k) at[panels[k].id] = k;
-    const auto has = [](const std::vector<int> &v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+    std::map<int, size_t> at = IndexOf(panels);
     std::map<int, bool> moved;
     for (const auto &p : panels) {
         const auto w = was.find(p.id);
-        if (has(always, p.id) || w == was.end() || !SamePose(p.pose, w->second)) out.poses[p.id] = p.pose, moved[p.id] = true;
+        if (Has(always, p.id) || w == was.end() || !SamePose(p.pose, w->second)) out.poses[p.id] = p.pose, moved[p.id] = true;
     }
     for (auto it = after.begin(); it != after.end();) {
         const int owner = it->first;
         const Join &j = it->second;
-        const bool touch = moved[owner] || moved[j.to] || has(touched, owner) || has(touched, j.to);
+        const bool touch = moved[owner] || moved[j.to] || Has(touched, owner) || Has(touched, j.to);
         const bool unseen = !at.count(owner) || !at.count(j.to);
         if (touch && unseen) out.deferred[owner] = j;
         const bool holds = unseen || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
@@ -289,11 +342,37 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
     for (const auto &[owner, j] : joins)
         if (j.on()) on[owner] = j;
     Options o;
-    o.force = {mover}, o.room = true, o.mover = mover;
+    o.mover = mover, o.needRoom = true;
     const std::vector<int> stayed = Outward(panels, on, {mover}, centre, c, head, o);
     Placed<M> out = Settle(panels, was, joins, on, {}, {mover});
     out.stayed = stayed;
     return out;
+}
+
+// The joins a swap or a resize left to judge (Placed::deferred), judged once both their ends are in
+// `shown` by the same rule (edgesnap::Holds): those that don't hold are returned, to break; each judged
+// leaves `deferred`. One whose join in `joins` isn't the one deferred any more (a drop, a profile since)
+// leaves it unjudged.
+template <class M>
+std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::map<int, Join> &joins, std::map<int, Join> &deferred) {
+    std::map<int, const edgesnap::Panel<M> *> by;
+    for (const auto &p : shown) by[p.id] = &p;
+    std::vector<int> broken;
+    for (auto it = deferred.begin(); it != deferred.end();) {
+        const auto j = joins.find(it->first);
+        if (j == joins.end() || !(j->second == it->second)) {
+            it = deferred.erase(it);
+            continue;
+        }
+        const auto o = by.find(it->first), t = by.find(it->second.to);
+        if (o == by.end() || t == by.end()) {
+            ++it;
+            continue;
+        }
+        if (!edgesnap::Holds(*o->second, *t->second, it->second)) broken.push_back(it->first);
+        it = deferred.erase(it);
+    }
+    return broken;
 }
 
 }  // namespace joinslide
