@@ -8,7 +8,7 @@ answers GET /api/frametop/monitors). The result goes to the PC on POST /api/fram
 the token Frametop already has for its monitors:
 
   {"real_monitors": BOOL, "monitors": {ID: {"x", "y"}}, "virtual": {CLIENT: {"x", "y"}},
-   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}, "primary": ID|CLIENT}
+   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}, "primary": ID|CLIENT, "hidden": [ID]}
 
 final places in one frame, anchored on a real monitor ("anchor": its id and its place in the frame:
 with the switch on the centre panel's monitor, the PC's primary; off, the desk's primary at its
@@ -394,6 +394,11 @@ def body_for(host, answer, panels, seq=None):
             "monitors": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n not in virtual},
             "virtual": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n in virtual},
             "off": [n for n in got["off"] if n not in virtual], "seq": seq}
+    # those off for their hidden panels, not for having none (#23, Sol S12): while one is, the PC lets a
+    # virtual monitor keep its desktop on, every real monitor off
+    hidden = sorted(m["name"] for m in ms if m.get("hidden") and not m.get("virtual") and m["name"] in body["off"])
+    if hidden:
+        body["hidden"] = hidden
     # Its frame anchored on the centre panel's monitor (the PC's primary): the PC writes every
     # place relative to where that one is live, so KDE moving the whole desktop never mixes frames.
     anchor = got["primary"] if got["primary"] in body["monitors"] else next(iter(sorted(body["monitors"])), None)

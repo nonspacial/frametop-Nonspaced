@@ -195,6 +195,7 @@ class WhatIsSent(unittest.TestCase):
         host["displays"][0]["off"] = True   # the Samsung's panel disconnected
         b = self.body(host)
         self.assertEqual(b["off"], ["DP-2"])
+        self.assertNotIn("hidden", b, "no panel here isn't a hidden one: the PC keeps a real monitor on (#19)")
         self.assertNotIn("DP-2", b["monitors"])
         self.assertEqual(b["monitors"]["HDMI-A-1"]["x"], 0, "the row closes up")
         host = pc()
@@ -217,6 +218,7 @@ class WhatIsSent(unittest.TestCase):
         host["displays"][3]["hidden"] = True   # the virtual monitor above the S90D
         b = self.body(host)
         self.assertEqual(b["off"], ["DP-2"])
+        self.assertEqual(b["hidden"], ["DP-2"], "off for its hidden panel: a virtual monitor may keep the PC's desktop on (Sol S12)")
         self.assertEqual(set(b["monitors"]), {"HDMI-A-1"})
         self.assertEqual(set(b["virtual"]), {"frametop-pc-3"})
         self.assertEqual((b["monitors"]["HDMI-A-1"]["x"], b["virtual"]["frametop-pc-3"]["x"]), (0, 3072), "the row closes up")
