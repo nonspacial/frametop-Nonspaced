@@ -334,13 +334,19 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         int root = -1;
         for (int id : group)
             if (centres.Rank(id) >= 0 && (root < 0 || centres.Rank(id) < centres.Rank(root))) root = id;
+        // of a group without a centre panel, its panel nearest the centre point; a ghost only if it's the one
+        // hidden now, or there's none else: where it was last shown isn't where the closed row has it, so it
+        // never anchors a later resize or swap (Sol, #23 round 4)
         double rootD = 0;
-        if (root < 0)
+        for (const bool ghostsToo : {false, true}) {
+            if (root >= 0) break;
             for (int id : group) {
+                if (!ghostsToo && Has(o.ghosts, id) && !Has(o.movers, id)) continue;
                 const M &p = panels[at[id]].pose;
                 const double d = std::hypot(p.m[0][3] - c[0], p.m[1][3] - c[1], p.m[2][3] - c[2]);
                 if (root < 0 || d < rootD - 1e-9 || (d <= rootD + 1e-9 && id < root)) root = id, rootD = d;
             }
+        }
         placed[root] = true, unitOf[root] = int(parent.size()), parent.push_back(-1);
         std::deque<int> row = {root};
         std::deque<std::pair<int, int>> across;   // stacked joins out to the next rows, (from, to)
@@ -445,6 +451,13 @@ std::vector<edgesnap::Panel<M>> Shown(const std::vector<edgesnap::Panel<M>> &roo
         if (!Has(o.ghosts, p.id)) out.push_back(p);
     return out;
 }
+template <class M>
+std::vector<int> Shown(const std::vector<int> &ids, const Options<M> &o) {
+    std::vector<int> out;
+    for (int id : ids)
+        if (!Has(o.ghosts, id)) out.push_back(id);
+    return out;
+}
 
 // What a re-placing did.
 template <class M>
@@ -527,8 +540,7 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
     std::vector<edgesnap::Panel<M>> room = WithGhosts(panels, hidden, &o);
     const std::vector<int> stayed = Outward(room, on, o.movers, centres, c, head, o);
     Placed<M> out = Settle(Shown(room, o), was, joins, on, {}, o.movers, head);
-    for (int s : stayed)
-        if (!Has(o.ghosts, s)) out.stayed.push_back(s);
+    out.stayed = Shown(stayed, o);
     return out;
 }
 // ...one panel resized.
@@ -575,8 +587,7 @@ Placed<M> HideSlide(std::vector<edgesnap::Panel<M>> panels, const std::vector<ed
             for (int i = 0; i < 3; ++i) c[i] = p.pose.m[i][3];
     const std::vector<int> stayed = Outward(room, on, {id}, centres, c, head, o);
     Placed<M> out = Settle(Shown(room, o), was, joins, on, {}, {id}, head);
-    for (int s : stayed)
-        if (!Has(o.ghosts, s)) out.stayed.push_back(s);
+    out.stayed = Shown(stayed, o);
     return out;
 }
 

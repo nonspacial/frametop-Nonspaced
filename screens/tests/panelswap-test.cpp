@@ -434,7 +434,6 @@ static void pastHidden() {
 }
 
 int main() {
-    pastHidden();
     over();
     arming();
     unjoined();
@@ -451,6 +450,7 @@ int main() {
     refitted();
     refittedDragged();
     face();
+    pastHidden();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

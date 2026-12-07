@@ -630,6 +630,25 @@ static void resizePastHidden() {
     check("...D's join to A kept, A not moved", JoinAfter(g, 3) == w.joins.at(3) && !g.poses.count(2));
 }
 
+// A row with no centre panel in it, X - G - Y (Sol, #23 round 4): G hidden, Y closes onto X, X its root.
+// Y grown later by its right edge, the centre point at G's old place: a hidden panel is never the root of a
+// resize (it would stay there, and X go onto it), so Y, nearest of the rest, is, and X stays.
+static void ghostNotRoot() {
+    const P x = Facing(11, 40, 2, 0, 1.2, 0.675);
+    const P g = JoinedTo(Facing(12, 0, 2, 0, 1.6, 0.9), x, Rel::Right, Point::Centre);
+    const P y = JoinedTo(Facing(13, -40, 2, 0, 1.2, 0.675), g, Rel::Right, Point::Centre);
+    const std::map<int, Join> joins = {{12, {11, Rel::Right, Point::Centre}}, {13, {12, Rel::Right, Point::Centre}}};
+    double nearX[3];
+    CentreOf(x, nearX);
+    const R r = HideSlide(std::vector<P>{x, y}, std::vector<P>{g}, joins, 12, false, -1, nearX, kHead);
+    const P y2 = After(r, y);
+    check("no centre panel: G hidden, Y closes onto X", !r.poses.count(11) && CornerGap(y2, -0.6, 0, x, 0.6, 0) < 1e-3);
+    double nearG[3];
+    CentreOf(g, nearG);
+    const R s = Resized(std::vector<P>{x, Resize(y2, 1.4, -1, 0)}, joins, std::vector<int>{13}, -1, nearG, kHead, {}, {g});
+    check("...Y resized, the centre point by G's old place: X stays", s.ok && !s.poses.count(11));
+}
+
 int main() {
     growRight();
     pcPrimary();
@@ -655,6 +674,7 @@ int main() {
     hideTwo();
     hideTilted();
     resizePastHidden();
+    ghostNotRoot();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }
