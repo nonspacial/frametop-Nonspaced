@@ -118,14 +118,14 @@ void UpdateBeam(int h, int panel, vr::TrackedDeviceIndex_t dev) {
 
 }  // namespace
 
-// Each hand's beam where its laser is now: the right's on its touch panel (`rightPanel`, `rightDev`) or on
+// Each hand's beam where its laser is now: the right's on its touch panel (ft_vr_right_laser_panel) or on
 // a move-all panel, the left's on a move-all panel (ft_vr_moveall_aim), if that's the panel its colours
-// were decided for this tick.
-void UpdateTouchBeams(int rightPanel, vr::TrackedDeviceIndex_t rightDev) {
+// were decided for this tick. A hand with no colours (nothing touched) looks nothing up.
+void UpdateTouchBeams() {
     for (int h = 0; h < FT_HANDS; ++h) {
-        const int want = g_beams[h].panel;
-        if (h == FT_HAND_RIGHT && want >= 0 && want == rightPanel) UpdateBeam(h, want, rightDev);
-        else if (want >= 0 && want == ft_vr_moveall_aim(h)) UpdateBeam(h, want, HandAimDevice(h));
+        const int want = g_beams[h].want.empty() ? -1 : g_beams[h].panel;
+        if (want >= 0 && ((h == FT_HAND_RIGHT && want == ft_vr_right_laser_panel()) || want == ft_vr_moveall_aim(h)))
+            UpdateBeam(h, want, HandAimDevice(h));
         else UpdateBeam(h, -1, kNone);
     }
 }

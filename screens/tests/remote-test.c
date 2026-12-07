@@ -34,6 +34,13 @@ bool ft_vr_remote_create(int i, const char *l, double m, bool *r) { (void)i, (vo
 static char g_named[256];   // the last ft_vr_remote_named: "INDEX HOST APP" (the index is the number - 1)
 void ft_vr_remote_named(int i, const char *h, const char *a) { snprintf(g_named, sizeof g_named, "%d %s %s", i, h, a); }
 
+// compositor.c's hook (ft_screens_remote_reset): each index it was told of, in order, as "101 102 ..."
+static char g_resets[256];
+void ft_screens_remote_reset(int i) {
+    const size_t at = strlen(g_resets);
+    snprintf(g_resets + at, sizeof g_resets - at, "%s%d", at ? " " : "", i + 1);
+}
+
 static char g_scaled[64];   // the last ft_vr_remote_scale: "INDEX SCALE WxH", "!" for an answer
 void ft_vr_remote_scale(int i, double s, int w, int h, bool a) { snprintf(g_scaled, sizeof g_scaled, "%d %g %dx%d%s", i, s, w, h, a ? "!" : ""); }
 
@@ -88,6 +95,7 @@ static int fake_stream(const char *host, const char *app) {
         else if (!strncmp(m, "move ", 5)) note("move", getpid(), host, app);
         else if (!strncmp(m, "button ", 7)) note(m[n - 1] == '1' ? "press" : "raise", getpid(), host, app);
         else if (!strncmp(m, "scroll ", 7)) note("scroll", getpid(), host, app);
+        else if (!strncmp(m, "key ", 4) && strstr(m, " touch")) note("tkey", getpid(), host, app);   // (a touch modifier's)
         else if (!strncmp(m, "key ", 4)) note("key", getpid(), host, app);
         else if (!strncmp(m, "peerkey ", 8)) note("Key", getpid(), host, app);
     }
@@ -138,7 +146,7 @@ struct proc {
     long start, term, gone;  // 0: not yet
     bool killed;
     // f: focus, b: blur, B: a blur keeping Shift and Alt, m: move, l: leave, p and r: a button
-    // pressed and raised, s: scroll, k: key, K: peerkey, in order
+    // pressed and raised, s: scroll, k: key, K: peerkey, t: a touch modifier's key, in order
     char said[32];
 };
 static struct proc g_procs[16];
@@ -170,7 +178,7 @@ static void read_log(void) {
             snprintf(p->host, sizeof p->host, "%s", host), snprintf(p->app, sizeof p->app, "%s", app);
         } else if (p && !strcmp(what, "term")) p->term = t;
         else if (p && (!strcmp(what, "reaped") || !strcmp(what, "killed"))) p->gone = t, p->killed = what[0] == 'k';
-        else if (p && strstr(" focus blur Blur move leave press raise scroll key Key ", spaced(what)) && strlen(p->said) < sizeof p->said - 1)
+        else if (p && strstr(" focus blur Blur move leave press raise scroll key Key tkey ", spaced(what)) && strlen(p->said) < sizeof p->said - 1)
             p->said[strlen(p->said)] = what[0];
     }
     if (f) fclose(f);
@@ -323,6 +331,24 @@ static bool focus_blur(void) {
     EXPECT(!strcmp(x->app, "display:X") && !strcmp(y->app, "display:Y"));
     EXPECT(!strcmp(x->said, "ffb"));
     EXPECT(!strcmp(y->said, "fB"));
+    return true;
+}
+
+// Council round 1, items 1 and 4: a touch modifier's key goes marked ("key 42 1 touch": no clipboard
+// moment, ft-stream.cpp), and ft-screens hears when nothing it sent is down on a host any more: a stream
+// going live (what came before it read went nowhere), and one ending (a stop, a drop, a restart).
+static bool touch_keys_and_resets(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    run(300);
+    EXPECT(!strcmp(g_resets, "101"));   // (live)
+    ft_remote_touch_key(100, 42, true);
+    ft_remote_key(100, 30, true);
+    run(100);
+    cmd("remote 101 stop");
+    run(800);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].said, "tk"));
+    EXPECT(!strcmp(g_resets, "101 101"));   // (its end)
     return true;
 }
 
@@ -572,7 +598,7 @@ int main(int argc, char **argv) {
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
         {"named for its tile", named},
-        {"apple backend", apple_backend},
+        {"apple backend", apple_backend},   {"touch keys and resets", touch_keys_and_resets},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {
