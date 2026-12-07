@@ -116,9 +116,11 @@ using joinslide::SamePose;
 // where the sizes differ is it placed again.
 // A join of a moved panel that doesn't hold after (a loop of joins) is broken; one with an end not in
 // `panels` (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).
+// `hidden`: the panels hidden on their own, ghosts their rows close over (joinslide::WithGhosts, #23).
 template <class M>
 Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b,
-                const centrepanel::Centres &centres, const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {}) {
+                const centrepanel::Centres &centres, const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {},
+                const std::vector<edgesnap::Panel<M>> &hidden = {}) {
     using edgesnap::Join;
     std::map<int, size_t> at = joinslide::IndexOf(panels);
     if (a == b || !at.count(a) || !at.count(b)) return {};
@@ -149,11 +151,12 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     o.before[a].id = a, o.before[b].id = b;
     for (const int x : {a, b})
         if (const auto k = curvesBefore.find(x == a ? b : a); k != curvesBefore.end()) o.before[x].curve = k->second;
-    joinslide::Outward(panels, after, {a, b}, centres, c, head, o);
+    std::vector<edgesnap::Panel<M>> room = joinslide::WithGhosts(panels, hidden, &o);
+    joinslide::Outward(room, after, {a, b}, centres, c, head, o);
     // (the dropped one always moves: it's where the hand let it go, not at was[a]); joins that don't hold
     // where they are now break, one with an end not in the room (hidden) is kept re-pointed, to be judged
     // once both are shown (Sol, #21)
-    return joinslide::Settle(panels, was, joins, std::move(after), {a}, {a, b}, head);
+    return joinslide::Settle(joinslide::Shown(room, o), was, joins, std::move(after), {a}, {a, b}, head);
 }
 
 // The joins a swap left to judge, judged once both ends are shown (joinslide.h's, which a resize's use too).

@@ -616,6 +616,20 @@ static void hideTilted() {
     check("...shown again: it goes back as it was", SamePose(After(s, a3).pose, t3.pose, 1e-3) && !s.poses.count(3) && s.changed.empty());
 }
 
+// A resize past a closed-up hidden panel (Sol, #23 round 3): A hidden, D slid onto C's edge; C grown, D
+// slides out with C's edge, the hidden A a ghost between them.
+static void resizePastHidden() {
+    const Row w;
+    const R r = Close({w.c, w.d, w.l, w.ll}, {w.a}, w.joins, 2, w.c);
+    const P d2 = After(r, w.d);
+    const P big = Resize(w.c, 2.0, -1, 0);   // (grown 0.4 m at its right edge)
+    double at[3];
+    CentreOf(big, at);
+    const R g = Resized(std::vector<P>{big, d2, w.l, w.ll}, w.joins, std::vector<int>{1}, 1, at, kHead, {}, {w.a});
+    check("C grown with A hidden: D slides out onto C's new right edge", g.poses.count(3) && CornerGap(After(g, d2), -0.6, 0, big, 1.0, 0) < 1e-3);
+    check("...D's join to A kept, A not moved", JoinAfter(g, 3) == w.joins.at(3) && !g.poses.count(2));
+}
+
 int main() {
     growRight();
     pcPrimary();
@@ -640,6 +654,7 @@ int main() {
     hideRowsAbove();
     hideTwo();
     hideTilted();
+    resizePastHidden();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

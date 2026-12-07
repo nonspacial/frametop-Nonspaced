@@ -428,6 +428,24 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
     return stayed;
 }
 
+// `room` with the panels hidden on their own (`hidden`, where they were last shown) added after it as ghosts
+// (o->ghosts, #23), so a resize, a swap or a hide's slide closes the row over them; one shown after all, in
+// `room` already, isn't. Shown() is the room without them again, for Settle.
+template <class M>
+std::vector<edgesnap::Panel<M>> WithGhosts(std::vector<edgesnap::Panel<M>> room, const std::vector<edgesnap::Panel<M>> &hidden, Options<M> *o) {
+    const std::map<int, size_t> at = IndexOf(room);
+    for (const auto &h : hidden)
+        if (!at.count(h.id)) room.push_back(h), o->ghosts.push_back(h.id);
+    return room;
+}
+template <class M>
+std::vector<edgesnap::Panel<M>> Shown(const std::vector<edgesnap::Panel<M>> &room, const Options<M> &o) {
+    std::vector<edgesnap::Panel<M>> out;
+    for (const auto &p : room)
+        if (!Has(o.ghosts, p.id)) out.push_back(p);
+    return out;
+}
+
 // What a re-placing did.
 template <class M>
 struct Placed {
@@ -483,11 +501,12 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
 // comes in). Their joined groups placed again from their centre panels outward in one go, each on its join
 // too (where it's not the root), with its turn from facing as it was (a tilted row stays tilted), measured
 // on all of them as they were together (Sol, #22 round 2), rows above and below riding along where their
-// row has room. Not joined to a panel in the room: nothing moves.
+// row has room. Not joined to a panel in the room: nothing moves. `hidden`: the panels hidden on their own,
+// ghosts the row closes over (WithGhosts, #23), their joins kept.
 template <class M>
 Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, const std::vector<int> &movers,
                   const Centres &centres, const double centreAt[3], const double head[3],
-                  const std::map<int, edgesnap::Panel<M>> &before = {}) {
+                  const std::map<int, edgesnap::Panel<M>> &before = {}, const std::vector<edgesnap::Panel<M>> &hidden = {}) {
     std::map<int, M> was;
     double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
     for (const auto &p : panels) {
@@ -505,9 +524,11 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
     o.needRoom = true;
     for (const auto &[id, p] : before)
         if (Has(o.movers, id)) o.before[id] = p, o.before[id].id = id;
-    const std::vector<int> stayed = Outward(panels, on, o.movers, centres, c, head, o);
-    Placed<M> out = Settle(panels, was, joins, on, {}, o.movers, head);
-    out.stayed = stayed;
+    std::vector<edgesnap::Panel<M>> room = WithGhosts(panels, hidden, &o);
+    const std::vector<int> stayed = Outward(room, on, o.movers, centres, c, head, o);
+    Placed<M> out = Settle(Shown(room, o), was, joins, on, {}, o.movers, head);
+    for (int s : stayed)
+        if (!Has(o.ghosts, s)) out.stayed.push_back(s);
     return out;
 }
 // ...one panel resized.
@@ -540,25 +561,20 @@ Placed<M> HideSlide(std::vector<edgesnap::Panel<M>> panels, const std::vector<ed
         if (j.on()) on[owner] = j;
     Options<M> o;
     o.needRoom = true, o.movers = {id};
-    std::vector<edgesnap::Panel<M>> room = panels;
-    const edgesnap::Panel<M> *self = nullptr;
-    for (const auto &p : panels)
-        if (p.id == id && shown) self = &p;
-    for (const auto &h : hidden) {
-        if (was.count(h.id)) continue;   // (shown after all)
-        room.push_back(h), o.ghosts.push_back(h.id);
-        if (h.id == id && !shown) self = &h, o.before[id] = h;   // (its neighbours' turns: on it as it was)
-    }
+    std::vector<edgesnap::Panel<M>> room = WithGhosts(panels, hidden, &o);
+    bool self = false;
+    for (const auto &p : room)
+        if (p.id == id && shown != Has(o.ghosts, id)) {
+            self = true;
+            if (!shown) o.before[id] = p;   // (its neighbours' turns: on it as it was)
+        }
     if (!self) return {};
     double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
     for (const auto &p : room)
         if (p.id == centres.own)
             for (int i = 0; i < 3; ++i) c[i] = p.pose.m[i][3];
     const std::vector<int> stayed = Outward(room, on, {id}, centres, c, head, o);
-    std::vector<edgesnap::Panel<M>> after;
-    for (const auto &p : room)
-        if (!Has(o.ghosts, p.id)) after.push_back(p);
-    Placed<M> out = Settle(after, was, joins, on, {}, {id}, head);
+    Placed<M> out = Settle(Shown(room, o), was, joins, on, {}, {id}, head);
     for (int s : stayed)
         if (!Has(o.ghosts, s)) out.stayed.push_back(s);
     return out;

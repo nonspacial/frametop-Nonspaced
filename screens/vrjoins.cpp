@@ -97,6 +97,22 @@ centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[
     return stood;
 }
 
+// Every panel hidden on its own that a joined row closes over (#23): in the room (not pinned, a tile, glued
+// to another, waiting for the dashboard or held by a hand), where it was last shown, and the PC monitors'
+// panels put away while hidden (PutAwayPanels), whose joins are added to *joins. A hide's slide, a resize's
+// and a swap all go by them (joinslide::WithGhosts).
+std::vector<edgesnap::Panel<Mat>> GhostPanels(std::map<int, edgesnap::Join> *joins) {
+    std::vector<edgesnap::Panel<Mat>> out;
+    for (auto &[i, s] : g_screens) {
+        Mat p;
+        if (s.alone && !s.floating && s.pinned == kNone && !s.dashWait && s.glueTo < 0 && !TileAnchored(i) && s.drag == Drag::None &&
+            ScreenPose(s, &p))
+            out.push_back(SnapPanelAt(i, s, p));
+    }
+    for (const auto &p : PutAwayPanels(joins)) out.push_back(p);
+    return out;
+}
+
 // The remote panels put away while hidden (ft_hostmonitors.put_away: their streams stopped, so ft-screens
 // keeps only where they were, ParkedHidden), as a joined row's ghosts, their joins added to *joins: only those
 // still their PC's display panels (one removed since is no ghost: Sol, #23 round 2).

@@ -6541,8 +6541,8 @@ std::map<int, Parked> g_parked;
 extern "C++" {
 namespace ftvr {
 // The remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden, its stream
-// stopped, #23): ghosts where they were for a joined row (vrhideslide.cpp, vrjoins.cpp), their joins added
-// to *joins.
+// stopped, #23), where they were, their joins added to *joins: every one parked, a panel removed since too
+// (vrjoins.cpp's PutAwayPanels keeps those still a PC's, the ghosts).
 std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins) {
     std::vector<edgesnap::Panel<Mat>> out;
     for (const auto &[i, k] : g_parked) {

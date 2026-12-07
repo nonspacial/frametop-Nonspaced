@@ -86,7 +86,7 @@ public:
         const int c = PcCentre(index);
         return c >= 0 ? c : kScreen1;
     }
-    // Whether panel `index` is one of a PC's display panels, as its PC last said (`centre`): a panel removed
+    // Whether panel `index` is one of a PC's display panels, as ft-layout last told it (Tell): a panel removed
     // or set to another app since isn't.
     bool Has(int index) const { return pc_.count(index) > 0; }
     // Whether panel `index` is a PC's display panel whose centre that PC has said (false: Screen 1, unasked).

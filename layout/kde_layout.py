@@ -162,7 +162,7 @@ def carried(panels, eye, origin, centre, joins, centre_name):
             n = row[n]
         return n
     for a, (b, rel, _) in joins.items():
-        if rel in ("left", "right") and a in row and b in row and root(a) != root(b):
+        if is_beside(rel) and a in row and b in row and root(a) != root(b):
             row[root(a)] = root(b)
     side = {root(centre_name): 0} if centre_name in row else {}
     inner = {}   # a riding row -> the panel it rides on (in a row further out than the centre row)
@@ -226,7 +226,7 @@ def carried(panels, eye, origin, centre, joins, centre_name):
 
 
 def is_beside(rel):
-    """A join's side side by side ("left", "right"), not above or below (edgesnap::Stacked's other way)."""
+    """Whether a join's side is beside its neighbour ("left", "right"), not above or below it."""
     return rel in ("left", "right")
 
 
@@ -534,7 +534,7 @@ def given_snaps(placed, joins):
     doesn't keep (it put the panel on a third one) give nothing."""
     out = {}
     for a, (b, rel, point) in joins.items():
-        kinds = ("beside",) if rel in ("left", "right") else ("above", "below")
+        kinds = ("beside",) if is_beside(rel) else ("above", "below")
         for x, y in ((a, b), (b, a)):
             got = placed.get(x)
             if got and got[1] == y and got[0] in kinds and point in (BESIDE if got[0] == "beside" else OVER):

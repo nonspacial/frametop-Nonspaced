@@ -23,22 +23,7 @@
 
 namespace ftvr {
 
-namespace {
 using SnapPanel = edgesnap::Panel<Mat>;
-
-// The panels hidden on their own that a row closes over: in the room (not pinned, a tile, glued to another,
-// waiting for the dashboard or held by a hand), where they were last shown.
-std::vector<SnapPanel> HiddenPanels() {
-    std::vector<SnapPanel> out;
-    for (auto &[i, s] : g_screens) {
-        Mat p;
-        if (s.alone && !s.floating && s.pinned == kNone && !s.dashWait && s.glueTo < 0 && !TileAnchored(i) && s.drag == Drag::None &&
-            ScreenPose(s, &p))
-            out.push_back(SnapPanelAt(i, s, p));
-    }
-    return out;
-}
-}  // namespace
 
 void SlideHidden(int index, bool shown) {
     const auto it = g_screens.find(index);
@@ -49,8 +34,7 @@ void SlideHidden(int index, bool shown) {
     if (HeadPoint(eye)) {
         const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt, false);   // (a hidden centre panel itself)
         std::map<int, edgesnap::Join> joins = JoinsNow();
-        std::vector<SnapPanel> hidden = HiddenPanels();
-        for (const SnapPanel &p : PutAwayPanels(&joins)) hidden.push_back(p);   // (a PC monitor's, put away)
+        const std::vector<SnapPanel> hidden = GhostPanels(&joins);   // (with any PC monitor's put away)
         const auto r = joinslide::HideSlide(FreePanels(-1), hidden, joins, index, shown, centres, centreAt, eye);
         std::vector<int> changed;
         for (int i : r.changed) {

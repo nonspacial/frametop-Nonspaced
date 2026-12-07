@@ -83,7 +83,9 @@ void Slide(const std::vector<int> &movers, const std::map<int, SnapPanel> &befor
     if (movers.empty() || !HeadPoint(eye)) return;
     const int index = movers.front();   // (for the log; both of a grab between two go by its centre panel)
     const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt);
-    const auto r = joinslide::Resized(FreePanels(-1), JoinsNow(), movers, centres, centreAt, eye, before);   // (turns from facing kept: a tilted row stays tilted)
+    std::map<int, edgesnap::Join> joins = JoinsNow();
+    const std::vector<SnapPanel> hidden = GhostPanels(&joins);   // (a row closed over a hidden panel: #23)
+    const auto r = joinslide::Resized(FreePanels(-1), joins, movers, centres, centreAt, eye, before, hidden);   // (turns from facing kept: a tilted row stays tilted)
     if (!r.ok) return;
     for (int i : r.changed) {
         const auto o = g_screens.find(i);

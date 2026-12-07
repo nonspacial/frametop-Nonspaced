@@ -576,10 +576,13 @@ void JudgeDeferred();
 // panel, and shown again (`reveal N slide`) opens it back out (#23, joinslide.h's HideSlide); KDE follows.
 void SlideHidden(int index, bool shown);
 // vr.cpp: the remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden: its
-// stream stopped, so ft-screens keeps only its place), as a joined row's ghosts; their joins added to *joins.
+// stream stopped, so ft-screens keeps only its place), a removed one's too; their joins added to *joins.
 std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins);
 // vrjoins.cpp: ParkedHidden's that are still a PC's display panels (one removed since isn't): the ghosts.
 std::vector<edgesnap::Panel<Mat>> PutAwayPanels(std::map<int, edgesnap::Join> *joins);
+// vrjoins.cpp: every panel hidden on its own a joined row closes over, as ghosts (a hide's slide, a resize's,
+// a swap: joinslide::WithGhosts), PutAwayPanels' among them, their joins added to *joins.
+std::vector<edgesnap::Panel<Mat>> GhostPanels(std::map<int, edgesnap::Join> *joins);
 // vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
 // resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
 // true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);
