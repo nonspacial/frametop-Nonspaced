@@ -9,8 +9,9 @@
 //                                PC, so its wearer is asked a second time before this is said
 //   control take NUMBER [PERSON] -> takes it back from them or says no to their ask; from
 //                                   everyone without PERSON
-//   control act PANEL move X Y | button B 0|1 | scroll RIGHT DOWN | key CODE 0|1
-//                                -> your input on a panel you were given (proto/control.h).
+//   control act PANEL move X Y | button B 0|1 | scroll RIGHT DOWN | key CODE 0|1 | touch CODE 0|1
+//                                -> your input on a panel you were given (proto/control.h; touch: a
+//                                   touch modifier's key, whose lone Alt its owner guards).
 //                                   What of it goes to the panel's owner, and when, is the
 //                                   gate's to say, when there is one (hush.h)
 //   control own                  -> your own hand is on your desktop: nobody else's input is

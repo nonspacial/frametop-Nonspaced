@@ -32,6 +32,14 @@ def load():
 BLUR, CONTRAST = b"\0KWin::blur_factory\0", b"\0KWin::contrast_factory\0"
 
 
+class SteamVRRetestHint(unittest.TestCase):
+    def test_the_laser_order_retest_is_hinted(self):
+        # Opus F2 (council round 6): ft-screens' laser event order rests on SteamVR's eventAgeSeconds
+        hint = load().PACKAGES["deckard-steamvr-rel"]
+        self.assertIn("Y touched, press on a popup and release over its window: no click reaches the app", hint)
+        self.assertIn("A touched, laser from a popup back to its window: Shift stays", hint)
+
+
 class KWinEffects(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

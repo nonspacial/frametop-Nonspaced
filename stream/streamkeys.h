@@ -49,10 +49,13 @@ struct Keys {
     // Meta first; Meta's release alone sends the tap. Any other F24 goes nowhere, as before VK_F24 was
     // mapped (Win held, then Left: Meta went, nothing waits, and the relay's guard F24 reached the host as
     // Win+F24 and darkened its desktop again), but a touch's (`touch`: "key 194 1 touch", a touch Alt's
-    // guard), which goes as VK_F24.
+    // guard), which goes as VK_F24, before anything of a held-back Meta's: the Meta still waits (it never
+    // reached the host, so ft-screens counts it as nothing held there and sends the guard: touchmods.h's
+    // ft_holds_went; taken as the relay's guard, it was swallowed and a bare Alt went).
     std::set<unsigned> metaWaiting, metaTaken;
 
     void Send(unsigned code, bool down, bool touch = false) {
+        if (code == KEY_F24 && touch) return Put(code, down);
         const bool meta = code == KEY_LEFTMETA || code == KEY_RIGHTMETA;
         if (meta && down) return void(metaWaiting.insert(code));
         if (meta && !down) {
@@ -97,7 +100,8 @@ struct Keys {
 };
 
 // A key word from ft-screens: "key CODE 1|0" (typing), or "key CODE 1|0 touch" (a touch modifier's key, or
-// its lone Alt's F24 guard: screens/remote.h's ft_remote_touch_key). Typing's press is the shared
+// its lone Alt's F24 guard: screens/remote.h's ft_remote_touch_key). ParsePeerKey reads "peerkey CODE 1|0", someone
+// of a Together room's, and "peerkey 194 1|0 touch", the guard their touch's lone Alt gets (screens/peerinput.h). Typing's press is the shared
 // clipboard's moment, sending the desktop's clipboard to the host (sharedclip.h); a touch's isn't (Clips):
 // the touch follows the right laser wherever typing goes, and its key there mustn't hand that host the
 // clipboard while typing is elsewhere.
@@ -113,6 +117,9 @@ inline bool ParseKey(const std::string &msg, KeyWord *k) {
     if (std::sscanf(msg.c_str(), "key %u %d%n", &code, &down, &end) != 2) return false;
     k->code = code, k->down = down != 0, k->touch = msg.compare(size_t(end), std::string::npos, " touch") == 0;
     return true;
+}
+inline bool ParsePeerKey(const std::string &msg, KeyWord *k) {
+    return msg.rfind("peerkey ", 0) == 0 && ParseKey(msg.substr(4), k);
 }
 
 // "blur" or "blur keep 42 56": typing left, and the keys to keep (a touch modifier's the right laser still

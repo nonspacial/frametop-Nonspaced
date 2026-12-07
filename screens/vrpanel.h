@@ -318,8 +318,10 @@ void TouchTriggerDown(const vr::VREvent_t &ev);
 bool TouchTriggerUp(const vr::VREvent_t &ev);
 // Each of panel `index`'s laser events on `overlay` (its content's or a popup's, any kind of panel): which
 // panel each hand's laser is on, for the touch modifiers (the right's), move-all (ft_vr_moveall_aim) and
-// their beams. A leave lets go only of the overlay it's from (touchmods.h's ft_touch_aim).
-void MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev);
+// their beams. A leave lets go only of the overlay it's from (touchmods.h's ft_touch_aim), and only the aim its
+// own device set, or every hand's from no device (ft_touch_aim_leaves). `ours`: the caller's OurPointer for the
+// event's device (HandOf is asked only for an enter or a move, which can change the aim).
+void MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev, int ours);
 vr::TrackedDeviceIndex_t HandAimDevice(int hand);   // ...that hand's controller, last seen there (kNone: none)
 int HandOf(uint32_t d);   // touchmods.h's FT_HAND_RIGHT or FT_HAND_LEFT for a hand's controller; -1 neither
 void ForgetHands();       // a role changed: HandOf asks SteamVR again

@@ -16,6 +16,10 @@
 //   kActButton  button a (kLeft, kRight, kMiddle) went down (b 1) or up (b 0)
 //   kActScroll  the wheel turned a to the right and b down, in 120ths of a notch
 //   kActKey     key a (a Linux input key code) went down or up
+//   kActTouch   a touch modifier's key a (Left Shift, Left Ctrl or Left Alt: a thumb resting on the right
+//               controller's A, B or X, screens/touchmods.h) went down or up. Its owner's side gives a lone
+//               Alt's release an F24 first (screens/peerinput.h), so the app doesn't open its menu bar: the
+//               guard isn't a key someone else may type
 //
 // kActLetGo never crosses a link. It is what the owner's own ft-together tells the program that
 // gives the input to the desktop: whatever anyone held down is let go.
@@ -28,7 +32,8 @@
 
 namespace proto {
 
-constexpr uint8_t kActLetGo = 0, kActMove = 1, kActButton = 2, kActScroll = 3, kActKey = 4;
+constexpr uint8_t kActLetGo = 0, kActMove = 1, kActButton = 2, kActScroll = 3, kActKey = 4, kActTouch = 5;
+constexpr int32_t kTouchKeys[] = {42, 29, 56};   // a touch modifier's keys: Left Shift, Left Ctrl, Left Alt
 constexpr int32_t kActFar = 65535;
 constexpr int32_t kLeft = 1, kRight = 2, kMiddle = 3;
 constexpr int32_t kMostScroll = 2400;   // twenty notches in one go
@@ -101,6 +106,7 @@ inline bool Read(const std::vector<uint8_t> &body, Act &m) {
     case kActButton: return m.a >= kLeft && m.a <= kMiddle && (m.b == 0 || m.b == 1);
     case kActScroll: return m.a >= -kMostScroll && m.a <= kMostScroll && m.b >= -kMostScroll && m.b <= kMostScroll && (m.a || m.b);
     case kActKey: return m.a >= 1 && m.a <= kMostKey && (m.b == 0 || m.b == 1);
+    case kActTouch: return (m.a == kTouchKeys[0] || m.a == kTouchKeys[1] || m.a == kTouchKeys[2]) && (m.b == 0 || m.b == 1);
     default: return false;
     }
 }

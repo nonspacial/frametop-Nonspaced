@@ -22,10 +22,13 @@ count it again (an offline replay sent "touch a" 80 ms in, A's click down).
 A mapped right-hand button waits behind a set ft-screens' socket had no room for (AfterTouch), and a
 touched button's press needs ft-screens to hear its cancel before its mapping acts, even if the touches
 go back to what ft-screens has meanwhile (owe): the cancel, then the mapping, then the newer set, in that
-order (tell)."""
+order (tell). The mapping's keys for ft-screens ("key 30 1", the relay's to_screens) go through the same
+socket, so one with no room there waits too, with every key and set after it (Keys): a mapping's key-up
+lost after its key-down went left the key held there, and its key-down lost lost the whole mapping."""
 
 DEBOUNCE = 0.08  # a touch counts once it has lasted this long (s)
 QUEUE = 32  # mapped right-hand buttons that may wait behind a touch set (AfterTouch): presses wait while there's room
+KEYS = 64  # a mapping's keys that may wait for room in ft-screens' socket (Keys): key-downs wait while there's room
 RESEND = 1.0  # a set that isn't empty goes to ft-screens again this often (s)
 RETRY = 0.05  # a set ft-screens' socket had no room for goes again this soon (s)
 FACE = ("a", "b", "x", "y")  # the right hand's face buttons, in the order the set names them
@@ -188,11 +191,79 @@ class AfterTouch:
         return [(b, v) for b, v, _ in out]
 
 
-def tell(touch, after, now, send, act):
+class Keys:
+    """The keys a controller mapping sends ft-screens ("key 30 1": the relay's to_screens), in order, behind the
+    touch set before them: a touched button's press needs ft-screens to hear its cancel first, then every key
+    of its mapping, its key-up included. While a mapping acts (act) or a key waits, every key for ft-screens
+    comes here (takes): one its socket has no room for waits, and so does everything after it (the mapping's
+    other keys, any key for ft-screens, the newer touch sets: tell), and it goes again RETRY on, from the first
+    that didn't go. One that went is never sent again: before, a mapping's key-up with no room was lost (its
+    key-down had gone: the key stayed held there), and with one room left after the cancel, its key-down too
+    (the mapping did nothing). A full queue (KEYS) takes no new key-down, nor then its key-up, but every other
+    key-up."""
+
+    def __init__(self):
+        self.queue = []  # "key C V" for ft-screens, oldest first, not sent yet
+        self.acting = 0  # a mapping acts (act): its keys come here
+        self.retry_at = None  # the first had no room: it goes again then, not before
+        self.lost = set()  # (code, word) whose key-down found the queue full: their key-up goes nowhere either
+
+    def takes(self):
+        """A key for ft-screens now comes here (put), not straight to its socket."""
+        return bool(self.acting or self.queue)
+
+    def act(self, act, button, value):
+        """A mapping acts, act(button, value): its keys for ft-screens come here."""
+        self.acting += 1
+        try:
+            act(button, value)
+        finally:
+            self.acting -= 1
+
+    def put(self, code, value, send, now, word=""):
+        """Key `code` down (1) or up (0) for ft-screens ("key C V", and `word` after it: " guard", " here",
+        " held"), after what waits: sent now by send(msg) (False: no room) if nothing waits, else queued. True if
+        it went or waits, False if it's lost (a full queue)."""
+        if value and len(self.queue) >= KEYS:
+            self.lost.add((code, word))
+            return False
+        if not value and (code, word) in self.lost:
+            self.lost.discard((code, word))
+            return False
+        self.queue.append(f"key {code} {value}{word}")
+        self.flush(send, now)
+        return True
+
+    def flush(self, send, now):
+        """What waits goes, in order, until the socket has no room: True once nothing waits."""
+        if self.queue and self.retry_at is not None and now < self.retry_at - 1e-6:
+            return False
+        while self.queue:
+            if not send(self.queue[0]):
+                self.retry_at = now + RETRY
+                return False
+            self.queue.pop(0)
+        self.retry_at = None
+        return True
+
+    def timeout(self, now):
+        """Seconds until what waits goes again, or a long time."""
+        return max(0.0, self.retry_at - now) if self.queue and self.retry_at is not None else 3600.0
+
+
+def timeout(touch, keys, now):
+    """Seconds until tell has something to do: what waits in `keys` first (nothing of the touch goes before it)."""
+    return keys.timeout(now) if keys.queue else touch.timeout(now)
+
+
+def tell(touch, after, keys, now, send, act):
     """ft-screens hears touch set `touch` (a TouchSet) when it's due, by send(msg), False if its socket had no
     room; then the mapped buttons that waited behind it (`after`, an AfterTouch) act, act(button, value), in
-    order. A set something waits for goes first, what waited for it next, and then the touches since (owe)."""
+    order, their keys for ft-screens through `keys` (Keys). A set something waits for goes first, what waited
+    for it next, and then the touches since (owe); a mapping's keys that wait go before any newer set."""
     while True:
+        if not keys.flush(send, now):
+            return  # (a mapping's keys wait for room: the newer sets wait behind them)
         msg = touch.due(now)
         if msg is not None:
             if not send(msg):
@@ -201,21 +272,22 @@ def tell(touch, after, now, send, act):
             touch.delivered(now)
         # (just sent, or ft-screens had it already: the set that didn't go was taken back)
         for button, value in after.take(touch.waiting(), touch.paid):
-            act(button, value)
+            keys.act(act, button, value)
         if msg is None:
             return
 
 
-def button(touch, after, name, value, now, send, act):
+def button(touch, after, keys, name, value, now, send, act):
     """A mapped controller button (VR_BUTTONS' "right/a") from the pointer helper, pressed (1) or released (0):
-    its mapping acts, act(name, value), now or once ft-screens has what it needs. A touched face button's
-    press takes its touch out first (ft-screens processes its datagrams in order), so the press does what
-    its mapping does, without Shift: if that set can't go yet, it's owed, and the mapping waits for it."""
+    its mapping acts, act(name, value), now or once ft-screens has what it needs, its keys for ft-screens
+    through `keys` (Keys). A touched face button's press takes its touch out first (ft-screens processes its
+    datagrams in order), so the press does what its mapping does, without Shift: if that set can't go yet (its
+    socket full, or a mapping's keys waiting before it), it's owed, and the mapping waits for it."""
     side, _, face = name.partition("/")
     if value == 1 and side == "right" and face in FACE:
         touched = touch.press(face)
-        tell(touch, after, now, send, act)
-        if touched and touch.waiting():
+        tell(touch, after, keys, now, send, act)
+        if touched and (touch.waiting() or keys.queue):
             touch.owe()
-    if not after.hold(name, value, touch.waiting(), touch.owed_n):
-        act(name, value)
+    if not after.hold(name, value, touch.waiting() or bool(keys.queue), touch.owed_n):
+        keys.act(act, name, value)

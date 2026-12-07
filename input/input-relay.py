@@ -150,7 +150,8 @@ a x down a", in one datagram, on each change). A touch counts once it has lasted
 goes to ft-screens ("touch a x", on each change and every second while not empty), which decides
 what it holds and where. The set is empty while paused or while a VR game runs, and a face button
 pressed while touched (seen by the reader, or a mapped one's "vrbtn" before its action) is out of it
-until it's up and let go.
+until it's up and let go. A mapping's keys for ft-screens go behind that set's cancel, and one its socket
+has no room for waits there, in order, with every key for ft-screens after it (touchmods.Keys).
 
 In gaze mode outside games, the helper keeps the pointer ("gazeawake 1", repeated every 5
 seconds; "gazeawake 0" or silence ends it): the pointer isn't released when the mouse is idle.
@@ -1519,6 +1520,7 @@ class Relay:
         self.kb_revive = kb_revive.KeyboardRevive()  # keyboard_toggle with no keyboard running starts it
         self.touch = touchmods.TouchSet()  # the right controller's face buttons touched (see the top)
         self.touch_after = touchmods.AfterTouch()  # mapped right-hand buttons waiting behind a touch set (vr_button)
+        self.touch_keys = touchmods.Keys()  # a mapping's keys for ft-screens waiting for room there (screens_key)
 
         self.nodes = {}  # fd -> Node
         self.magic = magicmouse.MagicMice(log)  # Magic Mouse 2 hidraw, surface -> wheel
@@ -1625,7 +1627,7 @@ class Relay:
         # does, without Shift; a set ft-screens' socket had no room for holds the right hand's mappings back,
         # in order, until it has gone (the left's don't wait): touchmods.button
         self.touch.block(self.pause.paused or self.pause.game)
-        touchmods.button(self.touch, self.touch_after, button, value, now, self.touch_send,
+        touchmods.button(self.touch, self.touch_after, self.touch_keys, button, value, now, self.touch_send,
                          lambda b, v: self.vr_action(b, v, now))
 
     def vr_action(self, button, value, now):
@@ -2155,9 +2157,7 @@ class Relay:
         if value not in (0, 1):
             return
         if code < BTN_MISC or (button and BTN_MOUSE <= code <= BTN_TASK) or (not value and code in self.held.desktop):
-            try:
-                self.screens_sock.sendto(f"key {code} {value}".encode(), SCREENS)
-            except OSError:
+            if not self.screens_key(code, value):
                 return  # ft-screens not running
             (self.held.desktop.add if value else self.held.desktop.discard)(code)
             if not value:
@@ -2170,9 +2170,7 @@ class Relay:
         Marked as the relay's own guard ("key 194 1 guard"): ft-screens drops it where a touch modifier
         is down (that keeps the tap from being one already, and a terminal would type it)."""
         for value in (1, 0):
-            try:
-                self.screens_sock.sendto(f"key {KEY_F24} {value} guard".encode(), SCREENS)
-            except OSError:
+            if not self.screens_key(KEY_F24, value, " guard"):
                 return  # ft-screens not running
 
     def touch_tell(self, now):
@@ -2180,7 +2178,20 @@ class Relay:
         while a VR game runs."""
         self.touch.block(self.pause.paused or self.pause.game)
         # (the mapped buttons that waited behind a set go once it has: touchmods.tell)
-        touchmods.tell(self.touch, self.touch_after, now, self.touch_send, lambda b, v: self.vr_action(b, v, now))
+        touchmods.tell(self.touch, self.touch_after, self.touch_keys, now, self.touch_send,
+                       lambda b, v: self.vr_action(b, v, now))
+
+    def screens_key(self, code, value, word=""):
+        """A key word for ft-screens ("key C V", `word` after it): False if it went nowhere. While a controller
+        mapping acts, or a key of one waits for room there, it goes behind them (touchmods.Keys): a mapping's
+        key-up with no room in ft-screens' socket waits, in order, and its key-down never goes twice."""
+        if self.touch_keys.takes():
+            return self.touch_keys.put(code, value, self.touch_send, time.monotonic(), word)
+        try:
+            self.screens_sock.sendto(f"key {code} {value}{word}".encode(), SCREENS)
+        except OSError:
+            return False  # ft-screens not running (or its socket full)
+        return True
 
     def touch_send(self, msg):
         """A touch set to ft-screens: False if its socket had no room (touchmods.tell)."""
@@ -2196,9 +2207,7 @@ class Relay:
         """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>
         here": ft-screens gives it to the screen KWin has the keyboard on, not the remote one).
         A Meta combination the PC's list hasn't goes this way, and comes up this way."""
-        try:
-            self.screens_sock.sendto(f"key {code} {value} here".encode(), SCREENS)
-        except OSError:
+        if not self.screens_key(code, value, " here"):
             return  # ft-screens not running
         (self.held.here.add if value else self.held.here.discard)(code)
 
@@ -2207,10 +2216,7 @@ class Relay:
         ("... 0 held"). ft-screens only notes it, for its own Super+drag and for a laser's click,
         which takes it where the click goes; its release after that is a key's like any other
         there, so nothing stays down that this relay never sent."""
-        try:
-            self.screens_sock.sendto(f"key {code} {value} held".encode(), SCREENS)
-        except OSError:
-            pass  # ft-screens not running
+        self.screens_key(code, value, " held")  # (ft-screens not running: nothing to note)
         (self.held.waiting.add if value else self.held.waiting.discard)(code)
 
     def type_text(self, text, quiet=False):
@@ -2997,7 +3003,7 @@ class Relay:
                                         + ([self.kwin_ei] if self.kwin_ei.fileno() >= 0 else []), [], [],
                                         self.typing_timeout(now, min(self.volume.timeout(now, pointer.timeout() if pointer else 0.5),
                                                                      self.pause.timeout(now), self.gamepad.timeout(now),
-                                                                     self.touch.timeout(now))))
+                                                                     touchmods.timeout(self.touch, self.touch_keys, now))))
             now = time.monotonic()
             self.tick(now, pointer)
             for fd in ready:

@@ -96,6 +96,22 @@ int main(void) {
     // ...and what they then release was let go already.
     assert(!strcmp(say("2 key 42 0"), "ok not held") && !strcmp(say("2 button 1 0"), "ok not held") && did(""));
 
+    // Astra R3 (council round 6): their touch's lone Alt (X touched and lifted on their side) gets an F24 down and
+    // up before its release, made here (their side can't send F24: it isn't a key they may type): a bare Alt tap
+    // opened the app's menu bar. Not with a key, a press or a scroll of theirs between, nor with another key of
+    // theirs held, nor for a typed Alt; a letgo guards it too. Only a touch modifier's key is a touch's.
+    assert(ok(say("2 touch 56 1")) && ok(say("2 touch 56 0")) && did("k56+ k194+ k194- k56- "));
+    assert(ok(say("2 touch 56 1")) && ok(say("2 key 30 1")) && ok(say("2 key 30 0")) && ok(say("2 touch 56 0")) &&
+           did("k56+ k30+ k30- k56- "));
+    assert(ok(say("2 touch 56 1")) && ok(say("2 scroll 0 120")) && ok(say("2 touch 56 0")) && did("k56+ m1:0,1440 s1:0.00,1.00 k56- "));
+    assert(ok(say("2 touch 42 1")) && ok(say("2 touch 56 1")) && ok(say("2 touch 56 0")) && ok(say("2 touch 42 0")) &&
+           did("k42+ k56+ k56- k42- "));
+    assert(ok(say("2 key 56 1")) && ok(say("2 key 56 0")) && did("k56+ k56- "));
+    assert(ok(say("2 touch 56 1")) && ok(say("letgo")) && did("k56+ k194+ k194- k56- "));
+    assert(ok(say("101 move 0 0")) && ok(say("101 touch 56 1")) && ok(say("101 touch 56 0")) && ok(say("2 move 0 65535")) &&
+           did("m100:0,0 k100:56+ k100:194+ k100:194- k100:56- m1:0,1440 "));   // (a window of the wearer's PC: the same)
+    assert(error(say("2 touch 30 1")) && error(say("2 touch 194 1")) && did(""));
+
     // Eight keys at once, as ft-together's desk allows, and no ninth.
     for (int i = 0; i < FT_PEER_KEYS; ++i) {
         char words[32];

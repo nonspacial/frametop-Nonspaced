@@ -214,8 +214,8 @@ void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *,
             s.inputMs = now;
             if (FromLaser(ev)) s.laserMs = now, s.laserDevice = ev.trackedDeviceIndex;
         }
-        MoveAllAim(index, from, ev);
         const int ours = OurPointer(ev.trackedDeviceIndex);
+        MoveAllAim(index, from, ev, ours);
         if (ev.eventType == vr::VREvent_FocusLeave) {
             if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
         } else if (ours > 0) {

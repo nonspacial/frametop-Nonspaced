@@ -375,8 +375,8 @@ void SteamDashEvents(Screen &s, int index, void (*handle)(const struct ft_event 
                 g_glue.askAt = 0;
             }
         }
-        MoveAllAim(index, s.overlay, ev);
         const int ours = OurPointer(ev.trackedDeviceIndex);
+        MoveAllAim(index, s.overlay, ev, ours);
         if (ev.eventType == vr::VREvent_FocusLeave) {
             if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
         } else if (ours > 0) {

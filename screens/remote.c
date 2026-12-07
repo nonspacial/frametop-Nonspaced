@@ -710,9 +710,10 @@ void ft_remote_peer_event(const struct ft_event *e) {
     }
 }
 
-void ft_remote_peer_key(int index, uint32_t code, bool pressed) {
+bool ft_remote_peer_key(int index, uint32_t code, bool pressed) {
     struct remote *r = peer_input(index, pressed);
-    if (r) say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "peerkey %u %d", code, pressed ? 1 : 0);
+    return r && say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "peerkey %u %d%s", code, pressed ? 1 : 0,
+                            code == KEY_F24 ? " touch" : "");
 }
 
 bool ft_remote_held(void) {

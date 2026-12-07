@@ -6625,14 +6625,14 @@ extern "C++" {
 // one riding on the head, a wrist or the dashboard on its own), and it isn't glued to another.
 static bool MoveAllPanel(const Screen &s, int index) { return OffersMoveAll(s, index) && s.glueTo < 0; }
 
-void ftvr::MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev) {
-    const int ours = OurPointer(ev.trackedDeviceIndex);
-    const int hand = ours < 0 ? HandOf(ev.trackedDeviceIndex) : -1;
-    if (ev.eventType == vr::VREvent_FocusLeave) {   // (its hand's leave, or one from no device: of that overlay only)
-        for (int h = 0; h < FT_HANDS; ++h)
-            if (hand == h || ours == 0) ft_touch_aim_leave(&g_handAim[h].aim, overlay);
-    } else if (hand >= 0 && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {
-        ft_touch_aim_on(&g_handAim[hand].aim, index, overlay), g_handAim[hand].device = ev.trackedDeviceIndex;
+void ftvr::MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev, int ours) {
+    if (ev.eventType == vr::VREvent_FocusLeave) {   // (the aim's own device's leave, or one from no device: of that overlay only)
+        for (HandAim &a : g_handAim)
+            if (ft_touch_aim_leaves(ev.trackedDeviceIndex, a.device, vr::k_unTrackedDeviceIndexInvalid)) ft_touch_aim_leave(&a.aim, overlay);
+    } else if (ours < 0 && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {
+        const int hand = HandOf(ev.trackedDeviceIndex);
+        if (hand >= 0 && hand < FT_HANDS)
+            ft_touch_aim_on(&g_handAim[hand].aim, index, overlay), g_handAim[hand].device = ev.trackedDeviceIndex;
     }
 }
 
@@ -7108,8 +7108,9 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
         }
         // ...and each hand's (the right's is the touch modifiers': ft_vr_right_laser_panel; either's
-        // move-all's). The other hand's leaving doesn't take it away; a leave from no device does.
-        MoveAllAim(index, from, ev);
+        // move-all's). Another device's leaving (the other hand, the headset) doesn't take it away; a leave from
+        // no device does.
+        MoveAllAim(index, from, ev, ours);
         // The touch modifiers go where the right laser is now before a click or a scroll: one queued
         // with the move onto this panel has them, and ModCarry reads them. The laser's own moves wait
         // for the poll's end (compositor.c's tick), so a leave and an enter queued together (onto
@@ -7216,7 +7217,8 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         handle(&e, data);
     };
     // Every screen's events and its popups', drained first and taken in the order they happened, not one
-    // overlay after another (touchmods.h's ft_laser_order): a press on a popup released over its window
+    // overlay after another (touchmods.h's ft_laser_order, by each event's time: when it was drained, on one
+    // monotonic clock, less its age then, as the queues drain at different moments): a press on a popup released over its window
     // before this poll had its release first (the window's queue drains first), which reached the app,
     // and then move-all's carry from the press with the trigger already up; and the laser from a popup back
     // onto its window had the popup's older move after the window's enter, and lost the panel (each hand's
@@ -7237,7 +7239,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             vr::VREvent_t ev;
             while (overlay != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->PollNextOverlayEvent(overlay, &ev, sizeof ev)) {
                 drained.push_back({index, sub, overlay, ev});
-                ages.push_back({ev.eventAgeSeconds, queue});
+                ages.push_back(ft_laser_at(std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), ev.eventAgeSeconds, queue));
             }
             ++queue;
         };
@@ -7248,6 +7250,13 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         }
         order.resize(drained.size());
         ft_laser_order(ages.data(), order.data(), unsigned(drained.size()));
+        // Two overlays' events, every age 0: SteamVR said no ages (an update?), and they go overlay by overlay
+        // (update-check.py's steamvr retest hint). Said once a session.
+        static bool flatSaid = false;
+        if (!flatSaid && ft_laser_ages_flat(ages.data(), unsigned(ages.size()))) {
+            flatSaid = true;
+            std::fprintf(stderr, "laser events: every age in a poll is 0 across two or more overlays: their order is the drain's, not when they happened\n");
+        }
         for (const unsigned i : order) {
             const Drained &d = drained[i];
             const auto it = g_screens.find(d.index);

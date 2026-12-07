@@ -55,7 +55,10 @@ static void bytes() {
     check("...not further than one turns, and not nowhere", !reads(act(proto::kActScroll, 0, 2401)) && !reads(act(proto::kActScroll, -2401, 0)) && !reads(act(proto::kActScroll, 0, 0)));
     check("a key down and up", reads(act(proto::kActKey, 30, 1)) && reads(act(proto::kActKey, 255, 0)) && !reads(act(proto::kActKey, 0, 1)) && !reads(act(proto::kActKey, 256, 1)) &&
                                    !reads(act(proto::kActKey, 30, 2)));
-    check("letting everything go is never said on a link, nor a kind nobody knows", !reads(act(proto::kActLetGo, 0, 0)) && !reads(act(5, 0, 0)) && !reads(act(255, 1, 1)));
+    check("a touch modifier's key down and up: Left Shift, Ctrl and Alt alone",
+          reads(act(proto::kActTouch, 42, 1)) && reads(act(proto::kActTouch, 29, 0)) && reads(act(proto::kActTouch, 56, 1)) &&
+              !reads(act(proto::kActTouch, 194, 1)) && !reads(act(proto::kActTouch, 54, 1)) && !reads(act(proto::kActTouch, 56, 2)));
+    check("letting everything go is never said on a link, nor a kind nobody knows", !reads(act(proto::kActLetGo, 0, 0)) && !reads(act(6, 0, 0)) && !reads(act(255, 1, 1)));
 
     bool ok = true;
     const std::vector<uint8_t> whole = proto::Body(act(proto::kActKey, 30, 1));
@@ -74,7 +77,7 @@ static void bytes() {
         for (uint8_t &b : noise) b = uint8_t(roll());
         proto::Act a;
         proto::Point p;
-        if (proto::Read(noise, a)) ++read, ok = ok && a.panel < 32 && a.what >= proto::kActMove && a.what <= proto::kActKey;
+        if (proto::Read(noise, a)) ++read, ok = ok && a.panel < 32 && a.what >= proto::kActMove && a.what <= proto::kActTouch;
         if (proto::Read(noise.data(), noise.size(), p)) ok = ok && (p.panel < 32 || p.panel == proto::kNoPanel) && p.flags <= 1;
         proto::Read(noise, askBack), proto::Read(noise, grantBack);
     }
@@ -219,6 +222,10 @@ static void desk() {
     for (int key = 2; key < 10; ++key) ok = ok && many.Take(1, act(proto::kActKey, key, 1), 1);
     check("eight things are held down at once at most", ok && !many.Take(1, act(proto::kActKey, 10, 1), 1) && many.Take(1, act(proto::kActKey, 2, 0), 1) &&
                                                              many.Take(1, act(proto::kActKey, 10, 1), 1));
+    Desk touched;
+    check("a touch's Alt goes down once and up once, apart from a typed one, and is let go as it went down",
+          touched.Take(1, act(proto::kActTouch, 56, 1), 1) && !touched.Take(1, act(proto::kActTouch, 56, 1), 1.1) &&
+              !touched.Take(1, act(proto::kActTouch, 29, 0), 1.2) && touched.down() == 1 && (touched.Leave(1, let), ups(let, {{proto::kActTouch, 56}})));
     Desk refused;
     check("input that isn't taken doesn't take the desk", !refused.Take(1, act(proto::kActKey, 125, 1), 1) && !refused.Take(1, up, 1) && refused.holder() == Desk::kNobody);
 }

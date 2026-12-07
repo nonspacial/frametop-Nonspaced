@@ -82,8 +82,16 @@ static void io_blur(void *c, int target, const uint32_t *keep, unsigned n) {
             if (!kept) w->down[i] = w->down[--w->n_down];
         }
 }
+// someone of a Together room's key there: as a relay key, on the wire as its code + PEER
+#define PEER 1000
+static bool io_peerkey(void *c, int target, uint32_t code, bool down) {
+    struct wire *w = c;
+    if (!io_remote(c, target, code, down, false)) return false;
+    w->k[3 * (w->n - 1)] += PEER;
+    return true;
+}
 static struct ft_touch_io io_of(struct wire *w) {
-    const struct ft_touch_io io = {w, io_desk, io_remote, io_own, io_live, io_peer, io_carry, io_app, io_blur};
+    const struct ft_touch_io io = {w, io_desk, io_remote, io_own, io_live, io_peer, io_carry, io_app, io_blur, io_peerkey};
     return io;
 }
 // A step's keys sent as compositor.c's touch_step does (ft_touch_send_step: the holds, the 3D mouse's carry,
@@ -140,6 +148,7 @@ struct laser_ev {
     int panel;
     float age;
     unsigned queue;
+    double drained;   // when its overlay's queue was drained (seconds; 0 for all: ages alone)
 };
 // A poll's events (each overlay's together, as drained) through ft_laser_order (`order`) or in drain order, then
 // as vr.cpp takes each: PollOverlay ends a press's device's claim (ft_touch_trigger_down); a release by the
@@ -151,7 +160,7 @@ static bool poll_lasers(struct ft_touch_clicks *c, const struct laser_ev *e, uns
                         struct ft_touch_aim *aim, const uint64_t *overlay) {
     struct ft_laser_event at[16];
     unsigned seq[16];
-    for (unsigned i = 0; i < n; ++i) at[i].age = e[i].age, at[i].queue = e[i].queue, seq[i] = i;
+    for (unsigned i = 0; i < n; ++i) at[i] = ft_laser_at(e[i].drained, e[i].age, e[i].queue), seq[i] = i;
     if (order) ft_laser_order(at, seq, n);
     static unsigned carrier;   // (0: none)
     carrier = 0;
@@ -225,15 +234,15 @@ int main(void) {
     // The right laser's view (compositor.c's touch_view): a remote display's panel whose stream runs, or one
     // of the desktop's screens; any other panel is none
     {
-        struct ft_touch_view w = ft_touch_view_of(101, true, false, false, false, false, false, false);
+        struct ft_touch_view w = ft_touch_view_of((struct ft_touch_view){.panel = 101, .remote = true}, false);
         assert(w.panel == 101 && w.remote && ft_touch_target(&w) == 101);
-        w = ft_touch_view_of(3, false, true, false, false, false, false, true);
+        w = ft_touch_view_of((struct ft_touch_view){.panel = 3, .carrying = true}, true);
         assert(w.panel == 3 && !w.remote && w.carrying && ft_touch_target(&w) == D);
-        w = ft_touch_view_of(9, false, false, false, false, false, false, false);
+        w = ft_touch_view_of((struct ft_touch_view){.panel = 9}, false);
         assert(w.panel == -1 && ft_touch_target(&w) == FT_TOUCH_NONE);
-        w = ft_touch_view_of(3, false, true, true, false, false, false, false);
+        w = ft_touch_view_of((struct ft_touch_view){.panel = 3, .locked = true}, true);
         assert(w.locked && ft_touch_target(&w) == FT_TOUCH_NONE);
-        w = ft_touch_view_of(-1, false, true, false, false, false, false, false);
+        w = ft_touch_view_of((struct ft_touch_view){.panel = -1}, true);
         assert(w.panel == -1);
     }
 
@@ -511,26 +520,26 @@ int main(void) {
         struct ft_holds g = {0};
         ft_touch_init(&u);
         struct ft_touch_key k = {SH, 1, 101, true, 0};
-        struct ft_touch_route rt = ft_touch_route_of(&u, &g, &k, false, true, false);
+        struct ft_touch_route rt = ft_touch_route_take(&u, &g, &k, false, true, false);
         assert(rt.go && rt.own);
         k.value = 0;
-        rt = ft_touch_route_of(&u, &g, &k, false, true, false);
+        rt = ft_touch_route_take(&u, &g, &k, false, true, false);
         assert(rt.go && !rt.own);
         k = (struct ft_touch_key){SH, 1, 102, true, 0};
-        rt = ft_touch_route_of(&u, &g, &k, false, false, false);
+        rt = ft_touch_route_take(&u, &g, &k, false, false, false);
         assert(rt.go && !rt.own);
         ft_holds_press(&g, 102, CT, FT_BY_KEYS);                  // a keyboard's Ctrl down there: the touch's adds nothing
         k = (struct ft_touch_key){CT, 1, 102, true, 0};
-        rt = ft_touch_route_of(&u, &g, &k, false, true, false);
+        rt = ft_touch_route_take(&u, &g, &k, false, true, false);
         assert(!rt.go && !rt.own);
         k = (struct ft_touch_key){CT, 1, D, true, 0};
-        rt = ft_touch_route_of(&u, &g, &k, false, false, false);
+        rt = ft_touch_route_take(&u, &g, &k, false, false, false);
         assert(rt.go && rt.own);
         k = (struct ft_touch_key){AL, 1, D, true, 0};
-        rt = ft_touch_route_of(&u, &g, &k, true, false, false);
+        rt = ft_touch_route_take(&u, &g, &k, true, false, false);
         assert(!rt.go && !rt.own);
         k = (struct ft_touch_key){F24, 1, 101, true, 0};             // a lone Alt's guard: goes as it is
-        rt = ft_touch_route_of(&u, &g, &k, false, true, false);
+        rt = ft_touch_route_take(&u, &g, &k, false, true, false);
         assert(rt.go && rt.own);
     }
 
@@ -1127,21 +1136,44 @@ int main(void) {
     {
         enum { RIGHT = 3, WINDOW = 0, POPUP = 1 };
         const struct laser_ev ev[] = {
-            {RIGHT, false, true, 2, 0.004f, WINDOW},   // the release, over the window (drained first)
-            {RIGHT, true, false, 2, 0.011f, POPUP},    // the press, on the popup, before it
+            {RIGHT, false, true, 2, 0.004f, WINDOW, 0},   // the release, over the window (drained first)
+            {RIGHT, true, false, 2, 0.011f, POPUP, 0},    // the press, on the popup, before it
         };
         struct ft_touch_clicks c = {0};
         unsigned app;
         assert(!poll_lasers(&c, ev, 2, true, &app, NULL, NULL) && app == 0 && c.ours == 0);
         assert(poll_lasers(&c, ev, 2, false, &app, NULL, NULL) && app == 1);   // (drain order: the bug)
         // events of one overlay keep their order whatever their ages say, and ties keep the drain's
-        struct ft_laser_event e[] = {{0.002f, 0}, {0.009f, 0}, {0.005f, 1}, {0.005f, 2}, {0.020f, 2}};
+        struct ft_laser_event e[] = {ft_laser_at(0, 0.002f, 0), ft_laser_at(0, 0.009f, 0), ft_laser_at(0, 0.005f, 1),
+                                     ft_laser_at(0, 0.005f, 2), ft_laser_at(0, 0.020f, 2)};
         unsigned o[5];
         ft_laser_order(e, o, 5);
         assert(o[0] == 0 && o[1] == 1 && o[2] == 2 && o[3] == 3 && o[4] == 4);
-        struct ft_laser_event f[] = {{0.001f, 0}, {0.003f, 1}, {0.002f, 1}, {0.004f, 2}};
+        struct ft_laser_event f[] = {ft_laser_at(0, 0.001f, 0), ft_laser_at(0, 0.003f, 1), ft_laser_at(0, 0.002f, 1),
+                                     ft_laser_at(0, 0.004f, 2)};
         ft_laser_order(f, o, 4);
         assert(o[0] == 3 && o[1] == 1 && o[2] == 2 && o[3] == 0);
+    }
+
+    // Astra R4 (council round 6): the queues drain at different moments. The window's press happened at 7 ms
+    // and was drained at 10 ms (3 ms old); the popup's release happened at 9 ms and was drained at 15 ms (6 ms
+    // old). By age alone the release went first: it reached the app, and the press then started a carry with
+    // the trigger up. By when each happened (drained less age, one clock) the press goes first: the carry
+    // starts and its release ends it, and the app gets neither.
+    {
+        enum { RIGHT = 3, WINDOW = 0, POPUP = 1 };
+        const struct laser_ev ev[] = {
+            {RIGHT, true, false, 2, 0.003f, WINDOW, 0.010},   // the press on the window, drained first
+            {RIGHT, false, true, 2, 0.006f, POPUP, 0.015},    // the release over the popup, after it
+        };
+        struct ft_touch_clicks c = {0};
+        unsigned app;
+        assert(!poll_lasers(&c, ev, 2, true, &app, NULL, NULL) && app == 0 && c.ours == 0);
+        // every age 0 with two overlays' events: SteamVR said no ages (logged once); one overlay's, or an age: not
+        struct ft_laser_event z[] = {ft_laser_at(1, 0, 0), ft_laser_at(1, 0, 1)};
+        assert(ft_laser_ages_flat(z, 2) && !ft_laser_ages_flat(z, 1));
+        z[1].age = 0.001f;
+        assert(!ft_laser_ages_flat(z, 2) && !ft_laser_ages_flat(z, 0));
     }
 
     // Astra R3: the laser from a popup back onto its window. The window's enter is drained first, then the
@@ -1151,9 +1183,9 @@ int main(void) {
         enum { RIGHT = 3, WINDOW = 0, POPUP = 1 };
         const uint64_t overlay[] = {0x30, 0x31};
         const struct laser_ev ev[] = {
-            {RIGHT, false, false, 3, 0.002f, WINDOW},   // the window's enter
-            {RIGHT, false, false, 3, 0.006f, POPUP},    // the popup's last move, before it
-            {RIGHT, false, false, -1, 0.003f, POPUP},   // the popup's leave
+            {RIGHT, false, false, 3, 0.002f, WINDOW, 0},   // the window's enter
+            {RIGHT, false, false, 3, 0.006f, POPUP, 0},    // the popup's last move, before it
+            {RIGHT, false, false, -1, 0.003f, POPUP, 0},   // the popup's leave
         };
         struct ft_touch_clicks c = {0};
         unsigned app;
@@ -1164,6 +1196,95 @@ int main(void) {
         ft_touch_aim_init(&a);
         poll_lasers(&c, ev, 3, false, &app, &a, overlay);
         assert(a.panel == -1);   // (drain order: the bug)
+    }
+
+    // Astra R2 (council round 6): the wearer's touch holds Shift on a Moonlight PC's panel (101), and someone of a
+    // Together room given that PC presses and lets go of Left Shift there. Their key is one more holder: the host
+    // never hears it, and keeps the touch's Shift down (their release used to clear it, and ft-screens still
+    // counted it held: the next click went through unmodified). The other way round, theirs first, the touch's
+    // adds nothing, and the last to let go sends the release.
+    {
+        struct wire w = {.app = "display:X"};
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        ft_touch_init(&u);
+        const struct ft_touch_view r = on(101);
+        const struct ft_touch_io io = io_of(&w);
+        ft_touch_heard(&u, FT_TOUCH_A);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 1, 101}));
+        assert(ft_touch_peer_send(&u, &g, &io, 101, SH, true) && ft_touch_peer_send(&u, &g, &io, 101, SH, false));
+        assert(sent(&w, 0, NULL) && w.n_down == 1 && ft_touch_holding(&u, 101, SH));
+        const struct ft_touch_decision d = ft_touch_now(&u, &r);
+        assert(!ft_touch_short(&u, &d, 101));
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 0, 101}) && w.n_down == 0 && g.n == 0);
+        // theirs first: the touch's adds nothing; the touch let go first leaves theirs; theirs let go sends it
+        assert(ft_touch_peer_send(&u, &g, &io, 101, SH, true) && sent(&w, 1, (int[]){SH + PEER, 1, 101}));
+        ft_touch_heard(&u, FT_TOUCH_A);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(sent(&w, 0, NULL) && w.n_down == 1);
+        assert(ft_touch_peer_send(&u, &g, &io, 101, SH, false) && sent(&w, 1, (int[]){SH + PEER, 0, 101}) && g.n == 0);
+        // typing leaving it, the touch's Shift kept there: their Shift comes up on the host with the rest (ft-stream's
+        // blur), and nobody holds it there after but the touch, whose release then goes
+        ft_touch_heard(&u, FT_TOUCH_A);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 1, 101}) && ft_touch_peer_send(&u, &g, &io, 101, KEY_A, true) && sent(&w, 1, (int[]){KEY_A + PEER, 1, 101}));
+        ft_touch_remote_blur(&u, &g, &io, 101);
+        assert(sent(&w, 1, (int[]){0, 9, 101}) && w.kept == 1 && !ft_holds_by(&g, 101, KEY_A, FT_BY_PEER) && ft_holds_by(&g, 101, SH, FT_BY_TOUCH));
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 0, 101}) && g.n == 0);
+        ft_touch_peer_send(&u, &g, &io, 101, KEY_A, false);   // (their release: nothing down there now)
+        w.n = 0;
+        // a press the host turns away (its queue full): nobody holds it there, and its release goes nowhere
+        w.full = true;
+        assert(!ft_touch_peer_send(&u, &g, &io, 101, KEY_A, true) && g.n == 0);
+        w.full = false;
+        ft_touch_peer_send(&u, &g, &io, 101, KEY_A, false);
+        assert(sent(&w, 0, NULL));
+    }
+
+    // Opus F3 (council round 6): the touch's lone Alt on a Moonlight PC (101), then a keyboard's Win held there.
+    // ft-stream holds Win back until the next key (stream/streamkeys.h), so the host has Alt alone: lifting X
+    // sends its F24 guard, as with nothing else held (the Win counted as another modifier, and as input: a bare
+    // Alt went). A KWin window's host has the Win (no guard), and a key after the Win sends it (no guard either).
+    for (int c = 0; c < 3; ++c) {
+        struct wire w = {.app = c == 1 ? "kwin:{x}" : "display:X"};
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        ft_touch_init(&u);
+        const struct ft_touch_view r = on(101);
+        ft_touch_heard(&u, FT_TOUCH_X);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(relay(&w, &u, &g, META, 1, false, 101) == FT_RELAY_REMOTE);
+        if (c == 2) relay(&w, &u, &g, KEY_E, 1, false, 101), relay(&w, &u, &g, KEY_E, 0, false, 101);
+        assert(sent(&w, c == 2 ? 4 : 2, (int[]){AL, 1, 101, META, 1, 101, KEY_E, 1, 101, KEY_E, 0, 101}));
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, update(&u, &r, ft_holds_other_mods(&g, u.on, FT_BY_TOUCH)), false, false);
+        if (c == 0) assert(sent(&w, 3, (int[]){F24, 1, 101, F24, 0, 101, AL, 0, 101}));
+        else assert(sent(&w, 1, (int[]){AL, 0, 101}));
+    }
+    assert(ft_touch_meta_waits("display:{G}") && ft_touch_meta_waits("primary") && !ft_touch_meta_waits("kwin:{x}") &&
+           !ft_touch_meta_waits("window:1.2.3.4") && !ft_touch_meta_waits("apple:mac") && !ft_touch_meta_waits("peer:3") &&
+           !ft_touch_meta_waits(NULL) && !ft_touch_meta_waits(""));
+
+    // Opus F4 (council round 6): the right controller (3) aims at panel 2's window; a leave from that overlay
+    // by the headset (0), another controller (4) or the 3D mouse (7) leaves the aim alone (the headset's cleared
+    // both hands' aim); the controller's own leave, or one from no device, clears it (as vr.cpp's MoveAllAim).
+    {
+        const uint32_t none = 0xFFFFFFFFu, right = 3;
+        const uint32_t devs[] = {0, 4, 7, right, none};
+        for (unsigned i = 0; i < 5; ++i) {
+            struct ft_touch_aim a;
+            ft_touch_aim_init(&a);
+            ft_touch_aim_on(&a, 2, 0x30);
+            if (ft_touch_aim_leaves(devs[i], right, none)) ft_touch_aim_leave(&a, 0x30);
+            assert(a.panel == (i < 3 ? 2 : -1));
+        }
     }
 
     // full: a press with no room still goes, untracked (its release then goes too)

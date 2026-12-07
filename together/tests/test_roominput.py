@@ -96,6 +96,17 @@ class Giving(unittest.TestCase):
                                     "peer 2 scroll -240 120"])
         self.assertEqual((d.giver.passed, d.giver.dropped), (7, 0))
 
+    def test_a_touch_modifiers_key_goes_as_one(self):
+        # Astra R3 (council round 6): a touch modifier's key (proto/control.h's kActTouch) reaches ft-screens as
+        # one, which gives its lone Alt an F24 guard there (screens/peerinput.h): as "key" it went bare
+        d = Desk()
+        d.control, d.panels = control(0), panels([(2, 0, True)])
+        d.giver.look()
+        d.took()
+        d.giver.act(act(8, giver.TOUCH, 56, 1))
+        d.giver.act(act(8, giver.TOUCH, 56, 0))
+        self.assertEqual(d.took(), ["peer 2 touch 56 1", "peer 2 touch 56 0"])
+
     def test_a_window_of_the_pcs_is_the_remote_screen_it_stands_on(self):
         # ft-roompanels shares a window of the wearer's PC as the remote screen its stream is on
         # (roompanels/pcshares.py): the act goes there, and ft-screens gives it to that stream
@@ -129,7 +140,7 @@ class Giving(unittest.TestCase):
         d.control = control(0)
         d.giver.look()
         d.took()
-        for one in (b"", b"ok", act(8, 5, 1, 1), act(8, 255, 1, 1), act(8, giver.MOVE, 1, 1)[:-2]):
+        for one in (b"", b"ok", act(8, 6, 1, 1), act(8, 255, 1, 1), act(8, giver.MOVE, 1, 1)[:-2]):
             d.giver.act(one)
         self.assertEqual(d.took(), [])
         d.giver.act(act(10, giver.MOVE, 1, 1))   # panel 2 of this Frame's: ft-roompanels has no such share
