@@ -237,9 +237,9 @@ class KdeSpot(unittest.TestCase):
         self.patch.stop()
         self.tmp.cleanup()
 
-    def spot(self, panels, n, at, join=None, joins=""):
+    def spot(self, panels, n, at, join=None, joins="", broken=(), gen=None):
         screens = PanelsScreens(panels, joins)
-        word = ft_joins.kde_spot(screens, self.layout, n, pose_of(at), join, len(panels))
+        word = ft_joins.kde_spot(screens, self.layout, n, pose_of(at), join, len(panels), broken, gen)
         self.assertEqual(screens.told, [word])
         return word
 
@@ -261,10 +261,31 @@ class KdeSpot(unittest.TestCase):
         a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(90.0, 0.0, 0.8, 0.45, hand="left")
         self.assertEqual(self.spot([a, b, c], 2, b, join=(1, "above", "left")), "kdespot 2 1 above left")
 
+    def test_joins_to_it_that_wont_hold_there_are_broken(self):
+        """(Sol, #20 round 2) Screen 1 joined above Screen 2 at its left; Screen 2 dragged right under
+        Screen 1, out of snap range. ft-screens says Screen 1's join won't hold there (broken 1), so the
+        preview is what KDE does after the drop, which breaks it: below, centre, not left."""
+        a, c = panel(0.0, 0.0, 1.6, 0.9), panel(60.0, 0.0, 0.8, 0.45, hand="left")
+        b_now, b_at = panel(-40.0, 0.0, 0.8, 0.45), panel(0.0, -0.75, 0.8, 0.45)
+        self.assertEqual(self.spot([a, b_now, c], 2, b_at, joins="1:2:above:left", broken=[1]), "kdespot 2 1 below centre")
+        # (kept, the join would have given its point: what the preview said before)
+        self.assertEqual(self.spot([a, b_now, c], 2, b_at, joins="1:2:above:left"), "kdespot 2 1 below left")
+        # only joins to the dragged screen are dropped
+        self.assertEqual(self.spot([a, b_now, c], 2, b_at, joins="1:2:above:left", broken=[3]), "kdespot 2 1 below left")
+
+    def test_the_answer_names_its_question(self):
+        a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(90.0, 0.0, 0.8, 0.45, hand="left")
+        self.assertEqual(self.spot([a, b, c], 2, b, gen=7), "kdespot 2 1 above centre gen 7")
+
     def test_parse(self):
-        self.assertEqual(ft_joins.parse_spot(["2"] + ["0"] * 12), (2, [0.0] * 12, None))
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["0"] * 12), (2, [0.0] * 12, None, [], None))
         self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["1", "above", "left"])[2], (1, "above", "left"))
-        for bad in (["2"], ["x"] + ["0"] * 12, ["2"] + ["0"] * 11 + ["y"], ["2"] + ["0"] * 12 + ["1", "above", "top"]):
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["1", "above", "left", "broken", "3", "4", "gen", "9"])[2:],
+                         ((1, "above", "left"), [3, 4], 9))
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["gen", "9", "broken", "1"])[2:], (None, [1], 9))
+        for bad in (["2"], ["x"] + ["0"] * 12, ["2"] + ["0"] * 11 + ["y"], ["2"] + ["0"] * 12 + ["1", "above", "top"],
+                    ["2"] + ["0"] * 12 + ["gen"], ["2"] + ["0"] * 12 + ["gen", "x"], ["2"] + ["0"] * 12 + ["broken", "x"],
+                    ["2"] + ["0"] * 12 + ["what"]):
             with self.assertRaises(RuntimeError, msg=bad):
                 ft_joins.parse_spot(bad)
 

@@ -49,6 +49,7 @@ void TurnWord(const char *words, char *reply, int size) {
         if (!GripPose(*s, &p)) return (void)std::snprintf(reply, size, "error no pose");
         if (s->snapNow.on()) SetAbsolute(*s, p);
         s->snapNow = s->kdeSpot = {};
+        KdeSpotForget();   // (an answer on its way would light the KDE glow again mid-turn: Sol, #20 round 2)
         s->turnFrom = p, s->turning = true;
         std::printf("screen %d: two-hand turn\n", ScreenIndexOf(*s) + 1);
     } else if (!std::strcmp(words, "end")) {

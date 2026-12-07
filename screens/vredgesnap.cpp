@@ -95,7 +95,9 @@ struct KdeAsk {
     int64_t sentMs = -1;       // waiting for the answer since (-1: not waiting)
     Mat pose{};
     edgesnap::Join join;
+    int gen = 0;               // the question's generation, said back: an answer to another isn't taken
 } g_kdeAsk;
+int g_kdeGen = 0;
 constexpr int64_t kKdeAskMs = 1500;   // no answer by then: asked again
 
 void AskKdeSpot(int index, const Mat &p, const edgesnap::Join &j) {
@@ -109,8 +111,20 @@ void AskKdeSpot(int index, const Mat &p, const edgesnap::Join &j) {
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 4; ++c) std::snprintf(num, sizeof num, "%.5f", p.m[r][c]), args.push_back(num);
     if (j.on()) args.insert(args.end(), {std::to_string(j.to + 1), edgesnap::Name(j.rel), edgesnap::Name(j.point)});
+    // the joins to it that won't hold where it would drop, as the drop judges them (SnapDropped): broken
+    // there, so the rule's answer is KDE's after the drop (Sol, #20 round 2)
+    const auto self = g_screens.find(index);
+    std::vector<std::string> broken;
+    for (auto &[i, o] : g_screens) {
+        Mat q;
+        if (i == index || o.join.to != index || !o.join.on() || self == g_screens.end()) continue;
+        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), PanelOf(index, self->second, p), o.join))
+            broken.push_back(std::to_string(i + 1));
+    }
+    if (!broken.empty()) args.push_back("broken"), args.insert(args.end(), broken.begin(), broken.end());
+    args.insert(args.end(), {"gen", std::to_string(++g_kdeGen)});
     RunLayout(args);
-    a.panel = index, a.sentMs = now, a.pose = p, a.join = j;
+    a.panel = index, a.sentMs = now, a.pose = p, a.join = j, a.gen = g_kdeGen;
 }
 }  // namespace
 
@@ -135,21 +149,27 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
     if (!(s.snapNow == was)) Log(index, s.snapNow.on() ? "snap:" : "snap: let go", s.snapNow);
 }
 
-bool SetKdeSpot(int index, const edgesnap::Join &j) {
+bool SetKdeSpot(int index, const edgesnap::Join &j, int gen) {
     const auto it = g_screens.find(index);
     if (it == g_screens.end() || (j.to >= 0 && (!edgesnap::Stacked(j.rel) || !j.on()))) return false;
-    if (g_kdeAsk.panel == index) g_kdeAsk.sentMs = -1;
+    // only the answer to the question waiting now, for this panel's one-hand move: one from before a drop
+    // or a two-hand turn (KdeSpotForget) is late, and lights nothing
+    KdeAsk &a = g_kdeAsk;
+    if (a.sentMs < 0 || a.panel != index || gen != a.gen) return true;
+    a.sentMs = -1;
     Screen &s = it->second;
-    if (s.drag == Drag::Move && g_kdeAsk.panel == index) s.kdeSpot = j.to >= 0 ? j : edgesnap::Join{};   // (let go meanwhile: late)
+    if (s.drag == Drag::Move && !s.turning) s.kdeSpot = j.to >= 0 ? j : edgesnap::Join{};
     return true;
 }
+
+void KdeSpotForget() { g_kdeAsk = {}; }
 
 void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     std::vector<int> changed;
     const edgesnap::Join before = s.join;
     s.join = {};
     s.snapNow = s.kdeSpot = {};
-    g_kdeAsk = {};   // (the next drag asks afresh, without waiting on this one's answer)
+    KdeSpotForget();   // (the next drag asks afresh, without waiting on this one's answer)
     Mat p, q;
     double head[3];
     const auto to = g_screens.find(snapped.to);

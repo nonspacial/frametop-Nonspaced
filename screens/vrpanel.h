@@ -505,7 +505,8 @@ void RestoreJoins(const std::map<int, edgesnap::Join> &was);
 void HoldJoinKeeping();
 void KeepHeldJoins();
 bool SetJoin(int index, const edgesnap::Join &j);   // `join`: false, no such panel (or j's isn't)
-bool SetKdeSpot(int index, const edgesnap::Join &j);   // `kdespot`, ft-layout's answer: false, no such panel (or j's isn't)
+bool SetKdeSpot(int index, const edgesnap::Join &j, int gen);   // `kdespot`, ft-layout's answer to question `gen`: false, no such panel (or j's isn't)
+void KdeSpotForget();   // a question waiting for it is forgotten: its answer is late (a drop, a two-hand turn)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner

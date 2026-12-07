@@ -172,11 +172,12 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      (ft-screens) panel N was let go joined to panel TO (edge
                                      snapping): REL left|right|above|below of it, at its snap point
                                      POINT; or N isn't joined any more. Kept in N's entry (ft_joins)
-  ft-layout kde-spot N POSE(12) [TO REL POINT]
+  ft-layout kde-spot N POSE(12) [TO REL POINT] [broken M...] [gen G]
                                      (ft-screens) desktop screen N dragged to POSE (a 3x4's rows),
                                      snapped there or not: where the KDE layout rule would put it, told
                                      back as `kdespot N TO above|below POINT` or `kdespot N none` (its
-                                     glow on the screen under it; ft_joins)
+                                     glow on the screen under it; ft_joins), with `gen G` if asked;
+                                     broken: screens whose joins to N won't hold there, left out
   ft-layout curve-radius N RADIUS    (ft-screens) panel N's bar menu set its curve radius (metres,
                                      0: automatic): kept for that screen or remote display
                                      (ft_curveradius)
@@ -2251,7 +2252,8 @@ def arrangement(sizes, layout=None):
 def kde_arranged(sizes, layout=None, moved=None, sock=None):
     """kde_layout.arrange_joined's result for the Frame desktop's screens as they are round you now
     (arrangement), or None. `moved`: (0-based index, its "get", its join (to, rel, point) 1-based or
-    None): that screen where a hand would drop it (ft_joins.kde_spot, the edge snap's glow)."""
+    None[, the screens (1-based) whose joins to it won't hold there]): that screen where a hand would
+    drop it (ft_joins.kde_spot, the edge snap's glow), its joins as the drop will leave them."""
     if backend() != "screens":
         return None
     layout = layout or load_layout()
@@ -2264,13 +2266,16 @@ def kde_arranged(sizes, layout=None, moved=None, sock=None):
     except (RuntimeError, ValueError, IndexError):
         return None
     if moved is not None:
-        i, get, join = moved
+        i, get, join, *rest = moved
         gets[i] = get
         live = dict(live or {})
         if join:
             live[i + 1] = join
         else:
             live.pop(i + 1, None)
+        for m in (rest[0] if rest else ()):   # (joins to it the drop breaks: edgesnap::Holds)
+            if m in live and live[m][0] == i + 1:
+                del live[m]
     joins = ft_joins.kde_joins(layout, live, len(sizes))
     monitors = [{"name": i, "size": sizes[i], "panel": g if g["hand"] == "none" else None,   # (pinned: none)
                  "hidden": bool(screen_entry(layout, i).get("hidden"))} for i, g in enumerate(gets)]

@@ -46,7 +46,7 @@ struct Cmd {
     int ms = 0;                           // hold
     int k0 = 0;                           // sub
     int on = 0;                           // minimized
-    int seq = 0;                          // pulled
+    int seq = 0;                          // pulled; kdespot: its question's generation (-1: none)
     int gx = 0, gy = 0;                   // torn
     char mod[16] = {}, b1[16] = {}, b2[16] = {}, b3[16] = {};  // windowdrag
     double da = 0, db = 0;                // carryturn
@@ -109,9 +109,16 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "join %d %d %15s %15s", &c.n, &c.to, c.word, c.hand) == 4) return Join;
     if (std::sscanf(cmd, "join %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "none")) return c.to = -1, Join;
     if (std::strcmp(cmd, "joins") == 0) return Joins;
-    // "kdespot N TO REL POINT" or "kdespot N none": ft-layout kde-spot's answer (the KDE layout's snap point)
-    if (std::sscanf(cmd, "kdespot %d %d %15s %15s", &c.n, &c.to, c.word, c.hand) == 4) return KdeSpotSet;
-    if (std::sscanf(cmd, "kdespot %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "none")) return c.to = -1, KdeSpotSet;
+    // "kdespot N TO REL POINT [gen G]" or "kdespot N none [gen G]": ft-layout kde-spot's answer (the KDE
+    // layout's snap point) to the question of generation G (seq; -1 without one: no question's)
+    if (!std::strncmp(cmd, "kdespot ", 8)) {
+        c.seq = -1;
+        int got = std::sscanf(cmd, "kdespot %d %d %15s %15s gen %d", &c.n, &c.to, c.word, c.hand, &c.seq);
+        if (got >= 4) return KdeSpotSet;
+        got = std::sscanf(cmd, "kdespot %d %15s gen %d", &c.n, c.word, &c.seq);
+        if (got >= 2 && !std::strcmp(c.word, "none")) return c.to = -1, KdeSpotSet;
+        c.seq = 0;
+    }
     if (std::strncmp(cmd, "screens", 7) == 0) return Screens;
     if (std::strcmp(cmd, "universe") == 0) return Universe;
     // "recentre", or "recentre N DEGREES": the screen the rest go by, and where the layout has it round you
