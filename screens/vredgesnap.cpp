@@ -7,7 +7,7 @@
 // profiles and the KDE layout's snap points). Its neighbour's joins to it break when it moves off them.
 //   While it snaps, a short bar in the glow colour (SNAP_GLOW_COLOR, cyan by default: white is the resize
 // edge's) lights on both edges at the snap point, and one on the desktop screen under a desktop screen
-// at the snap point the KDE layout rule will take there (edgesnap::KdeSpot). They fade on the drop.
+// at the snap point the KDE layout rule will take there (ft-layout kde-spot: SnapMove). They fade on the drop.
 
 #include "vrpanel.h"
 #include "barhit.h"
@@ -39,11 +39,11 @@ SnapPanel PanelOf(int i, const Screen &s, const Mat &p) {
     o.id = i, o.pose = p, o.width = s.metres, o.height = s.heightMetres(), o.curve = s.curve;
     return o;
 }
-std::vector<SnapPanel> Others(int index, bool desktopOnly) {
+std::vector<SnapPanel> Others(int index) {
     std::vector<SnapPanel> out;
     for (auto &[i, o] : g_screens) {
         Mat p;
-        if (i != index && (!desktopOnly || o.Desktop()) && Snappable(i, o, &p)) out.push_back(PanelOf(i, o, p));
+        if (i != index && Snappable(i, o, &p)) out.push_back(PanelOf(i, o, p));
     }
     return out;
 }
@@ -85,35 +85,63 @@ void Keep(const std::vector<int> &changed) {
 }
 }  // namespace
 
-// The Frame desktop's centre panel for the KDE layout rule (ft_layout.arrangement): Screen 1, shown or
-// hidden, if it's in the room; else the first desktop screen in the room (kde_layout.py's arrange: the
-// first with a panel). Wrist-pinned and tiled ones have none.
-static bool KdeCentre(SnapPanel *out) {
-    for (auto &[i, o] : g_screens) {
-        Mat p;
-        if (o.Desktop() && o.pinned == kNone && !o.dashWait && !TileAnchored(i) && ScreenPose(o, &p)) return *out = PanelOf(i, o, p), true;
-    }
-    return false;
+// The KDE layout's snap point under a dragged desktop screen, for its glow: the rule itself says it
+// (ft-layout kde-spot runs kde_layout with the screen where it would drop, its row included: Sol, #20),
+// answering `kdespot` (SetKdeSpot). One question at a time, asked again once the screen has moved a
+// centimetre or its edge snap changed.
+namespace {
+struct KdeAsk {
+    int panel = -1;            // asked for (-1: none since the last drop)
+    int64_t sentMs = -1;       // waiting for the answer since (-1: not waiting)
+    Mat pose{};
+    edgesnap::Join join;
+} g_kdeAsk;
+constexpr int64_t kKdeAskMs = 1500;   // no answer by then: asked again
+
+void AskKdeSpot(int index, const Mat &p, const edgesnap::Join &j) {
+    KdeAsk &a = g_kdeAsk;
+    const int64_t now = NowMs();
+    if (a.sentMs >= 0 && now - a.sentMs < kKdeAskMs) return;
+    const double moved = std::hypot(p.m[0][3] - a.pose.m[0][3], p.m[1][3] - a.pose.m[1][3], p.m[2][3] - a.pose.m[2][3]);
+    if (a.sentMs < 0 && a.panel == index && a.join == j && moved < 0.01) return;   // (answered for this)
+    char num[24];
+    std::vector<std::string> args = {"kde-spot", std::to_string(index + 1)};
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c) std::snprintf(num, sizeof num, "%.5f", p.m[r][c]), args.push_back(num);
+    if (j.on()) args.insert(args.end(), {std::to_string(j.to + 1), edgesnap::Name(j.rel), edgesnap::Name(j.point)});
+    RunLayout(args);
+    a.panel = index, a.sentMs = now, a.pose = p, a.join = j;
 }
+}  // namespace
 
 void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
     const edgesnap::Join was = s.snapNow;
     const Mat raw = *p;
-    s.snapNow = s.kdeSpot = {};
+    s.snapNow = {};
     double head[3];
     if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadAt(head)) {
-        SnapPanel me = PanelOf(index, s, *p);
         edgesnap::Snap<Mat> snap;
-        if (edgesnap::Find(me, Others(index, false), head, &snap)) {
-            *p = snap.pose, me.pose = snap.pose;
-            s.snapNow = snap.join;
+        if (edgesnap::Find(PanelOf(index, s, *p), Others(index), head, &snap)) {
+            *p = snap.pose;
+            s.snapNow = snap.join, s.snapRaw = raw;
         }
-        // the desktop screen under a desktop screen: where the KDE layout puts it (Screen 1 the centre panel)
-        SnapPanel centre;
-        if (s.Desktop() && KdeCentre(&centre)) edgesnap::KdeSpot(me, Others(index, true), centre, head, s.snapNow, &s.kdeSpot);
-        if (s.snapNow.on()) s.snapRaw = raw;
+        // the desktop screen under a desktop screen: where the KDE layout puts it, asked (its answer stays
+        // till the next)
+        if (s.Desktop()) AskKdeSpot(index, *p, s.snapNow);
+        else s.kdeSpot = {};
+    } else {
+        s.kdeSpot = {};
     }
     if (!(s.snapNow == was)) Log(index, s.snapNow.on() ? "snap:" : "snap: let go", s.snapNow);
+}
+
+bool SetKdeSpot(int index, const edgesnap::Join &j) {
+    const auto it = g_screens.find(index);
+    if (it == g_screens.end() || (j.to >= 0 && (!edgesnap::Stacked(j.rel) || !j.on()))) return false;
+    if (g_kdeAsk.panel == index) g_kdeAsk.sentMs = -1;
+    Screen &s = it->second;
+    if (s.drag == Drag::Move && g_kdeAsk.panel == index) s.kdeSpot = j.to >= 0 ? j : edgesnap::Join{};   // (let go meanwhile: late)
+    return true;
 }
 
 void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
@@ -121,6 +149,7 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     const edgesnap::Join before = s.join;
     s.join = {};
     s.snapNow = s.kdeSpot = {};
+    g_kdeAsk = {};   // (the next drag asks afresh, without waiting on this one's answer)
     Mat p, q;
     double head[3];
     const auto to = g_screens.find(snapped.to);
@@ -147,12 +176,16 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     Keep(changed);
 }
 
-void SnapSettle(Screen &s, int index, const Mat &to) {
+void SnapRewound(Screen &s, int index, const Mat &to) {
     Mat p = to;
     SnapMove(s, index, edgesnap::Move::HandPinch, &p);   // (the drop was a hand's: hand input's rewind)
+    SetAbsolute(s, p);
+}
+
+void SnapSettle(Screen &s, int index, const Mat &to) {
+    SnapRewound(s, index, to);
     const edgesnap::Join snapped = s.snapNow;
     s.snapNow = s.kdeSpot = {};
-    SetAbsolute(s, p);
     SnapDropped(s, index, snapped);
 }
 

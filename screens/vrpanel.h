@@ -492,6 +492,8 @@ void UpdateSnapGlow();
 // A let-go's rewind (hand input's Settle) to `to`: the drop decided again there, snapped or not, so the
 // pose and the join agree.
 void SnapSettle(Screen &s, int index, const Mat &to);
+// ...or, before its drop (FinishDrag), the panel put at `to` snapped there or not: the drop decides from it.
+void SnapRewound(Screen &s, int index, const Mat &to);
 // Where the hand has it: snapped, the pose before the snap; else where it is. A carry taken up again
 // (Meta+A's Ctrl or Alt, hand input's Panel::grip) starts there.
 bool GripPose(const Screen &s, Mat *out);
@@ -503,6 +505,7 @@ void RestoreJoins(const std::map<int, edgesnap::Join> &was);
 void HoldJoinKeeping();
 void KeepHeldJoins();
 bool SetJoin(int index, const edgesnap::Join &j);   // `join`: false, no such panel (or j's isn't)
+bool SetKdeSpot(int index, const edgesnap::Join &j);   // `kdespot`, ft-layout's answer: false, no such panel (or j's isn't)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner

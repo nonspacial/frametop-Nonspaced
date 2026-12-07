@@ -365,6 +365,21 @@ def arrange_joined(monitors, eye, centre, joins):
     return arrange(monitors, eye, centre, snaps) if snaps else got
 
 
+def row_spot(snaps, name):
+    """Where the row panel `name` is in snaps by, from arrange()'s "snaps": ("above" | "below", the
+    panel under (over) it, snap point), following the panels beside it to the one the row snaps by;
+    None for a panel of the centre row (beside its neighbours toward the centre panel). The edge
+    snap's glow on the panel under a dragged one shows it (ft_joins.kde_spot)."""
+    seen = set()
+    while name in snaps and name not in seen:
+        seen.add(name)
+        kind, to, point = snaps[name]
+        if kind != "beside":
+            return kind, to, point
+        name = to
+    return None
+
+
 def parked(positions, sizes, names):
     """`positions` with the monitors `names` added after the layout, one beside the next from the
     right edge of the one reaching furthest right, at its top: where the Frame's desktop keeps the

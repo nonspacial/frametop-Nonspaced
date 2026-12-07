@@ -48,7 +48,7 @@ int main() {
         {"tiles set 1 tile 0 0 0 1 1 1 0", Tiles}, {"floatapp 5 org.kde.dolphin", FloatApp},
         {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
         {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock}, {"join 2 1 right top", Join}, {"join 2 none", Join},
-        {"joins", Joins},
+        {"joins", Joins}, {"kdespot 2 1 above right", KdeSpotSet}, {"kdespot 2 none", KdeSpotSet},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -182,7 +182,10 @@ int main() {
                    Parse("join 3 101 above left", t) == Join && t.n == 3 && t.to == 101 && !std::strcmp(t.word, "above") && !std::strcmp(t.hand, "left")); }
     { Cmd t; check("join none: not joined", Parse("join 3 none", t) == Join && t.n == 3 && t.to == -1); }
     check("join: a place and a point, or none", V("join 3") == Unknown && V("join 3 2 above") == Unknown && V("join 3 nothing") == Unknown);
-    check("groups: joins are panels'", GroupOf(Join) == PanelGroup && GroupOf(Joins) == PanelGroup);
+    { Cmd t; check("kdespot: the screen, the one under it, above or below, the snap point",
+                   Parse("kdespot 2 1 above right", t) == KdeSpotSet && t.n == 2 && t.to == 1 && !std::strcmp(t.word, "above") && !std::strcmp(t.hand, "right")); }
+    { Cmd t; check("kdespot none", Parse("kdespot 2 none", t) == KdeSpotSet && t.to == -1); }
+    check("groups: joins are panels'", GroupOf(Join) == PanelGroup && GroupOf(Joins) == PanelGroup && GroupOf(KdeSpotSet) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 
     // Which handler runs each verb (ft_vr_command's dispatch): every verb has one, Unknown none.

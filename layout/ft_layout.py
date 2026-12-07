@@ -172,6 +172,11 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      (ft-screens) panel N was let go joined to panel TO (edge
                                      snapping): REL left|right|above|below of it, at its snap point
                                      POINT; or N isn't joined any more. Kept in N's entry (ft_joins)
+  ft-layout kde-spot N POSE(12) [TO REL POINT]
+                                     (ft-screens) desktop screen N dragged to POSE (a 3x4's rows),
+                                     snapped there or not: where the KDE layout rule would put it, told
+                                     back as `kdespot N TO above|below POINT` or `kdespot N none` (its
+                                     glow on the screen under it; ft_joins)
   ft-layout curve-radius N RADIUS    (ft-screens) panel N's bar menu set its curve radius (metres,
                                      0: automatic): kept for that screen or remote display
                                      (ft_curveradius)
@@ -2239,23 +2244,39 @@ def arrangement(sizes, layout=None):
     {0-based index: (x, y)}. Hidden screens and those pinned to a wrist or to your head (Keep in
     View) are left out of it and go after it, at its right end. None when there's nothing to go by
     (gamescope, no ft-screens)."""
+    got = kde_arranged(sizes, layout)
+    return None if got is None else kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
+
+
+def kde_arranged(sizes, layout=None, moved=None, sock=None):
+    """kde_layout.arrange_joined's result for the Frame desktop's screens as they are round you now
+    (arrangement), or None. `moved`: (0-based index, its "get", its join (to, rel, point) 1-based or
+    None): that screen where a hand would drop it (ft_joins.kde_spot, the edge snap's glow)."""
     if backend() != "screens":
         return None
     layout = layout or load_layout()
     try:
-        sock = screens_socket()
+        sock = sock or screens_socket()
         eye = tuple(map(float, sock.ask("head").split()[1:4]))
         gets = [parse_get(sock.ask(f"get {i + 1}")) for i in range(len(sizes))]
         import ft_joins
-        joins = ft_joins.kde_joins(layout, ft_joins.live(sock), len(sizes))
+        live = ft_joins.live(sock)
     except (RuntimeError, ValueError, IndexError):
         return None
+    if moved is not None:
+        i, get, join = moved
+        gets[i] = get
+        live = dict(live or {})
+        if join:
+            live[i + 1] = join
+        else:
+            live.pop(i + 1, None)
+    joins = ft_joins.kde_joins(layout, live, len(sizes))
     monitors = [{"name": i, "size": sizes[i], "panel": g if g["hand"] == "none" else None,   # (pinned: none)
                  "hidden": bool(screen_entry(layout, i).get("hidden"))} for i, g in enumerate(gets)]
     screen_1 = 0   # the centre panel: the Frame's desktop has no primary monitor (GLOSSARY.md)
     # (screens joined in VR at the snap points they're snapped at there: ft-screens' joins, or the file's)
-    got = kde_layout.arrange_joined(monitors, eye, screen_1, joins)
-    return kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
+    return kde_layout.arrange_joined(monitors, eye, screen_1, joins)
 
 
 def send_layout_scales(layout, count):
@@ -2554,6 +2575,9 @@ def main(argv):
         elif cmd == "join":
             import ft_joins   # (its own module: panels joined in VR, edgesnap.h)
             ft_joins.command(argv[2:])
+        elif cmd == "kde-spot":
+            import ft_joins
+            ft_joins.kde_spot_command(argv[2:])
         elif cmd == "curve-radius":
             import ft_curveradius   # (its own module: a display's curve radius set in its bar's menu)
             ft_curveradius.command(argv[2:])

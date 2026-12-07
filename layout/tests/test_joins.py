@@ -189,5 +189,85 @@ class Joins(unittest.TestCase):
         self.assertEqual(ft_joins.kde_joins(lay, {3: (1, "above", "right"), 2: (101, "left", "top")}, 3), {2: (0, "above", "right")})
 
 
+def panel(across, height, w, h, d=2.0, hand="none"):
+    """ft-screens' "get" for a flat panel facing an eye at (0, 1.2, 0), `across` degrees right."""
+    import math
+    a = math.radians(across)
+    return {"center": (d * math.sin(a), 1.2 + height, -d * math.cos(a)), "x": (math.cos(a), 0.0, math.sin(a)),
+            "y": (0.0, 1.0, 0.0), "z": (-math.sin(a), 0.0, math.cos(a)), "metres": w, "height": h, "curve": 0.0, "hand": hand}
+
+
+class PanelsScreens:
+    """ft-screens with made-up panels: "head", "get N", "joins"; what else it's told is recorded."""
+
+    def __init__(self, panels, joins=""):
+        self.panels, self.joins, self.told = panels, joins, []
+
+    def ask(self, text, timeout=10.0):
+        if text == "head":
+            return "ok 0.0 1.2 0.0 0.0"
+        if text == "joins":
+            return f"ok {self.joins} glow - kde -"
+        if text.startswith("get "):
+            p = self.panels[int(text.split()[1]) - 1]
+            nums = [*p["center"], *p["x"], *p["y"], *p["z"], p["metres"], p["height"], p["curve"]]
+            return "ok " + " ".join(f"{v:.6f}" for v in nums) + f" {p['hand']}"
+        self.told.append(text)
+        return "ok"
+
+
+def pose_of(p):
+    """A get's pose as the 12 numbers ft-screens sends (a 3x4's rows)."""
+    c, x, y, z = p["center"], p["x"], p["y"], p["z"]
+    return [x[0], y[0], z[0], c[0], x[1], y[1], z[1], c[1], x[2], y[2], z[2], c[2]]
+
+
+class KdeSpot(unittest.TestCase):
+    """The edge snap's glow on the screen under a dragged one: the whole KDE layout rule, run with the
+    dragged screen where it would drop (Sol, #20: a row of two over one screen snaps as one)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.m = fresh(pathlib.Path(self.tmp.name))
+        self.patch = mock.patch.object(ft_joins, "L", self.m)
+        self.patch.start()
+        self.layout = {"screens": [{"size": [1920, 1080]}, {"size": [960, 540]}, {"size": [960, 540]}]}
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def spot(self, panels, n, at, join=None, joins=""):
+        screens = PanelsScreens(panels, joins)
+        word = ft_joins.kde_spot(screens, self.layout, n, pose_of(at), join, len(panels))
+        self.assertEqual(screens.told, [word])
+        return word
+
+    def test_a_row_of_two_over_one_screen(self):
+        a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(-21.0, 0.7, 0.8, 0.45)
+        # Screen 2 dragged to b: alone it would go at Screen 1's centre; beside Screen 3, the row's right
+        self.assertEqual(self.spot([a, b, c], 2, b), "kdespot 2 1 above right")
+        self.assertEqual(self.spot([a, b, c], 3, c), "kdespot 3 1 above right")
+        far = panel(-21.0, 0.7, 0.8, 0.45, hand="left")   # (Screen 3 on a wrist: Screen 2 alone)
+        self.assertEqual(self.spot([a, b, far], 2, b), "kdespot 2 1 above centre")
+
+    def test_where_it_would_drop_not_where_it_is(self):
+        a, c = panel(0.0, 0.0, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9)
+        b_now = panel(-45.0, 0.0, 0.8, 0.45)   # (in the centre row now)
+        self.assertEqual(self.spot([a, b_now, c], 2, panel(-10.0, -0.7, 0.8, 0.45)), "kdespot 2 1 below left")
+        self.assertEqual(self.spot([a, b_now, c], 2, b_now), "kdespot 2 none")
+
+    def test_its_edge_snap_is_the_spot(self):
+        a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(90.0, 0.0, 0.8, 0.45, hand="left")
+        self.assertEqual(self.spot([a, b, c], 2, b, join=(1, "above", "left")), "kdespot 2 1 above left")
+
+    def test_parse(self):
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["0"] * 12), (2, [0.0] * 12, None))
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["1", "above", "left"])[2], (1, "above", "left"))
+        for bad in (["2"], ["x"] + ["0"] * 12, ["2"] + ["0"] * 11 + ["y"], ["2"] + ["0"] * 12 + ["1", "above", "top"]):
+            with self.assertRaises(RuntimeError, msg=bad):
+                ft_joins.parse_spot(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

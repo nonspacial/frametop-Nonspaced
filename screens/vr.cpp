@@ -2254,7 +2254,7 @@ void UpdateGuides() {
     const Screen *carried = nullptr;
     Mat d, p, head;
     for (auto &[i, s] : g_screens)
-        if (s.drag == Drag::Move && !s.layoutHeld && DevicePose(s.dragDevice, &d) && ScreenPose(s, &p)) {
+        if (s.drag == Drag::Move && !s.layoutHeld && DevicePose(s.dragDevice, &d) && GripPose(s, &p)) {   // (as CheckWristAim)
             carried = &s;
             break;
         }
@@ -2513,11 +2513,12 @@ void UpdateToggleCarry(Screen &s) {
     }
     // snapped to a neighbour's edge, but not while Alt turns it about its centre (the carry's ray, plane and
     // turn stay the hand's: vredgesnap.cpp)
+    const Mat raw = p;   // (the wrist's aim goes by it, not the snap)
     if (mode != 2) SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
     else s.snapNow = s.kdeSpot = {};
     SetAbsolute(s, p);
     Mat d;
-    if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, p);
+    if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, raw);
 }
 
 // Pose p with its roll undone, so its bottom edge is level, about the point pivotLocal (in it), facing
@@ -2565,10 +2566,12 @@ void UpdateDrag(Screen &s, int index) {
             const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
             p = Mul(FacingPose(at, head), s.dragTurn);
         }
-        // snapped to a neighbour's edge (vredgesnap.cpp): dragRel stays the hand's, so it lets go 5 cm off it
+        // snapped to a neighbour's edge (vredgesnap.cpp): dragRel stays the hand's, so it lets go 5 cm off it.
+        // Only the panel's place takes the snap: the wrist's aim goes by where the hand has it (Sol, #20)
+        const Mat raw = p;
         SnapMove(s, index, IsHandController(s.dragDevice) || s.dragFacing ? edgesnap::Move::LaserDrag : edgesnap::Move::Mouse3D, &p);
         SetAbsolute(s, p);
-        CheckWristAim(s, d, p);
+        CheckWristAim(s, d, raw);
         return;
     }
     if (s.drag == Drag::Roll) {
@@ -5673,6 +5676,12 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
     UpdateResizeVisuals();
 
     std::set<int> letGo, thrown;   // panels a hand let go of, and ones thrown, this tick
+    // a let-go's rewind (Settle, just after its GrabEnd, this tick): the drop is decided from where it
+    // settles, once, so one join is kept (Sol, #20)
+    std::map<int, Mat> rewound;
+    std::set<int> settled;
+    for (const handinput::Event &e : g_handInput.events())
+        if (e.type == handinput::Event::Settle) rewound[e.panel] = e.to;
     for (const handinput::Event &e : g_handInput.events()) {
         if (e.type == handinput::Event::Spin) {   // the lazy susan by hand: swept left, the panel on the right comes (next)
             char reply[96];
@@ -5706,8 +5715,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 break;
             case handinput::Event::Spin: break;   // (handled above)
             case handinput::Event::Settle:   // a let-go's rewind (handinput Params::rewindMs): just after its GrabEnd
-                // (the drop decided again where it settles: snapped or not, the pose and the join agree)
-                if (s.drag == Drag::None && s.pinned == kNone) SnapSettle(s, e.panel, e.to);
+                // (its GrabEnd put it there already; one whose drag ended otherwise: the drop decided again where
+                // it settles, snapped or not, so the pose and the join agree)
+                if (!settled.count(e.panel) && s.drag == Drag::None && s.pinned == kNone) SnapSettle(s, e.panel, e.to);
                 break;
             case handinput::Event::Scroll:
                 s.inputMs = s.useMs = NowMs();
@@ -5770,6 +5780,10 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                     }
                     ApplyAlpha(s);
                 } else {
+                    if (const auto r = rewound.find(e.panel); r != rewound.end() && s.pinned == kNone) {
+                        SnapRewound(s, e.panel, r->second);   // (where it settles, snapped there or not: the drop's)
+                        settled.insert(e.panel);
+                    }
                     FinishDrag(s, e.panel);
                     letGo.insert(e.panel);
                 }

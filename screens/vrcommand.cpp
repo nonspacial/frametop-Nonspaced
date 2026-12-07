@@ -183,6 +183,17 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     case vrcmd::Joins:
         std::snprintf(reply, size, "%s", JoinsReply().c_str());
         return;
+    case vrcmd::KdeSpotSet: {
+        edgesnap::Join j;
+        if (parsed.to >= 0) {
+            j.to = parsed.to - 1;
+            if (!edgesnap::Parse(word, &j.rel) || !edgesnap::Parse(hand, &j.point))
+                return (void)std::snprintf(reply, size, "error kdespot <screen> <screen> above|below left|centre|right, or none");
+        }
+        if (!SetKdeSpot(n - 1, j)) return (void)std::snprintf(reply, size, "error kdespot: no such screen, or not above or below");
+        std::snprintf(reply, size, "ok");
+        return;
+    }
     case vrcmd::Get: {
         Screen *s = Find(n);
         Mat m;
@@ -449,6 +460,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   join <screen> <screen> left|right|above|below top|centre|bottom|left|right   joined to that one: beside
 //                             it at its top edge, centre or bottom edge, or above or below it at its left
 //                             edge, centre or right edge (edgesnap.h; it isn't moved). join <screen> none
+//   kdespot <screen> <screen> above|below left|centre|right, or kdespot <screen> none   (ft-layout kde-spot's
+//                    answer) where the KDE layout rule puts a dragged desktop screen: its glow on the one under it
 //   joins         -> "ok N:TO:REL:POINT ... glow N:TO:REL:POINT kde TO:REL:POINT"   each join; the snap a hand
 //                    has now and the KDE layout's snap point on the desktop screen under it ("-": none)
 //   get <screen>  -> "ok x y z  xx xy xz  yx yy yz  zx zy zz  width height curve pin

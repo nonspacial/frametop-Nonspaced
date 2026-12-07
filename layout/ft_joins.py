@@ -183,3 +183,58 @@ def kde_joins(layout, now, count):
         if 1 <= n <= count and 1 <= to <= count and n != to:
             out[n - 1] = (to - 1, rel, point)
     return out
+
+
+def parse_spot(args):
+    """(n, pose [12], join (to, rel, point) or None) from `N POSE(12) [TO REL POINT]`, or RuntimeError."""
+    usage = "usage: ft-layout kde-spot N POSE(12 numbers) [TO REL POINT]"
+    if len(args) not in (13, 16) or not args[0].isdigit():
+        raise RuntimeError(usage)
+    try:
+        pose = [float(v) for v in args[1:13]]
+    except ValueError:
+        raise RuntimeError(usage) from None
+    join = None
+    if len(args) == 16:
+        if not args[13].isdigit() or args[14] not in RELS or args[15] not in POINTS[args[14]]:
+            raise RuntimeError(usage)
+        join = (int(args[13]), args[14], args[15])
+    return int(args[0]), pose, join
+
+
+def kde_spot(sock, layout, n, pose, join, count):
+    """Where the KDE layout rule puts desktop screen n (1-based) dropped at `pose` (a 3x4's rows),
+    joined by `join` or not, with the others where they are: `kdespot N TO above|below POINT` (the
+    snap point on the screen its row stands on, or hangs from: kde_layout.row_spot), or `kdespot N
+    none` (in the centre row, or nothing to go by). The whole rule, so a row of several panels over
+    one screen snaps as one, as KDE will (Sol, #20)."""
+    import math
+    import kde_layout
+    sizes = []
+    for i in range(count):
+        w, h = L.screen_pixels(layout, i)
+        sc = L.screen_scale(layout, i) or 1.0
+        sizes.append((math.ceil(w / sc - 1e-6), math.ceil(h / sc - 1e-6)))
+    word = f"kdespot {n} none"
+    try:
+        g = L.parse_get(sock.ask(f"get {n}"))
+    except (RuntimeError, ValueError, IndexError):
+        g = None
+    if g is not None and 1 <= n <= count:
+        g.update(center=(pose[3], pose[7], pose[11]), x=(pose[0], pose[4], pose[8]), y=(pose[1], pose[5], pose[9]),
+                 z=(pose[2], pose[6], pose[10]), hand="none")
+        got = L.kde_arranged(sizes, layout, (n - 1, g, join), sock)
+        spot = kde_layout.row_spot(got["snaps"], n - 1) if got else None
+        if spot:
+            word = f"kdespot {n} {spot[1] + 1} {spot[0]} {spot[2]}"
+    try:
+        sock.ask(word)
+    except RuntimeError as e:
+        L.log(f"kde-spot: {e}")
+    return word
+
+
+def kde_spot_command(args):
+    n, pose, join = parse_spot(args)
+    layout = L.load_layout()
+    kde_spot(L.screens_socket(), layout, n, pose, join, L.screen_count(layout))

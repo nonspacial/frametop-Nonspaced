@@ -1,6 +1,6 @@
 // Edge snapping (screens/edgesnap.h): in at 5 cm and out past it, corner to corner, facing the head, the
-// snap points side by side and stacked, curved panels at their real corners, which moves snap, the glow's
-// bars, and the KDE layout rule's snap point for a panel over another.
+// snap points side by side and stacked, curved panels at their real corners, which moves snap, and the
+// glow's bars.
 #include "../edgesnap.h"
 
 #include <cmath>
@@ -117,8 +117,9 @@ static void sideBySide() {
 
 // The moved panel above n, its bottom edge `gap` up from n's top edge, slid `dx` along it.
 static P AboveOf(const P &n, const P &like, double gap, double dx) {
-    double edge[3];
-    At(n, 0, n.height / 2, edge);
+    double edge[3], l[3], r[3];   // (the middle of the line through its top corners: a curved one's chord)
+    At(n, -n.width / 2, n.height / 2, l), At(n, n.width / 2, n.height / 2, r);
+    for (int i = 0; i < 3; ++i) edge[i] = (l[i] + r[i]) / 2;
     P p = like;
     M pose = n.pose;
     for (int i = 0; i < 3; ++i) pose.m[i][3] = float(edge[i] + n.pose.m[i][1] * (gap + like.height / 2) + n.pose.m[i][0] * dx);
@@ -181,8 +182,27 @@ static void curved() {
     double c[3];
     Cross(t, d, c);
     check("...its bottom edge on the line through the curved panel's top corners", Len(c) / Len(t) < 1e-3);
+    // (Sol, #20 round 1) a flat panel as wide as the 1.6 m curved one's corners are apart (2 m radius:
+    // 1.558 m) over it: snapped, both corner gaps 0, its edge's middle 15.8 cm in front of the curved one's
+    // surface middle. The join holds, and 2 cm further up it still snaps: the edge goes by the corners'
+    // line, not the curved surface
+    {
+        const P wide = Facing(2, 0, 2, 0, 4 * std::sin(0.4), 0.9);
+        const double hw = 2 * std::sin(0.4);
+        const Join j{1, Rel::Above, Point::Centre};
+        const P on = With(wide, Place(wide, n, j, kHead));
+        check("flat over curved, as wide as its chord: corner to corner", CornerGap(on, -hw, -0.45, n, -0.8, 0.45) < 1e-3 &&
+                                                                             CornerGap(on, hw, -0.45, n, 0.8, 0.45) < 1e-3);
+        check("...its join holds", Holds(on, n, j));
+        const P up = Moved(on, 0, 0.02, 0);
+        check("...2 cm up: it snaps, at the centre", Find(up, others, kHead, &s) && s.join == j);
+        check("...6 cm up: it doesn't", !Find(Moved(on, 0, 0.06, 0), others, kHead, &s));
+    }
     // curved above curved, the same radius, narrower: its chord's middle on the other's
-    const P top = AboveOf(n, Facing(2, 0, 2, 0, 1.0, 0.5625, 2), 0.02, 0.03);
+    // (from its place on the corners' line, 2 cm up and 3 cm right: its own chord is 6.2 cm in front of its
+    // centre, the 1.6 m one's 15.8 cm in front of its)
+    const P narrow = Facing(2, 0, 2, 0, 1.0, 0.5625, 2);
+    const P top = Moved(With(narrow, Place(narrow, n, Join{1, Rel::Above, Point::Centre}, kHead)), 0.03, 0.02, 0);
     check("curved above curved, near the middle: centre", Find(top, others, kHead, &s) && s.join.rel == Rel::Above && s.join.point == Point::Centre);
     double tl[3], tr[3], nl[3], nr[3];
     At(With(top, s.pose), -0.5, -0.28125, tl), At(With(top, s.pose), 0.5, -0.28125, tr), At(n, -0.8, 0.45, nl), At(n, 0.8, 0.45, nr);
@@ -249,46 +269,6 @@ static void bars() {
     check("the bar: cyan, solid along its middle, clear at its corners", mid[0] == 0x00 && mid[1] == 0xe5 && mid[2] == 0xff && mid[3] > 200 && corner[3] == 0);
 }
 
-static void kde() {
-    // Screen 1 the centre panel, 1.6 m wide 2 m out; a second beside it to the right, in its row
-    const P c = Facing(0, 0, 2, 0, 1.6, 0.9);
-    const P r = Facing(1, -45, 2, 0, 1.6, 0.9);
-    std::vector<P> layout = {c, r};
-    Join out, none;
-    const P leftish = Facing(2, 10, 2, 0.75, 0.8, 0.45);   // above it, over its left half
-    check("above the centre panel over its left: on it, left", KdeSpot(leftish, layout, c, kHead, none, &out) && out.to == 0 &&
-                                                                 out.rel == Rel::Above && out.point == Point::Left);
-    check("above it, in the middle: centre", KdeSpot(Facing(2, 1, 2, 0.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 0 &&
-                                                   out.point == Point::Centre);
-    check("below it, over its right: below, right", KdeSpot(Facing(2, -10, 2, -0.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 0 &&
-                                                         out.rel == Rel::Below && out.point == Point::Right);
-    check("above the one beside it: on that one", KdeSpot(Facing(2, -45, 2, 0.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 1 &&
-                                                       out.point == Point::Centre);
-    check("past the row's left end: flush with its outer edge, on the end panel", KdeSpot(Facing(2, 40, 2, 0.75, 0.8, 0.45), layout, c, kHead, none, &out) &&
-                                                                                      out.to == 0 && out.point == Point::Left);
-    check("over both, more over the centre: into their shared corner", KdeSpot(Facing(2, -17, 2, 0.75, 1.0, 0.56), layout, c, kHead, none, &out) &&
-                                                                          out.to == 0 && out.point == Point::Right);
-    check("the edge snap's point when it's on that panel", KdeSpot(leftish, layout, c, kHead, Join{0, Rel::Above, Point::Centre}, &out) &&
-                                                               out.point == Point::Centre);
-    check("...not another's", KdeSpot(leftish, layout, c, kHead, Join{1, Rel::Above, Point::Right}, &out) && out.point == Point::Left);
-    check("in the centre row: beside, no spot", !KdeSpot(Facing(2, 45, 2, 0, 1.6, 0.9), layout, c, kHead, none, &out));
-    check("the centre panel itself: none", !KdeSpot(c, layout, c, kHead, none, &out));
-    // Screen 1 hidden: the shown panel nearest its centre point is the centre (kde_layout.py's arrange), so
-    // the panel above Screen 2 still has its spot, and one above where Screen 1 was goes on Screen 2 too
-    {
-        const std::vector<P> shown = {r};
-        check("the centre hidden: the one beside takes its place", KdeSpot(Facing(2, -45, 2, 0.75, 0.8, 0.45), shown, c, kHead, none, &out) &&
-                                                                       out.to == 1 && out.rel == Rel::Above && out.point == Point::Centre);
-        check("...one over where it was: past that one's end, at its left", KdeSpot(leftish, shown, c, kHead, none, &out) && out.to == 1 &&
-                                                                                out.point == Point::Left);
-        check("...the replacement itself: none", !KdeSpot(r, shown, c, kHead, none, &out));
-    }
-    // a second row up: on the panel under it, not the centre
-    layout.push_back(Facing(2, 0, 2, 0.95, 1.6, 0.9));
-    check("two rows up: on the row under it", KdeSpot(Facing(3, 5, 2, 1.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 2 &&
-                                                   out.rel == Rel::Above);
-}
-
 int main() {
     sideBySide();
     stacked();
@@ -297,7 +277,6 @@ int main() {
     moves();
     names();
     bars();
-    kde();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

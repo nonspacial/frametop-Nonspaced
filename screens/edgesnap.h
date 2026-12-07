@@ -10,9 +10,9 @@
 // it (laser drag, hand pinch, the 3D mouse, Meta+A's carry): resets, spins, profiles and presets place
 // panels directly.
 //   Curved panels snap at their real corners (vr.cpp's OnSurface; Surface here): an edge's ends, and
-// across the top or bottom, the chord through its corners. Bars gives where the snap-point glow's
-// short bars lie on each panel, and KdeSpot the snap point the KDE layout rule takes for one panel above
-// or below its neighbours (kde_layout.py's target and over_snap), for the glow on the panel under it.
+// across the top or bottom, the line through its corners (a curved edge's chord). Bars gives where the
+// snap-point glow's short bars lie on each panel (the one on the panel under a dragged desktop screen is
+// at the snap point the KDE layout rule itself gives: ft-layout kde-spot, vredgesnap.cpp).
 //   M is any type with a float m[3][4] (vr::HmdMatrix34_t in vredgesnap.cpp). Header only, no OpenVR, so
 // its test runs anywhere (screens/tests/edgesnap-test.cpp).
 #pragma once
@@ -29,7 +29,6 @@ namespace edgesnap {
 
 constexpr double kReach = 0.05;        // metres: the edges this near snap, and the hand pulls this far to let go
 constexpr double kAligned = 0.5;       // the edges' directions within 60 degrees of each other
-constexpr double kDeadZone = 1.0 / 8;  // kde_layout.py's DEAD_ZONE
 
 // Where the moved panel is beside its neighbour, and at which of the neighbour's snap points.
 enum class Rel { None, Left, Right, Above, Below };
@@ -249,33 +248,42 @@ double Measure(const Panel<M> &moved, const Panel<M> &n, Rel rel, double off[3])
     if ((rel == Rel::Right && c[0] <= W) || (rel == Rel::Left && c[0] >= -W) || (rel == Rel::Above && c[1] <= H) ||
         (rel == Rel::Below && c[1] >= -H))
         return -1;
-    // its edge's ends and middle, on the neighbour's surface
-    double a[3], b[3], mid[3], wa[3], wb[3], wm[3];
     if (!Stacked(rel)) {
+        // its edge's ends and middle, on the neighbour's surface (side edges are straight lines on both)
+        double a[3], b[3], mid[3], wa[3], wb[3], wm[3];
         const double u = rel == Rel::Right ? -w : w;
         At(moved, u, -h, wa), At(moved, u, h, wb), At(moved, u, 0, wm);
-    } else {
-        const double v = rel == Rel::Above ? -h : h;
-        At(moved, -w, v, wa), At(moved, w, v, wb), At(moved, 0, v, wm);
-    }
-    OnIt(n, wa, a), OnIt(n, wb, b), OnIt(n, wm, mid);
-    if (!Stacked(rel)) {
+        OnIt(n, wa, a), OnIt(n, wb, b), OnIt(n, wm, mid);
         if (std::min(b[1], H) - std::max(a[1], -H) <= 0) return -1;   // not along it
         off[0] = std::fabs(b[1] - H), off[1] = std::fabs(mid[1]), off[2] = std::fabs(a[1] + H);
         return std::hypot(mid[0] - (rel == Rel::Right ? W : -W), mid[2]);
     }
-    if (std::min(b[0], W) - std::max(a[0], -W) <= 0) return -1;
-    off[0] = std::fabs(a[0] + W), off[1] = std::fabs((a[0] + b[0]) / 2), off[2] = std::fabs(b[0] - W);
-    return std::hypot(mid[1] - (rel == Rel::Above ? H : -H), mid[2]);
+    // Stacked: by the lines through the corners (Place's), the moved panel's edge against the neighbour's.
+    // A curved edge's middle is off that line by its sagitta (15.8 cm for 1.6 m at 2 m: Sol, #20).
+    const double v = rel == Rel::Above ? -h : h, V = rel == Rel::Above ? H : -H;
+    double L[3], R[3], a[3], b[3], ax[3], mid[3];
+    At(n, -W, V, L), At(n, W, V, R), At(moved, -w, v, a), At(moved, w, v, b);
+    for (int i = 0; i < 3; ++i) ax[i] = R[i] - L[i], mid[i] = (a[i] + b[i]) / 2 - L[i];
+    const double len = Len(ax) + 1e-12;
+    for (double &x : ax) x /= len;
+    double pa = 0, pb = 0;
+    for (int i = 0; i < 3; ++i) pa += (a[i] - L[i]) * ax[i], pb += (b[i] - L[i]) * ax[i];
+    if (std::min(pb, len) - std::max(pa, 0.0) <= 0) return -1;   // not along it
+    off[0] = std::fabs(pa), off[1] = std::fabs((pa + pb) / 2 - len / 2), off[2] = std::fabs(pb - len);
+    const double along = posemath::Dot3(mid, ax);
+    for (int i = 0; i < 3; ++i) mid[i] -= along * ax[i];
+    return Len(mid);   // its edge's middle from the neighbour's corners' line
 }
 inline Point PointOf(Rel rel, int k) {
     return Stacked(rel) ? (k == 0 ? Point::Left : k == 1 ? Point::Centre : Point::Right)
                         : (k == 0 ? Point::Top : k == 1 ? Point::Centre : Point::Bottom);
 }
 inline int IndexOf(Point p) { return p == Point::Top || p == Point::Left ? 0 : p == Point::Centre ? 1 : 2; }
-// The nearest snap point; a tie goes centre, then top or left (kde_layout.py's BESIDE and OVER).
+// The nearest snap point; a tie (within a millimetre: two as wide, or as tall, line up at all three)
+// goes centre, then top or left (kde_layout.py's BESIDE and OVER).
+constexpr double kTie = 0.001;
 inline Point Nearest(Rel rel, const double off[3]) {
-    return PointOf(rel, off[1] <= off[0] && off[1] <= off[2] ? 1 : off[0] <= off[2] ? 0 : 2);
+    return PointOf(rel, off[1] <= off[0] + kTie && off[1] <= off[2] + kTie ? 1 : off[0] <= off[2] + kTie ? 0 : 2);
 }
 template <class M>
 double Gap(const Panel<M> &moved, const Panel<M> &n, Rel rel, Point *point) {
@@ -396,157 +404,5 @@ inline std::vector<uint8_t> BarTexture(int w, int h, uint32_t rgb) {
     return px;
 }
 constexpr uint32_t kCyan = 0x00e5ff;   // SNAP_GLOW_COLOR's default: not white, which is the resize edge's
-
-// ---------------------------------------------------------------- the KDE layout's snap point
-
-// A panel on kde_layout.py's flattened wall: left and right in degrees round the eye (growing to the
-// right, 0 at yaw `origin`), bottom and top heights in metres.
-struct Wall {
-    double l = 0, r = 0, b = 0, t = 0;
-    double midX() const { return (l + r) / 2; }
-    double midY() const { return (b + t) / 2; }
-};
-inline double Wrap(double deg) { return deg - 360 * std::floor((deg + 180) / 360); }
-inline double YawDeg(const double v[3]) { return std::atan2(-v[0], -v[2]) * 180 / M_PI; }   // layout_geometry.yaw_pitch
-template <class M>
-Wall WallOf(const Panel<M> &p, const double eye[3], double origin) {
-    auto across = [&](const double pt[3]) {
-        const double d[3] = {pt[0] - eye[0], pt[1] - eye[1], pt[2] - eye[2]};
-        return -Wrap(YawDeg(d) - origin);
-    };
-    const double c[3] = {p.pose.m[0][3], p.pose.m[1][3], p.pose.m[2][3]};
-    const double mid = across(c);
-    Wall w{1e9, -1e9, 1e9, -1e9};
-    for (double u : {-p.width / 2, p.width / 2})
-        for (double v : {-p.height / 2, p.height / 2}) {
-            double q[3];
-            At(p, u, v, q);
-            const double x = mid + Wrap(across(q) - mid);
-            w.l = std::min(w.l, x), w.r = std::max(w.r, x), w.b = std::min(w.b, q[1]), w.t = std::max(w.t, q[1]);
-        }
-    return w;
-}
-inline bool SameRow(const Wall &a, const Wall &b) {
-    return std::min(a.t, b.t) - std::max(a.b, b.b) >= kDeadZone * std::min(a.t - a.b, b.t - b.b);
-}
-inline double OverlapX(const Wall &a, const Wall &b) { return std::min(a.r, b.r) - std::max(a.l, b.l); }
-inline bool Counts(const Wall &a, const Wall &b) { return OverlapX(a, b) >= kDeadZone * std::min(a.r - a.l, b.r - b.l); }
-
-// The snap point the KDE layout rule takes for the moved panel above or below the others of its KDE layout
-// (`layout`: the shown panels of the same desktop, not it), centred on the panel `centre` (shown, in
-// `layout`, or hidden: then the shown one nearest its centre point is, kde_layout.py's arrange): the panel it
-// goes on (`to`), above or below it (`rel`), at its left edge, centre or right edge (kde_layout.py's
-// target and over_snap; `given`, the moved panel's edge snap, is taken when it's on that panel). False
-// for a panel in the centre row (it goes beside, at the edge snap's point) or with nothing to go on.
-// This is the rule for one panel: where several rows claim the same place (kde_layout.py's CLAIMS), the
-// layout may still move it.
-template <class M>
-bool KdeSpot(const Panel<M> &moved, const std::vector<Panel<M>> &layout, const Panel<M> &centrePanel, const double eye[3], const Join &given,
-             Join *out) {
-    const double cc[3] = {centrePanel.pose.m[0][3] - eye[0], centrePanel.pose.m[1][3] - eye[1], centrePanel.pose.m[2][3] - eye[2]};
-    const double origin = YawDeg(cc);   // (the centre panel's, hidden or not)
-    struct Item { int id; Wall w; };
-    std::vector<Item> all;
-    for (const Panel<M> &p : layout)
-        if (p.id != moved.id && p.id != centrePanel.id) all.push_back({p.id, WallOf(p, eye, origin)});
-    const Item me{moved.id, WallOf(moved, eye, origin)};
-    all.push_back(me);
-    bool shown = moved.id == centrePanel.id;
-    for (const Panel<M> &p : layout) shown |= p.id == centrePanel.id;
-    if (shown && moved.id != centrePanel.id) all.push_back({centrePanel.id, WallOf(centrePanel, eye, origin)});
-    // the centre: the centre panel, or with it hidden the shown one nearest its centre point (in its row, if any)
-    int centre = centrePanel.id;
-    if (!shown) {
-        const Wall cw = WallOf(centrePanel, eye, origin);
-        bool anyInRow = false;
-        for (const Item &q : all) anyInRow |= SameRow(q.w, cw);
-        const Item *best = nullptr;
-        for (const Item &q : all) {
-            if (anyInRow && !SameRow(q.w, cw)) continue;
-            const double k[3] = {std::fabs(q.w.midX() - cw.midX()), std::fabs(q.w.midY() - cw.midY()), double(q.id)};
-            if (!best || k[0] < std::fabs(best->w.midX() - cw.midX()) ||
-                (k[0] == std::fabs(best->w.midX() - cw.midX()) &&
-                 (k[1] < std::fabs(best->w.midY() - cw.midY()) || (k[1] == std::fabs(best->w.midY() - cw.midY()) && q.id < best->id))))
-                best = &q;
-        }
-        if (!best) return false;
-        centre = best->id;
-    }
-    if (moved.id == centre) return false;
-    // the centre row (kde_layout.py's row_of)
-    std::vector<Item> row;
-    for (const Item &i : all)
-        if (i.id == centre) row.push_back(i);
-    for (;;) {
-        const Item *best = nullptr;
-        double key[3] = {0, 0, 0};
-        for (const Item &q : all) {
-            bool in = false, joins = false, stacked = false;
-            for (const Item &p : row) {
-                in |= p.id == q.id;
-                joins |= SameRow(q.w, p.w);
-                stacked |= Counts(q.w, p.w) && !SameRow(q.w, p.w);
-            }
-            if (in || !joins || stacked) continue;
-            const double k[3] = {std::fabs(q.w.midY() - row[0].w.midY()), std::fabs(q.w.midX() - row[0].w.midX()), double(q.id)};
-            if (!best || std::lexicographical_compare(k, k + 3, key, key + 3)) best = &q, std::copy(k, k + 3, key);
-        }
-        if (!best) break;
-        row.push_back(*best);
-    }
-    for (const Item &p : row)
-        if (p.id == moved.id) return false;   // beside, in the centre row
-    auto nearestIn = [&](const Wall &w) {
-        const Item *n = &row[0];
-        for (const Item &q : row) {
-            const double a = -OverlapX(w, q.w), b = -OverlapX(w, n->w);
-            if (a < b || (a == b && std::fabs(q.w.midX()) < std::fabs(n->w.midX()))) n = &q;
-        }
-        return n;
-    };
-    const bool up = me.w.midY() > nearestIn(me.w)->w.midY();
-    // what it could stand on: the centre row, and the panels on its side stacked toward it
-    std::vector<Item> under;
-    for (const Item &q : all) {
-        if (q.id == moved.id || SameRow(q.w, me.w)) continue;
-        bool inRow = false;
-        for (const Item &p : row) inRow |= p.id == q.id;
-        const bool sameSide = up ? q.w.midY() > nearestIn(q.w)->w.midY() : q.w.midY() < nearestIn(q.w)->w.midY();
-        const bool nearer = up ? q.w.midY() < me.w.midY() : q.w.midY() > me.w.midY();
-        if (inRow || (sameSide && nearer)) under.push_back(q);
-    }
-    if (under.empty()) return false;
-    // the row nearest it that it overlaps across; overlapping none, the centre row (past its end)
-    const Item *n0 = nullptr;
-    for (const Item &q : under)
-        if (Counts(me.w, q.w) && (!n0 || (up ? q.w.t > n0->w.t : q.w.b < n0->w.b))) n0 = &q;
-    std::vector<Item> base;
-    for (const Item &q : n0 ? under : row)
-        if (!n0 || SameRow(q.w, n0->w)) base.push_back(q);
-    // target: the one it overlaps more; none, the nearest across
-    const Item *t = nullptr;
-    bool anyCounts = false;
-    for (const Item &q : base) anyCounts |= Counts(me.w, q.w);
-    for (const Item &q : base) {
-        if (anyCounts && !Counts(me.w, q.w)) continue;
-        if (!t) { t = &q; continue; }
-        const double a = -OverlapX(me.w, q.w), b = -OverlapX(me.w, t->w);
-        if (a < b || (a == b && (std::fabs(q.w.midX()) < std::fabs(t->w.midX()) ||
-                                 (std::fabs(q.w.midX()) == std::fabs(t->w.midX()) && q.id < t->id))))
-            t = &q;
-    }
-    out->to = t->id;
-    out->rel = up ? Rel::Above : Rel::Below;
-    if (given.to == t->id && given.rel == out->rel && Fits(given.rel, given.point)) return out->point = given.point, true;
-    // over_snap
-    if (!Counts(me.w, t->w)) return out->point = me.w.midX() > t->w.midX() ? Point::Right : Point::Left, true;
-    const Item *other = nullptr;
-    for (const Item &q : base)
-        if (q.id != t->id && Counts(me.w, q.w) && (!other || OverlapX(me.w, q.w) > OverlapX(me.w, other->w))) other = &q;
-    if (other) return out->point = other->w.midX() > t->w.midX() ? Point::Right : Point::Left, true;   // into their shared corner
-    const double off[3] = {std::fabs(me.w.l - t->w.l), std::fabs(me.w.midX() - t->w.midX()), std::fabs(me.w.r - t->w.r)};
-    out->point = off[1] <= off[0] && off[1] <= off[2] ? Point::Centre : off[0] <= off[2] ? Point::Left : Point::Right;
-    return true;
-}
 
 }  // namespace edgesnap

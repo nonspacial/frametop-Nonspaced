@@ -756,6 +756,21 @@ class JoinedInVr(unittest.TestCase):
         self.assertEqual(rects(got, ms)["B"][:2], (640, 0))
         self.assertEqual(problems(got, ms), [])
 
+    def test_the_glow_goes_by_the_row(self):
+        """(Sol, #20 round 1) Two 0.8 m panels in a row over a 1.6 m one: B alone would go at A's centre,
+        but the row B and C snaps at A's right edge, and that's where the glow under it goes, whichever
+        of the two is dragged (row_spot follows the row to the panel it snaps by)."""
+        a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(-21.0, 0.7, 0.8, 0.45)
+        ms = [monitor("A", (1920, 1080), a), monitor("B", (960, 540), b), monitor("C", (960, 540), c)]
+        alone = kde_layout.arrange(ms[:2], EYE, "A")
+        self.assertEqual(kde_layout.row_spot(alone["snaps"], "B"), ("above", "A", "centre"))
+        got = kde_layout.arrange_joined(ms, EYE, "A", {})
+        self.assertEqual(kde_layout.row_spot(got["snaps"], "B"), ("above", "A", "right"))
+        self.assertEqual(kde_layout.row_spot(got["snaps"], "C"), ("above", "A", "right"))
+        self.assertIsNone(kde_layout.row_spot(got["snaps"], "A"))   # the centre panel
+        side = [monitor("A", (1920, 1080), a), monitor("D", (960, 540), panel(40.0, 0.0, 0.8, 0.45))]
+        self.assertIsNone(kde_layout.row_spot(kde_layout.arrange(side, EYE, "A")["snaps"], "D"))   # in the centre row
+
     def test_a_join_the_rule_doesnt_keep_gives_nothing(self):
         """Joined above A in VR, but the rule puts it beside (a point for above means nothing
         there), or on another panel: as without the join."""
