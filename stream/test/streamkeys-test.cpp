@@ -80,6 +80,24 @@ int main() {
     k.Send(KEY_LEFTMETA, false);
     assert((sent == std::vector<Sent>{{VK_WIN, true, kMeta}, {VK_WIN, false, 0}}));
 
+    // Opus F3 (council round 6): X touched (the touch's Alt down), then a keyboard's Win held. Win waits here, so
+    // the host has Alt alone, and ft-screens sends the touch Alt's F24 guard as X is lifted: it reaches the host
+    // as VK_F24 with Alt alone (it was taken for the relay's guard of a held-back Meta and dropped, and a bare Alt
+    // went). The Win still waits: alone, its release is a tap.
+    k = make();
+    k.Send(KEY_LEFTALT, true, true);
+    k.Send(KEY_LEFTMETA, true);
+    k.Send(KEY_F24, true, true);
+    k.Send(KEY_F24, false, true);
+    k.Send(KEY_LEFTALT, false, true);
+    assert((sent == std::vector<Sent>{{VK_ALT, true, kAlt}, {VK_F24, true, kAlt}, {VK_F24, false, kAlt}, {VK_ALT, false, 0}}));
+    k.Send(KEY_LEFTMETA, false);
+    assert((sent.size() == 6 && sent[4] == Sent{VK_WIN, true, kMeta} && sent[5] == Sent{VK_WIN, false, 0}));
+    // ...and someone of a Together room's touch Alt guard (screens/peerinput.h) is marked the same
+    KeyWord pk;
+    assert(ParsePeerKey("peerkey 194 1 touch", &pk) && pk.code == KEY_F24 && pk.down && pk.touch);
+    assert(ParsePeerKey("peerkey 56 0", &pk) && pk.code == 56 && !pk.down && !pk.touch && !ParsePeerKey("key 56 0", &pk));
+
     // A blur lets go of every key but those a touch modifier holds there: typing leaving the display
     // doesn't drop the Shift a thumb rests on while the laser stays (no bare Alt-up either).
     k = make();

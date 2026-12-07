@@ -46,7 +46,8 @@
 //                           right laser, not typing: the shared clipboard stays where it is
 //     peerkey CODE 1|0      the same from someone else of a Together room who was given this
 //                           window (screens/peerinput.h). Typing didn't come here for the
-//                           wearer, so the shared clipboard stays where it is
+//                           wearer, so the shared clipboard stays where it is ("peerkey 194 1|0
+//                           touch": their touch's lone Alt's F24 guard, which goes as a touch's)
 //     focus                 typing went to this screen (a click or a spin to it): the shared
 //                           clipboard sends the desktop's text
 //     blur                  typing went to another screen: the keys held here come up,
@@ -1020,8 +1021,8 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
                 // typing came back without a click (an older ft-screens says no "focus"); not a touch's key
                 if (k.Clips()) g_clip.Focus();
                 keys.Send(k.code, k.down, k.touch);
-            } else if (std::sscanf(msg.c_str(), "peerkey %u %d", &c, &down) == 2) {
-                keys.Send(c, down != 0);
+            } else if (ftstream::streamkeys::KeyWord pk; ftstream::streamkeys::ParsePeerKey(msg, &pk)) {
+                keys.Send(pk.code, pk.down, pk.touch && pk.code == KEY_F24);   // (their touch Alt's guard: screens/peerinput.h)
             } else if (msg == "focus") {
                 g_clip.Focus();
             } else if (std::set<unsigned> keep; ftstream::streamkeys::ParseBlur(msg, &keep)) {

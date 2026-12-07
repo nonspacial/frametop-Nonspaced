@@ -2059,9 +2059,46 @@ def touch_modifiers():
     to_relay("vrbtn right/a 0")
     to_relay("vrtouch right")
     until(lambda g: "touch" in g)
+
+    # Astra R1 (council round 6): ft-screens' socket with room for two datagrams, then one, as A's press
+    # comes. The cancel goes, and the mapping's keys that found no room wait and go in order as there's
+    # room: before, the key-up was lost with two (Shift's cancel and "key 30 1" went: 30 stayed down
+    # there), and with one the whole mapping. Its key-down never goes twice.
+    for free in (2, 1):
+        to_relay("vrtouch right a b")
+        until(lambda g: "touch a b" in g)
+        limit = Room(RELAYS[0].screens_sock, free)
+        RELAYS[0].screens_sock = limit
+        to_relay("vrbtn right/a 1")
+        got = until(lambda g: limit.free == 0 and limit.refused, 2.0)
+        got += until(lambda g: False, 0.3)
+        limit.free = None   # room again
+        got += until(lambda g: "key 30 0" in g)
+        RELAYS[0].screens_sock = limit.sock
+        order = [m for m in got if m in ("touch b", "key 30 1", "key 30 0")]
+        check(f"touch: A's keys: mapping with room for {free} as it's pressed: the cancel, then its key down and up once",
+              order, ["touch b", "key 30 1", "key 30 0"])
+        to_relay("vrbtn right/a 0")
+        to_relay("vrtouch right")
+        until(lambda g: "touch" in g)
     devices["controller"] = {}
     use(None)
     to_relay("keyboard steam")
+
+
+class Room:
+    """The relay's sender with room for `free` more datagrams to ft-screens (None: always room): past that, a
+    full socket's BlockingIOError, counted in refused."""
+    def __init__(self, sock, free):
+        self.sock, self.free, self.refused = sock, free, 0
+
+    def sendto(self, data, addr):
+        if addr == relay.SCREENS and self.free is not None:
+            if self.free <= 0:
+                self.refused += 1
+                raise BlockingIOError
+            self.free -= 1
+        return self.sock.sendto(data, addr)
 
 
 RELAYS = []  # the relay main() makes, for the tests that set its state

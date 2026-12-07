@@ -11,7 +11,7 @@ namespace local {
 namespace {
 
 constexpr const char *kUsage = "error control | control ask PANEL | control give NUMBER PERSON [pc] | control take NUMBER [PERSON] | "
-                               "control act PANEL move X Y|button B 0|1|scroll RIGHT DOWN|key CODE 0|1 | control own | control here";
+                               "control act PANEL move X Y|button B 0|1|scroll RIGHT DOWN|key CODE 0|1|touch CODE 0|1 | control own | control here";
 
 // A whole number from `lo` to `hi`, and nothing after it.
 bool Whole(const std::string &s, long lo, long hi, int &out) {
@@ -26,10 +26,10 @@ std::string Said(const std::string &whyNot) { return whyNot.empty() ? "ok" : "er
 // PANEL WHAT A B, after `control act`. The numbers only have to be numbers here: what they may
 // be is the act's reader's to say (flow::Control::Act).
 bool Act(const std::vector<std::string> &w, proto::Act &act) {
-    static const char *const kWhat[] = {"", "move", "button", "scroll", "key"};
+    static const char *const kWhat[] = {"", "move", "button", "scroll", "key", "touch"};
     int panel = 0, a = 0, b = 0;
     if (w.size() != 6 || !Whole(w[2], 0, 255, panel) || !Whole(w[4], -100000, 100000, a) || !Whole(w[5], -100000, 100000, b)) return false;
-    for (uint8_t what = proto::kActMove; what <= proto::kActKey; ++what)
+    for (uint8_t what = proto::kActMove; what <= proto::kActTouch; ++what)
         if (w[3] == kWhat[what]) return act.panel = uint8_t(panel), act.what = what, act.a = a, act.b = b, true;
     return false;
 }

@@ -262,7 +262,7 @@ check("Y pressed again later: it goes", q.hold("right/y", 1, False), False)
 # is back to what ft-screens had ("touch a"), but the cancel still goes first, then A's mapping, then the
 # newer set: before, the mapping went with Shift still held there, and no cancel ever went.
 wire, room = [], [True]
-ts, aq = tm.TouchSet(), tm.AfterTouch()
+ts, aq, ks = tm.TouchSet(), tm.AfterTouch(), tm.Keys()
 
 
 def send(msg):
@@ -279,24 +279,79 @@ def reader(touched, down, at):
     """The controller reader's "vrtouch right ...", as the relay takes it."""
     ts.touch(set(touched), at)
     ts.held(set(down))
-    tm.tell(ts, aq, at, send, act)
+    tm.tell(ts, aq, ks, at, send, act)
 
 
 reader("a", "", 0.0)
-tm.tell(ts, aq, tm.DEBOUNCE, send, act)
+tm.tell(ts, aq, ks, tm.DEBOUNCE, send, act)
 room[0] = False                                   # ft-screens' socket fills
-tm.button(ts, aq, "right/a", 1, 0.2, send, act)   # A's press: its cancel can't go, the mapping waits
+tm.button(ts, aq, ks, "right/a", 1, 0.2, send, act)   # A's press: its cancel can't go, the mapping waits
 reader("a", "a", 0.2)
-tm.button(ts, aq, "right/a", 0, 0.3, send, act)
+tm.button(ts, aq, ks, "right/a", 0, 0.3, send, act)
 reader("a", "", 0.3)
 reader("", "", 0.4)                               # let go...
 reader("a", "", 0.5)                              # ...and touched again
-tm.tell(ts, aq, 0.5 + tm.DEBOUNCE, send, act)
+tm.tell(ts, aq, ks, 0.5 + tm.DEBOUNCE, send, act)
 room[0] = True                                    # room again
-tm.tell(ts, aq, 0.5 + tm.DEBOUNCE + tm.RETRY, send, act)
+tm.tell(ts, aq, ks, 0.5 + tm.DEBOUNCE + tm.RETRY, send, act)
 check("the owed cancel, then A's mapping, then the newer set",
       wire, ["touch a", "touch", "right/a 1", "right/a 0", "touch a"])
 check("...and nothing waits after", (ts.due(1.0), ts.waiting(), aq.queue), (None, False, []))
+
+# Astra R1 (council round 6): A's mapping is keys:30 (its keys for ft-screens go through Keys, as the relay's
+# to_screens does), and ft-screens' socket has room for `free` datagrams as A is pressed. The cancel, then the
+# key down and up, each once, in order, whatever had no room going as there's room again, and nothing newer
+# before them.
+for free in (2, 1):
+    wire, room = [], [None]
+    ts, aq, ks = tm.TouchSet(), tm.AfterTouch(), tm.Keys()
+
+    def send(msg):
+        if room[0] is not None:
+            if room[0] <= 0:
+                return False
+            room[0] -= 1
+        wire.append(msg)
+        return True
+
+    def act(name, value):
+        if value:
+            for v in (1, 0):
+                if ks.takes():
+                    ks.put(30, v, send, at)
+                elif send(f"key 30 {v}"):   # (as the relay sent them before)
+                    pass
+
+    at = 0.0
+    ts.touch({"a", "b"}, at)
+    at = tm.DEBOUNCE
+    tm.tell(ts, aq, ks, at, send, act)
+    room[0] = free
+    at = 0.2
+    tm.button(ts, aq, ks, "right/a", 1, at, send, act)
+    ts.held({"a"})
+    tm.button(ts, aq, ks, "right/a", 0, at, send, act)
+    ts.held(set())
+    ts.touch({"b"}, 0.25)                         # A let go meanwhile: a newer set
+    at = 0.25
+    tm.tell(ts, aq, ks, at, send, act)
+    check(f"room for {free}: the wait is RETRY's, not a busy loop on the newer set", round(tm.timeout(ts, ks, at), 3),
+          tm.RETRY)
+    room[0] = None
+    at += tm.RETRY
+    tm.tell(ts, aq, ks, at, send, act)
+    check(f"room for {free} as A's pressed: the cancel, A's key down and up once each, then the newer set",
+          wire, ["touch a b", "touch b", "key 30 1", "key 30 0"])
+    check(f"room for {free}: nothing waits after", (ks.queue, ts.waiting(), aq.queue), ([], False, []))
+
+# A full queue of a mapping's keys takes no new key-down, nor its key-up, but every other key-up.
+ks, wire = tm.Keys(), []
+ks.acting = 1
+for code in range(1, tm.KEYS + 1):
+    ks.put(code, 1, lambda m: False, 0.0)
+check("Keys: a key-down past KEYS is lost", ks.put(500, 1, lambda m: False, 0.0), False)
+check("...and so is its key-up, but another's waits", (ks.put(500, 0, lambda m: False, 0.0), ks.put(1, 0, lambda m: False, 0.0)),
+      (False, True))
 
 if failures:
     print(f"{len(failures)} failed")

@@ -56,8 +56,11 @@ bool ft_remote_peer_size(int index, int *width, int *height);
 // Their motion, button (where it says, as the host's pointer may have been elsewhere since) or scroll.
 void ft_remote_peer_event(const struct ft_event *e);
 // Their key. It doesn't say that typing came to the display, as the wearer's key does: the
-// shared clipboard sends the desktop's text to a host only for the wearer.
-void ft_remote_peer_key(int index, uint32_t code, bool pressed);
+// shared clipboard sends the desktop's text to a host only for the wearer. F24 is a touch Alt's guard
+// (screens/peerinput.h makes it for their touch's lone Alt): marked so, it reaches a Moonlight host as
+// a touch's guard does. True if the host took it (compositor.c's peer_key holds it there then: touchmods.h's
+// ft_touch_peer_send).
+bool ft_remote_peer_key(int index, uint32_t code, bool pressed);
 // Whether the wearer holds a mouse button that went down on a remote screen.
 bool ft_remote_held(void);
 // Every tick: each stream hears how much of its screen you see, and lost ones restart.

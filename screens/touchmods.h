@@ -71,20 +71,11 @@ static inline int ft_touch_panel_target(int panel, bool remote, bool gsapp, bool
     return gsapp || steam ? FT_TOUCH_NONE : remote ? panel : FT_TOUCH_DESKTOP;
 }
 
-// The right laser's view for the gate (compositor.c's touch_view): its panel counts if it's a remote
-// display's whose stream runs (`remote`) or one of the desktop's screens (`screen`); a bar, a control or
-// another kind of panel is none.
-static inline struct ft_touch_view ft_touch_view_of(int panel, bool remote, bool screen, bool locked, bool paused, bool gamepad,
-                                                     bool game, bool carrying) {
-    const struct ft_touch_view v = {
-        .panel = remote || (panel >= 0 && screen) ? panel : -1,
-        .remote = remote,
-        .locked = locked,
-        .paused = paused,
-        .gamepad = gamepad,
-        .game = game,
-        .carrying = carrying,
-    };
+// The right laser's view for the gate (compositor.c's touch_view, which fills `v` by its fields): its panel
+// counts if it's a remote display's whose stream runs (v.remote) or one of the desktop's screens (`screen`); a
+// bar, a control or another kind of panel is none.
+static inline struct ft_touch_view ft_touch_view_of(struct ft_touch_view v, bool screen) {
+    if (!v.remote && !(v.panel >= 0 && screen)) v.panel = -1;
     return v;
 }
 
@@ -465,12 +456,15 @@ static inline struct ft_touch_step ft_touch_target_letgo(struct ft_touch *t, int
 // ---------------------------------------------------------------- who holds a key, per target
 
 // The sources that can hold a modifier on a target: the relay's keys (a keyboard, a mapped button's
-// keys:, Full Keyboard) and a touch. A key goes down on a target with the first to hold it there and
-// comes up with the last; a source's own press or release of it otherwise changes nothing there.
-enum { FT_BY_KEYS = 1, FT_BY_TOUCH = 2 };
+// keys:, Full Keyboard), a touch, and someone of a Together room given that remote display's host
+// (compositor.c's peer_key). A key goes down on a target with the first to hold it there and comes up with
+// the last; a source's own press or release of it otherwise changes nothing there.
+enum { FT_BY_KEYS = 1, FT_BY_TOUCH = 2, FT_BY_PEER = 4 };
 #define FT_HOLDS_MAX 32   // the modifiers, and on a remote screen every key held there
 
-struct ft_hold { int target; uint32_t code; unsigned by; };
+// back: a Meta its host's ft-stream holds back until the next key (a Moonlight stream: stream/streamkeys.h's
+// Keys, ft_touch_meta_waits): the host hasn't got it, so it's no other modifier there (ft_holds_other_mods)
+struct ft_hold { int target; uint32_t code; unsigned by; bool back; };
 struct ft_holds {
     unsigned n;
     struct ft_hold h[FT_HOLDS_MAX];
@@ -491,7 +485,7 @@ static inline bool ft_holds_press(struct ft_holds *h, int target, uint32_t code,
         h->h[i].by |= by;
         return first;
     }
-    if (h->n < FT_HOLDS_MAX) h->h[h->n].target = target, h->h[h->n].code = code, h->h[h->n].by = by, ++h->n;
+    if (h->n < FT_HOLDS_MAX) h->h[h->n].target = target, h->h[h->n].code = code, h->h[h->n].by = by, h->h[h->n].back = false, ++h->n;
     return true;
 }
 
@@ -520,11 +514,38 @@ static inline bool ft_any_modifier(uint32_t code) {
     return false;
 }
 
-// A source other than `by` holds a modifier on `target`.
+// A source other than `by` holds a modifier on `target` that its host has (not a Meta its ft-stream holds back).
 static inline bool ft_holds_other_mods(const struct ft_holds *h, int target, unsigned by) {
     for (unsigned i = 0; i < h->n; ++i)
-        if (h->h[i].target == target && (h->h[i].by & ~by) && ft_any_modifier(h->h[i].code)) return true;
+        if (h->h[i].target == target && (h->h[i].by & ~by) && ft_any_modifier(h->h[i].code) && !h->h[i].back) return true;
     return false;
+}
+
+// One of the two Meta keys.
+static inline bool ft_is_meta(uint32_t code) { return code == KEY_LEFTMETA || code == KEY_RIGHTMETA; }
+
+// Remote display `app`'s ft-stream holds a Meta's press back until the next key, and sends it then, or alone
+// as a tap with its release (a Moonlight stream: stream/streamkeys.h's Keys). A KWin window's, a Frametop
+// windows instance's, a Mac's (ft-appless) and a Together panel's don't.
+static inline bool ft_touch_meta_waits(const char *app) {
+    return app && *app && strncmp(app, "kwin:", 5) && strncmp(app, "window:", 7) && strncmp(app, "apple:", 6) && strncmp(app, "peer:", 5);
+}
+
+// Key `code` went down (value 1) or up on remote display `target` (any source's, taken there), whose ft-stream
+// holds Meta back (`waits`: ft_touch_meta_waits): a Meta press the relay's keys hold there is held back (back);
+// any other key's press but F24 (a touch's guard goes as it is, the relay's guard drops the held-back Meta: it
+// never goes) sends the held-back Meta first. True if it reached the host now: a held-back Meta's press didn't.
+static inline bool ft_holds_went(struct ft_holds *h, int target, uint32_t code, int value, bool waits) {
+    if (target < 0 || !waits) return true;
+    if (ft_is_meta(code)) {
+        const int i = ft_holds_find(h, target, code);
+        if (value && i >= 0) h->h[i].back = true;
+        return !value;
+    }
+    if (value && code != KEY_F24)
+        for (unsigned i = 0; i < h->n; ++i)
+            if (h->h[i].target == target) h->h[i].back = false;
+    return true;
 }
 
 // Source `by` let go of everything on `target` (a remote display's typing blur: the keys'): what
@@ -573,8 +594,8 @@ static inline bool ft_touch_route_key(struct ft_holds *h, int target, uint32_t c
            (value ? ft_holds_press(h, target, code, FT_BY_KEYS) : ft_holds_release(h, target, code, FT_BY_KEYS));
 }
 
-// What a touch's key (a step's) does on its way to its target, given the holds there (ft_touch_send's,
-// below). To a remote display whose stream went (`gone`), nothing: nothing is down there, and what the
+// Changes h and t: takes a touch's key (a step's) on its way to its target, the holds there (h) and what the
+// touch has down (t) changed to suit, and says what it does (ft_touch_send's, below). To a remote display whose stream went (`gone`), nothing: nothing is down there, and what the
 // touch's modifiers held there goes with it. Otherwise:
 //   go   it's sent there: a touch modifier goes down with the first source to hold it there and up with the
 //        last (ft_holds); on the desktop during the 3D mouse's carry (`carry`) its press goes nowhere (a
@@ -585,8 +606,8 @@ static inline bool ft_touch_route_key(struct ft_holds *h, int target, uint32_t c
 //        own_hand). What they hold there comes up first, so their later release can't let go of the touch's
 //        key the host has down with theirs.
 struct ft_touch_route { bool go, own; };
-static inline struct ft_touch_route ft_touch_route_of(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_key *k,
-                                                      bool carry, bool peer, bool gone) {
+static inline struct ft_touch_route ft_touch_route_take(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_key *k,
+                                                        bool carry, bool peer, bool gone) {
     struct ft_touch_route r = {true, false};
     if (k->target >= 0 && gone) {
         if (ft_touch_own_mod(k->code)) ft_holds_drop(h, k->target);
@@ -622,7 +643,8 @@ static inline enum ft_blur ft_touch_blur(const char *app, unsigned n) {
 
 // Typing leaves remote display `target` (app: its backend's, as above; compositor.c's remote_blur): which
 // blur it gets, the touch modifiers it keeps (into keep, FT_HOLDS_MAX of room, *n of them), and the holds and
-// the touch after it. KEEP: the relay's keys there come up, the touch's stay (they come up only the touch's
+// the touch after it. KEEP: the relay's keys there come up, and someone of a Together room's (the backend lets
+// go of every key but those kept), the touch's stay (they come up only the touch's
 // way: the laser leaving, the gate closing, the thumb lifting, with their F24 guard). PLAIN: every key there
 // comes up, and the touch forgets its own there, to press them again with its next step.
 static inline enum ft_blur ft_touch_blur_at(struct ft_touch *t, struct ft_holds *h, int target, const char *app, uint32_t *keep,
@@ -630,7 +652,7 @@ static inline enum ft_blur ft_touch_blur_at(struct ft_touch *t, struct ft_holds 
     *n = ft_holds_codes(h, target, FT_BY_TOUCH, keep);
     const enum ft_blur b = ft_touch_blur(app, *n);
     if (b == FT_BLUR_KEEP) {
-        ft_holds_drop_by(h, target, FT_BY_KEYS);
+        ft_holds_drop_by(h, target, FT_BY_KEYS | FT_BY_PEER);
     } else {
         ft_touch_forget(t, target);
         ft_holds_drop(h, target);
@@ -675,6 +697,8 @@ struct ft_touch_io {
     bool (*carry)(void *ctx);                  // the 3D mouse's carry runs (ft_vr_carry_active)
     const char *(*app)(void *ctx, int target); // that remote display's backend (ft_remote_app; NULL: none)
     void (*blur)(void *ctx, int target, const uint32_t *keep, unsigned n);   // typing leaves it (ft_remote_blur)
+    // someone of a Together room's key to that remote display's host (ft_remote_peer_key): true if it took it
+    bool (*peerkey)(void *ctx, int target, uint32_t code, bool down);
 };
 
 // A remote display turned away the touch's press of `k` (its queue full, or its stream not taking input
@@ -705,17 +729,17 @@ static inline void ft_touch_took(struct ft_touch *t, const struct ft_touch_key *
         if (t->down[i].code != k->code) t->down[i].alone = false;
 }
 
-// A touch's key (a step's) to its target (compositor.c's touch_step and the rest), as ft_touch_route_of says: the wearer's
+// A touch's key (a step's) to its target (compositor.c's touch_step and the rest), as ft_touch_route_take says: the wearer's
 // hand first if it says so, then KWin or the remote display's host. True if it went (and was taken).
 static inline bool ft_touch_send(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_io *io, const struct ft_touch_key *k) {
     const bool remote = k->target >= 0, gone = remote && !io->live(io->ctx, k->target);
     const struct ft_touch_route r =
-        ft_touch_route_of(t, h, k, io->carry(io->ctx), remote && !gone && io->peer(io->ctx, k->target), gone);
+        ft_touch_route_take(t, h, k, io->carry(io->ctx), remote && !gone && io->peer(io->ctx, k->target), gone);
     if (!r.go) return false;
     if (r.own) io->own(io->ctx);
     if (!remote) return io->desk(io->ctx, k->code, k->value, true), true;
     if (!io->remote(io->ctx, k->target, k->code, k->value != 0, true) && k->value) return ft_touch_refused(t, h, k), false;
-    if (k->value) ft_touch_took(t, k);
+    if (k->value) ft_touch_took(t, k), ft_holds_went(h, k->target, k->code, 1, ft_touch_meta_waits(io->app(io->ctx, k->target)));
     return true;
 }
 
@@ -776,10 +800,28 @@ static inline bool ft_touch_relay_send(struct ft_touch *t, struct ft_holds *h, c
                                        int value) {
     if (!ft_touch_route_key(h, target, code, value)) return false;
     if (io->remote(io->ctx, target, code, value != 0, false)) {
-        ft_touch_input(t, target);
+        // (a Meta its ft-stream holds back reached nothing there yet: a lone Alt's release there is still a tap)
+        if (ft_holds_went(h, target, code, value, ft_touch_meta_waits(io->app(io->ctx, target)))) ft_touch_input(t, target);
         return true;
     }
     if (value) ft_holds_release(h, target, code, FT_BY_KEYS);
+    return false;
+}
+
+// Someone of a Together room's key to remote display `target` (compositor.c's peer_key): a key goes down there
+// with the first source to hold it and up with the last (ft_holds), so their Left Shift pressed and let go
+// under the touch's leaves the touch's down on the host (its release used to clear the host's Shift, while the
+// touch still counted it held there and let the next click through unmodified), and the touch's let go under
+// theirs leaves theirs. Taken there, it's input after the touch modifiers there; turned away, nobody holds it
+// there. True if it went (or a source holds it there already, or the release is another's to send).
+static inline bool ft_touch_peer_send(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_io *io, int target, uint32_t code,
+                                      bool pressed) {
+    if (pressed ? !ft_holds_press(h, target, code, FT_BY_PEER) : !ft_holds_release(h, target, code, FT_BY_PEER)) return true;
+    if (io->peerkey(io->ctx, target, code, pressed)) {
+        if (ft_holds_went(h, target, code, pressed, ft_touch_meta_waits(io->app(io->ctx, target)))) ft_touch_input(t, target);
+        return true;
+    }
+    if (pressed) ft_holds_release(h, target, code, FT_BY_PEER);
     return false;
 }
 
@@ -840,6 +882,10 @@ static inline void ft_touch_aim_on(struct ft_touch_aim *a, int panel, uint64_t o
 static inline void ft_touch_aim_leave(struct ft_touch_aim *a, uint64_t overlay) {
     if (a->panel >= 0 && a->overlay == overlay) ft_touch_aim_init(a);
 }
+// Whether a leave by device `dev` is the leave of the aim device `mine` set (the hand's own controller): that
+// device's, or one from no device at all (`none`: OpenVR's k_unTrackedDeviceIndexInvalid). Never the headset's,
+// another controller's or the 3D mouse's: the headset's leave from a panel used to clear both hands' aim.
+static inline bool ft_touch_aim_leaves(uint32_t dev, uint32_t mine, uint32_t none) { return dev == none || dev == mine; }
 // The panel the laser is on, if the overlay it went onto is still one of that panel's: its content
 // (`content`) or one of its n popups now (-1: none). A floating window that takes away a popup reaching past
 // its edge sends no leave: the laser on it is on nothing then, not on the window.
@@ -860,25 +906,43 @@ static inline int ft_touch_aim_still(const struct ft_touch_aim *a, uint64_t cont
 // a carry from the press with the trigger already up; and the laser going from a popup back onto its window
 // had the popup's older move after the window's enter, so the aim went back to the popup and its leave
 // cleared it (Shift came up on that panel). So a poll's events, drained from every panel's overlays, go in the
-// order they happened before anything decides on them (vr.cpp's ft_vr_poll): by their age when drained
-// (OpenVR's eventAgeSeconds, the oldest first), never reordered within one overlay's queue (its own order is
-// SteamVR's), and in drain order where ages tie.
+// order they happened before anything decides on them (vr.cpp's ft_vr_poll): by when each happened (its
+// event time: when it was drained, on one monotonic clock, less OpenVR's eventAgeSeconds then), never
+// reordered within one overlay's queue (its own order is SteamVR's), and in drain order where times tie. Not by
+// age alone: the queues drain at different moments, so a window's press at 7 ms drained at 10 ms (3 ms old)
+// and its popup's release at 9 ms drained at 15 ms (6 ms old) went release first.
 struct ft_laser_event {
-    float age;        // seconds since it happened, when drained
+    double at;        // when it happened, in seconds on the drain's clock (ft_laser_at)
+    float age;        // its age when drained (eventAgeSeconds)
     unsigned queue;   // the overlay it came from (one number per overlay this poll)
 };
+// An event drained at `drained` seconds (a monotonic clock), `age` seconds old then.
+static inline struct ft_laser_event ft_laser_at(double drained, float age, unsigned queue) {
+    const struct ft_laser_event e = {drained - age, age, queue};
+    return e;
+}
 // order: n places, filled with the indices of e (the drain, each overlay's events together, in its order) in
-// the order they happened. An insertion sort that never moves an event past an older one, nor past its own
+// the order they happened. An insertion sort that never moves an event past an earlier one, nor past its own
 // overlay's (a poll's handful).
 static inline void ft_laser_order(const struct ft_laser_event *e, unsigned *order, unsigned n) {
     for (unsigned i = 0; i < n; ++i) {
         unsigned j = i;
-        while (j > 0 && e[order[j - 1]].queue != e[i].queue && e[order[j - 1]].age < e[i].age) {
+        while (j > 0 && e[order[j - 1]].queue != e[i].queue && e[order[j - 1]].at > e[i].at) {
             order[j] = order[j - 1];
             --j;
         }
         order[j] = i;
     }
+}
+// Every event's age in a poll is 0 while two or more overlays had events: SteamVR may have stopped saying
+// ages (an update), and the order falls back to the drain's, overlay by overlay (vr.cpp logs it once).
+static inline bool ft_laser_ages_flat(const struct ft_laser_event *e, unsigned n) {
+    bool two = false;
+    for (unsigned i = 0; i < n; ++i) {
+        if (e[i].age != 0) return false;
+        two |= e[i].queue != e[0].queue;
+    }
+    return two;
 }
 
 // Which hand's controller each OpenVR device is (vr.cpp's HandOf: FT_HAND_RIGHT, FT_HAND_LEFT, -1 neither).

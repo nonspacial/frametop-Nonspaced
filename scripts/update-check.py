@@ -103,7 +103,12 @@ PACKAGES = {
                            "laser (its length set by SetOverlayTextureBounds and SetOverlayTexelAspect), wide enough "
                            "that no white or cyan of SteamVR's beam shows beside it (laserbeam.h's kSteamVrBeam, "
                            "assumed), drawn over SteamVR's beam (sort order 30) and keeping up with it through a "
-                           "quick sweep (SetOverlayTransformTrackedDeviceRelative on the right controller)",
+                           "quick sweep (SetOverlayTransformTrackedDeviceRelative on the right controller); "
+                           "Y touched, press on a popup and release over its window: no click reaches the app; "
+                           "A touched, laser from a popup back to its window: Shift stays (ft-screens orders a poll's "
+                           "laser events across a panel's overlays by eventAgeSeconds, screens/touchmods.h's "
+                           "ft_laser_order; screens.log saying \"every age in a poll is 0\" means SteamVR stopped "
+                           "giving ages)",
     "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
             "its scale a minute after the desktop starts (KWin's support information shows it; "
             "kscreen-doctor shows 1 from 6.6); every screen comes back "

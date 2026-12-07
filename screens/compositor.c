@@ -1301,7 +1301,10 @@ static bool peer_at_host(const struct server *s, int screen) {
 // the key goes where that machine's typing is, which is its own to say.
 static bool peer_key(void *ctx, int screen, uint32_t code, bool pressed) {
     struct server *s = ctx;
-    if (remote_index(screen)) return ft_remote_peer_key(screen, code, pressed), true;
+    if (remote_index(screen)) {   // (one more holder there: touchmods.h's ft_touch_peer_send)
+        const struct ft_touch_io io = touch_io(s);
+        return ft_touch_peer_send(&s->touch, &s->holds, &io, screen, code, pressed) || !pressed;
+    }
     if (!pressed) {
         if (key_held(&s->keyboard, code)) send_key(s, code, 0);
         return true;
@@ -1384,8 +1387,10 @@ static bool touch_peer(void *c, int target) { return peer_at_host(c, target); }
 static bool touch_carry(void *c) { return (void)c, ft_vr_carry_active(); }
 static const char *touch_app(void *c, int target) { return (void)c, ft_remote_app(target); }
 static void touch_blur(void *c, int target, const uint32_t *keep, unsigned n) { (void)c, ft_remote_blur(target, keep, n); }
+static bool touch_peerkey(void *c, int target, uint32_t code, bool down) { return (void)c, ft_remote_peer_key(target, code, down); }
 static struct ft_touch_io touch_io(struct server *s) {
-    const struct ft_touch_io io = {s, touch_desk, touch_remote, touch_own, touch_live, touch_peer, touch_carry, touch_app, touch_blur};
+    const struct ft_touch_io io = {s,          touch_desk, touch_remote, touch_own,  touch_live,
+                                   touch_peer, touch_carry, touch_app,   touch_blur, touch_peerkey};
     return io;
 }
 
@@ -1395,9 +1400,16 @@ static struct ft_touch_io touch_io(struct server *s) {
 // PIN lock, nothing paused, no gamepad mode and no VR game.
 static struct ft_touch_view touch_view(struct server *s) {
     const int panel = ft_vr_right_laser_panel();
-    return ft_touch_view_of(panel, panel >= 0 && remote_index(panel) && ft_remote_is(panel),
-                            panel >= 0 && panel < MAX_SCREENS && s->screens[panel], s->vr && !ft_pin_allowed(), ft_vr_paused(),
-                            ft_vr_gamepad_screen() >= 0, ft_vr_game_running(), ft_vr_layout_carrying());
+    const struct ft_touch_view v = {
+        .panel = panel,
+        .remote = panel >= 0 && remote_index(panel) && ft_remote_is(panel),
+        .locked = s->vr && !ft_pin_allowed(),
+        .paused = ft_vr_paused(),
+        .gamepad = ft_vr_gamepad_screen() >= 0,
+        .game = ft_vr_game_running(),
+        .carrying = ft_vr_layout_carrying(),
+    };
+    return ft_touch_view_of(v, panel >= 0 && panel < MAX_SCREENS && s->screens[panel]);
 }
 
 // A click on `screen` would go without a touch modifier its host turned away (touchmods.h's ft_touch_short).
