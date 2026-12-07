@@ -111,8 +111,9 @@ using joinslide::SamePose;
 // (joinslide::Outward), each panel by its join to the one placed before it (or that one's join to it, the
 // other way round): the root is its centre panel (the first of `centres` it holds: a PC's row goes from its
 // primary monitor's panel, #50), or of a group without one, its panel nearest the centre point as it was
-// before the swap (so the one that took the centre panel's place, when it went). A panel whose join still holds where the exchange put it stays
-// exactly there (the same sizes: nothing re-faces the head); only where the sizes differ is it placed again.
+// before the swap (so the one that took the centre panel's place, when it went). A panel whose join still
+// holds where the exchange put it stays exactly there (the same sizes: nothing re-faces the head); only
+// where the sizes differ is it placed again.
 // A join of a moved panel that doesn't hold after (a loop of joins) is broken; one with an end not in
 // `panels` (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).
 template <class M>

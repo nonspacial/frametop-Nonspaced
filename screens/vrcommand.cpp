@@ -196,7 +196,7 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         int centre = -1;
         std::vector<int> members;
         if (!centrepanel::FromWord(n, parsed.rest, &centre, &members))
-            return (void)std::snprintf(reply, size, "error centre: the centre panel is one of its PC's panels");
+            return (void)std::snprintf(reply, size, "error centre: the centre panel isn't one of its PC's panels");
         TellCentre(centre, members);
         std::snprintf(reply, size, "ok");
         return;

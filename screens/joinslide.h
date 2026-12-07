@@ -3,7 +3,8 @@
 // from its root, its centre panel (Screen 1, or a PC's primary monitor's panel: Centres, centrepanel.h; or,
 // of a group without one, its panel nearest the centre point), each panel by its join to the one placed
 // before it (or that one's join to it, the other way round: edgesnap::Place), so where a panel changed size
-// its neighbours slide away from the centre panel to stay joined. A panel whose join still holds where it is stays exactly there (nothing re-faces the head).
+// its neighbours slide away from the centre panel to stay joined. A panel whose join still holds where it
+// is stays exactly there (nothing re-faces the head).
 //   Rows go first: a row of side-by-side joins is placed whole before the rows above and below it, which
 // go outward from the centre row a row at a time. With `needRoom` (a resize), a row above or below rides
 // along only where it has room: moved, none of its panels may come to collide with a panel it didn't
@@ -458,12 +459,11 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
 // Panels `movers` resized together (#22: one, or both of a grab between two): `panels` the panels in the
 // room, each resized one at its new size where the resize left it; `joins` every panel's join; `centres` the
 // centre panels (Centres: own, the resized panel's), `centreAt` own's centre point when it isn't in `panels`
-// (hidden); `before`, each
-// resized one as it was before the resize (its pose and size; one not in it: as it comes in). Their joined
-// groups placed again from their centre panels outward in one go, each on its join too (where it's not the
-// root), with its turn from facing as it was (a tilted row stays tilted), measured on all of them as they
-// were together (Sol, #22 round 2), rows above and below riding along where their row has room. Not joined
-// to a panel in the room: nothing moves.
+// (hidden); `before`, each resized one as it was before the resize (its pose and size; one not in it: as it
+// comes in). Their joined groups placed again from their centre panels outward in one go, each on its join
+// too (where it's not the root), with its turn from facing as it was (a tilted row stays tilted), measured
+// on all of them as they were together (Sol, #22 round 2), rows above and below riding along where their
+// row has room. Not joined to a panel in the room: nothing moves.
 template <class M>
 Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, const std::vector<int> &movers,
                   const Centres &centres, const double centreAt[3], const double head[3],

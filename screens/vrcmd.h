@@ -32,7 +32,7 @@ constexpr Verb kLastVerb = State;
 
 // Every argument any branch scans, named as in ft_vr_command.
 struct Cmd {
-    int n = 0;                            // ...centre: the PC's centre panel (0: none, Screen 1)
+    int n = 0;                            // the screen; centre: the PC's centre panel (0: none, Screen 1)
     int to = 0;                           // join: the panel it's joined to (-1: none)
     double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, w = 0;
     char word[16] = {}, hand[16] = {};
