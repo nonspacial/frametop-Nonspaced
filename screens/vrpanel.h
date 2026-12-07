@@ -505,6 +505,13 @@ void CurveRadiusKnown(int i, const std::string &key);   // its key now: its reme
 void CurveRadiusGone(int i);
 void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
 
+// ---------------------------------------------------------------- vrbeam.cpp's
+
+// The touch modifiers' tinted beam (#28): each tick, over the right laser (`dev`) on panel `panel` (-1:
+// none) in the colours ft_vr_touch_beam last gave; hidden with none. Its overlay goes at shutdown.
+void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev);
+void DestroyTouchBeam();
+
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's
 
 void LayoutGrabStart(Screen &s, int index, vr::TrackedDeviceIndex_t dev);   // Move All Windows held from panel `index`

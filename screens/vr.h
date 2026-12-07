@@ -138,6 +138,10 @@ int ft_vr_right_laser_panel(void);
 // a laser action on that target's panels counts it as held (Alt+click carries a window, a carry's Ctrl
 // and Alt modes), beside a keyboard's (ft_vr_key). A gamescope app's keys never get it.
 void ft_vr_touch_key(uint32_t code, int value, int target);
+// The touch modifiers' tinted beam (vrbeam.cpp): its colours now (0xRRGGBB, in order from the controller;
+// n 0: none), touchmods.h's decision for the touch set and the right laser on `panel`, from compositor.c's
+// touch_step. Drawn from the next tick on, over SteamVR's laser while that is still on that panel.
+void ft_vr_touch_beam(const uint32_t *rgb, unsigned n, int panel);
 // A VR game runs (Frametop gives way to it, paused or not).
 bool ft_vr_game_running(void);
 // The 3D mouse carries a panel (carry_toggle): a modifier is its mode then, not the desktop's.

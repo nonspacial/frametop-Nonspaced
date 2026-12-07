@@ -14,8 +14,9 @@
 // is its pure part, so its test runs anywhere (screens/tests/touchmods-test.c):
 //   - where they go (ft_touch_target): the right laser's target: a desktop screen, a remote display's
 //     stream, or nowhere (off our panels, paused, a VR game, the screens hidden, gamepad mode);
-//   - what a touch set holds there (ft_touch_decide): the modifiers, in the order they go down. The
-//     tinted beam (#28), move-all (#29) and the group resize (#30) add their answers to the decision;
+//   - what a touch set holds there (ft_touch_decide): the modifiers, in the order they go down, and the
+//     tinted beam's colours (#28: screens/vrbeam.cpp draws it). Move-all (#29) and the group resize (#30)
+//     add their answers to the decision;
 //   - the keys that takes (struct ft_touch, ft_touch_update): down on the target, up on the target
 //     they went down on when it changes or the touch ends, then down on the new one; F24 before a
 //     lone Alt's release so the app doesn't open its menu bar (as the relay does for a bound Meta
@@ -83,10 +84,26 @@ static inline bool ft_touch_is_mod(uint32_t code) {
     return false;
 }
 
+// The tinted beam (#28): while a touch holds something, ft-screens draws a thin beam over SteamVR's laser,
+// from the right controller's tip to where it hits the panel (screens/vrbeam.cpp, laserbeam.h), in the
+// touched buttons' colours: one colour, or a chord's alternating along it in this order from the
+// controller. With nothing touched, or the gate shut, there's none and SteamVR's laser is as it was.
+// None of them is white (the resize edges) or cyan (the snap and swap glow, the carried panel's aqua).
+static const struct { unsigned button; uint32_t rgb; } ft_touch_beam_colours[] = {
+    {FT_TOUCH_A, 0xFFE01Au},   // Shift: yellow
+    {FT_TOUCH_B, 0x2EE04Bu},   // Ctrl: green
+    {FT_TOUCH_X, 0xFF8214u},   // Alt: orange
+    {FT_TOUCH_Y, 0xFF28C8u}};  // move-all: fuchsia, carry-all's border (softglow.h's kFuchsia)
+#define FT_TOUCH_BEAMS (sizeof ft_touch_beam_colours / sizeof *ft_touch_beam_colours)
+// The buttons that tint the beam now: Y's move-all tints it once it's built (#29).
+#define FT_TOUCH_TINTS (FT_TOUCH_A | FT_TOUCH_B | FT_TOUCH_X)
+
 struct ft_touch_decision {
     int target;                      // where they go (FT_TOUCH_NONE: nowhere, and nothing is held)
     uint32_t hold[FT_TOUCH_MODS];    // the modifiers to hold, in order
     unsigned n;
+    uint32_t beam[FT_TOUCH_BEAMS];   // the beam's colours (0xRRGGBB), in order from the controller
+    unsigned beams;                  // ...how many (0: no beam)
 };
 
 static inline struct ft_touch_decision ft_touch_decide(unsigned touched, const struct ft_touch_view *v) {
@@ -96,6 +113,8 @@ static inline struct ft_touch_decision ft_touch_decide(unsigned touched, const s
     if (d.target == FT_TOUCH_NONE) return d;
     for (unsigned i = 0; i < FT_TOUCH_MODS; ++i)
         if (touched & ft_touch_mods[i].button) d.hold[d.n++] = ft_touch_mods[i].code;
+    for (unsigned i = 0; i < FT_TOUCH_BEAMS; ++i)
+        if (touched & FT_TOUCH_TINTS & ft_touch_beam_colours[i].button) d.beam[d.beams++] = ft_touch_beam_colours[i].rgb;
     return d;
 }
 
@@ -174,12 +193,18 @@ static inline void ft_touch_key_add(struct ft_touch_step *s, uint32_t code, int 
     k->code = code, k->value = value, k->target = target, k->routed = routed;
 }
 
+// What the touch set wants now (a spent button holds nothing and tints nothing): the keys ft_touch_update
+// brings down, and the beam.
+static inline struct ft_touch_decision ft_touch_now(const struct ft_touch *t, const struct ft_touch_view *v) {
+    return ft_touch_decide(t->touched & ~t->spent, v);
+}
+
 // The keys that bring what's down in line with the touch set and the view, in order. `others`: another
 // source (a keyboard, a mapped button) holds a modifier where they're down now (ft_holds_other_mods).
 static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const struct ft_touch_view *v, bool others) {
     struct ft_touch_step s;
     memset(&s, 0, sizeof s);
-    const struct ft_touch_decision d = ft_touch_decide(t->touched & ~t->spent, v);
+    const struct ft_touch_decision d = ft_touch_now(t, v);
     const bool moved = t->n && t->on != d.target;
     for (unsigned i = t->n; i-- > 0;) {
         bool wanted = false;

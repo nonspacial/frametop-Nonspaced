@@ -6202,6 +6202,7 @@ void ft_vr_shutdown(void) {
     if (g_target.overlay != vr::k_ulOverlayHandleInvalid) vr::VROverlay()->DestroyOverlay(g_target.overlay), g_target = TargetGlow{};
     for (CarryGlow &g : g_carryGlow) DestroyCarryGlow(g);
     g_carryGlow.clear();
+    DestroyTouchBeam();
     DestroyCarryAids();
     for (HandGuide &hg : g_handGuides)
         if (hg.overlay != vr::k_ulOverlayHandleInvalid) vr::VROverlay()->DestroyOverlay(hg.overlay), hg = HandGuide{};
@@ -7273,6 +7274,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateCatcher();
     PlaceTileBorder();   // (after everything that moves panels this tick)
     PlaceCentreGlow();
+    UpdateTouchBeam(ft_vr_right_laser_panel(), g_rightDevice);   // (after everything that moves panels too)
     SaveTileMemoryDue();
 }
 

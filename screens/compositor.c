@@ -1411,8 +1411,13 @@ static void touch_step(struct server *s) {
         ft_touch_heard(&s->touch, 0);
         wlr_log(WLR_INFO, "touch modifiers: no touch set from the input relay for %d s", TOUCH_QUIET_MS / 1000);
     }
-    if (s->vr && !ft_pin_allowed()) return;
+    if (s->vr && !ft_pin_allowed()) {
+        ft_vr_touch_beam(NULL, 0, -1);
+        return;
+    }
     const struct ft_touch_view v = touch_view(s);
+    const struct ft_touch_decision d = ft_touch_now(&s->touch, &v);
+    ft_vr_touch_beam(d.beam, d.beams, v.panel);   // (the tinted beam over the right laser: vrbeam.cpp)
     const struct ft_touch_step st = ft_touch_update(&s->touch, &v, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
     for (unsigned i = 0; i < st.n; ++i) touch_send(s, &st.key[i]);
 }

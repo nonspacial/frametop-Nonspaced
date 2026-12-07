@@ -22,6 +22,25 @@ static bool keys(struct ft_touch_step s, unsigned n, const int *want) {
             return false;
     return true;
 }
+// The beam's colour for a button, from the table (0: none).
+static uint32_t beam_colour(unsigned button) {
+    for (unsigned i = 0; i < FT_TOUCH_BEAMS; ++i)
+        if (ft_touch_beam_colours[i].button == button) return ft_touch_beam_colours[i].rgb;
+    return 0;
+}
+// White-ish (little saturation) or cyan-ish (a hue within 30 degrees of cyan's 180).
+static bool white_or_cyan(uint32_t rgb) {
+    const double r = (rgb >> 16 & 255) / 255.0, g = (rgb >> 8 & 255) / 255.0, b = (rgb & 255) / 255.0;
+    const double hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (hi <= 0 || (hi - lo) / hi < 0.5) return true;
+    double hue = hi == r ? 60 * (g - b) / (hi - lo) : hi == g ? 120 + 60 * (b - r) / (hi - lo) : 240 + 60 * (r - g) / (hi - lo);
+    if (hue < 0) hue += 360;
+    return hue > 150 && hue < 210;
+}
+#define YELLOW 0xFFE01Au
+#define GREEN 0x2EE04Bu
+#define ORANGE 0xFF8214u
+#define FUCHSIA 0xFF28C8u
 #define D FT_TOUCH_DESKTOP
 #define SH KEY_LEFTSHIFT
 #define CT KEY_LEFTCTRL
@@ -74,6 +93,59 @@ int main(void) {
     assert(d.target == FT_TOUCH_NONE && d.n == 0);
     assert(ft_touch_is_mod(SH) && ft_touch_is_mod(CT) && ft_touch_is_mod(AL));
     assert(!ft_touch_is_mod(F24) && !ft_touch_is_mod(KEY_LEFTMETA) && !ft_touch_is_mod(KEY_RIGHTALT));  // (AltGr)
+
+    // The tinted beam's colours (#28): Shift yellow, Ctrl green, Alt orange, each alone; a chord's in one
+    // order along the beam from the controller (Shift, Ctrl, Alt), however it was touched; none with the
+    // gate shut, nothing touched, or a spent button; Y's fuchsia waits for move-all (#29).
+    v = on(D);
+    d = ft_touch_decide(FT_TOUCH_A, &v);
+    assert(d.beams == 1 && d.beam[0] == YELLOW);
+    d = ft_touch_decide(FT_TOUCH_B, &v);
+    assert(d.beams == 1 && d.beam[0] == GREEN);
+    d = ft_touch_decide(FT_TOUCH_X, &v);
+    assert(d.beams == 1 && d.beam[0] == ORANGE);
+    d = ft_touch_decide(FT_TOUCH_X | FT_TOUCH_A, &v);
+    assert(d.beams == 2 && d.beam[0] == YELLOW && d.beam[1] == ORANGE);
+    d = ft_touch_decide(FT_TOUCH_B | FT_TOUCH_X, &v);
+    assert(d.beams == 2 && d.beam[0] == GREEN && d.beam[1] == ORANGE);
+    d = ft_touch_decide(FT_TOUCH_X | FT_TOUCH_B | FT_TOUCH_A, &v);
+    assert(d.beams == 3 && d.beam[0] == YELLOW && d.beam[1] == GREEN && d.beam[2] == ORANGE);
+    assert(ft_touch_decide(0, &v).beams == 0);
+    assert(ft_touch_decide(FT_TOUCH_Y, &v).beams == 0);
+    d = ft_touch_decide(FT_TOUCH_A | FT_TOUCH_Y, &v);
+    assert(d.beams == 1 && d.beam[0] == YELLOW);
+    assert(beam_colour(FT_TOUCH_Y) == FUCHSIA);   // (carry-all's border: vrbeam.cpp checks it against softglow.h)
+    {   // on a remote display's stream too; with the gate shut, none
+        struct ft_touch_view g = on(101);
+        assert(ft_touch_decide(FT_TOUCH_B, &g).beams == 1);
+        const struct ft_touch_view shut[] = {
+            {.panel = -1, .shown = true},                    // off our panels (Steam's, a bar, nothing)
+            {.panel = 2, .shown = false},                    // hidden, or the PIN lock
+            {.panel = 2, .shown = true, .paused = true},     // paused for a VR game
+            {.panel = 2, .shown = true, .gamepad = true},    // gamepad mode
+            {.panel = 2, .shown = true, .game = true},       // a VR game runs
+        };
+        for (unsigned i = 0; i < sizeof shut / sizeof *shut; ++i)
+            assert(ft_touch_decide(FT_TOUCH_A | FT_TOUCH_B | FT_TOUCH_X, &shut[i]).beams == 0);
+        // what the touch set wants now: a button touched through a "keys release" tints nothing until let go
+        struct ft_touch u;
+        ft_touch_init(&u);
+        ft_touch_heard(&u, FT_TOUCH_A | FT_TOUCH_X);
+        assert(ft_touch_now(&u, &v).beams == 2);
+        ft_touch_letgo(&u);
+        assert(ft_touch_now(&u, &v).beams == 0);
+        ft_touch_heard(&u, FT_TOUCH_A | FT_TOUCH_X | FT_TOUCH_B);
+        d = ft_touch_now(&u, &v);
+        assert(d.beams == 1 && d.beam[0] == GREEN);
+    }
+    // never white (the resize edges) nor cyan (the snap and swap glow, the carried panel's aqua), and each
+    // its own
+    for (unsigned i = 0; i < FT_TOUCH_BEAMS; ++i) {
+        const uint32_t c = ft_touch_beam_colours[i].rgb;
+        assert(!white_or_cyan(c));
+        for (unsigned j = 0; j < i; ++j) assert(ft_touch_beam_colours[j].rgb != c);
+    }
+    assert(white_or_cyan(0xFFFFFFu) && white_or_cyan(0x28E4F0u) && white_or_cyan(0x96ECF6u) && white_or_cyan(0xE0E0E0u));
 
     // The keys it takes (ft_touch_update): held on the laser's panel, up on the panel they went down on.
     struct ft_touch t;
