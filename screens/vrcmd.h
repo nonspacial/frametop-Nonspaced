@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "posemath.h"   // (kTiltMaxDeg)
+
 namespace vrcmd {
 
 enum Verb {
@@ -112,7 +114,8 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     // "tilt N DEGREES": N's row tilted that far toward you (negative: away) about its hinge, as the bar
     // menu's Tilt would; "tilt N face": facing you again (tiltrow.h). `word` is "face" or empty.
     if (std::sscanf(cmd, "tilt %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "face")) return Tilt;
-    if (char more; std::sscanf(cmd, "tilt %d %lf %c", &c.n, &c.pitch, &more) == 2 && std::fabs(c.pitch) <= 90) return c.word[0] = 0, Tilt;
+    if (char more; std::sscanf(cmd, "tilt %d %lf %c", &c.n, &c.pitch, &more) == 2 && std::fabs(c.pitch) <= posemath::kTiltMaxDeg)
+        return c.word[0] = 0, Tilt;
     // "kdespot N TO REL POINT [gen G]" or "kdespot N none [gen G]": ft-layout kde-spot's answer (the KDE
     // layout's snap point) to the question of generation G (seq; -1 without one: no question's)
     if (!std::strncmp(cmd, "kdespot ", 8)) {

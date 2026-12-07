@@ -194,8 +194,8 @@ int main() {
     check("groups: joins are panels'", GroupOf(Join) == PanelGroup && GroupOf(Joins) == PanelGroup && GroupOf(KdeSpotSet) == PanelGroup);
     { Cmd t; check("tilt: panel and degrees toward you", Parse("tilt 4 -12.5", t) == Tilt && t.n == 4 && near(t.pitch, -12.5) && !t.word[0]); }
     { Cmd t; check("tilt face: facing you again", Parse("tilt 4 face", t) == Tilt && t.n == 4 && !std::strcmp(t.word, "face")); }
-    check("tilt: degrees or face, no more than 90, nothing after", V("tilt 4") == Unknown && V("tilt 4 up") == Unknown &&
-                                                                    V("tilt 4 95") == Unknown && V("tilt 4 10 x") == Unknown);
+    check("tilt: degrees or face, no more than a hold's 75, nothing after", V("tilt 4") == Unknown && V("tilt 4 up") == Unknown &&
+                                                                             V("tilt 4 75") == Tilt && V("tilt 4 -76") == Unknown && V("tilt 4 10 x") == Unknown);
     check("groups: tilt is a panel's", GroupOf(Tilt) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 

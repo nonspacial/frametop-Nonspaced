@@ -6,7 +6,9 @@ Frame's own desktop with it; a PC's VR layout (real and virtual monitors, the ce
 the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout.py.
 
 - The flattened wall. Left and right come from the direction round the eye, in degrees, up and down
-  from height, in metres; distance and gaps are ignored, so the monitors always touch. The wall is
+  from height, in metres; distance and gaps are ignored, so the monitors always touch. Tilt is
+  ignored too: a panel above the centre panel is read as it would stand on its bottom edge, one
+  below as it would hang from its top edge (untilted), which a tilt on that edge doesn't change. The wall is
   centred on the centre panel, with the seam straight behind it (half a turn round).
 - Rows. Two panels are in the same row when their heights overlap by at least an eighth of the
   shorter one's height. Less is the dead zone: one counts as above or below the other. A row is
@@ -51,15 +53,17 @@ BESIDE = ("centre", "top", "bottom")   # side snap points, in the order a tie ta
 OVER = ("centre", "left", "right")     # snap points above or below
 
 
-def wall(panel, eye, origin):
+def wall(panel, eye, origin, hinge=0):
     """A panel on the flattened wall: (left, right, bottom, top). Left and right are degrees round
     the eye, growing to the right, 0 at yaw `origin` and the seam half a turn from it; bottom and
     top are heights in metres. `panel` is ft-screens' "get" (ft_layout.parse_get): its centre,
-    axes x and y (and z), width "metres", "height" and "curve"."""
+    axes x and y (and z), width "metres", "height" and "curve". `hinge` -1 (1): as it would stand
+    untilted on its bottom (top) edge, whose corners a tilt on it leaves where they are: across
+    from that edge's corners, its height up from (down to) them; 0: as it is."""
     z = panel.get("z") or cross(panel["x"], panel["y"])
     p = {"center": panel["center"], "axes": (panel["x"], panel["y"], z), "curve": panel.get("curve", 0)}
     w, h = panel["metres"], panel["height"]
-    corners = [surface_point(p, u, v) for u in (-w / 2, w / 2) for v in (-h / 2, h / 2)]
+    corners = [surface_point(p, u, v) for u in (-w / 2, w / 2) for v in ((-h / 2, h / 2) if not hinge else (hinge * h / 2,))]
 
     def across(point):  # degrees right of the origin
         return -wrap(yaw_pitch(tuple(a - b for a, b in zip(point, eye)))[0] - origin)
@@ -67,7 +71,27 @@ def wall(panel, eye, origin):
     mid = across(panel["center"])
     xs = [mid + wrap(across(c) - mid) for c in corners]   # unwrapped round its middle: whole across the seam
     ys = [c[1] for c in corners]
+    if hinge < 0:
+        return min(xs), max(xs), min(ys), min(ys) + h
+    if hinge > 0:
+        return min(xs), max(xs), max(ys) - h, max(ys)
     return min(xs), max(xs), min(ys), max(ys)
+
+
+def untilted(panel, eye, origin, centre):
+    """The panel on the wall as it stands untilted (#24: the KDE layout ignores tilt; Frametop's Tilt
+    turns a row above the centre panel on its bottom edge, one below on its top edge, up to 75
+    degrees, screens/tiltrow.h). Stood on its bottom edge, higher than `centre` (the centre panel's
+    wall) and not in its row: that; hung from its top edge, lower and not in its row: that; else as
+    it is. A tilt on the edge each reading stands on leaves it as it was. An upright panel reads the
+    same any way."""
+    mid = (centre[2] + centre[3]) / 2
+    for hinge in (-1, 1):
+        l, r, b, t = wall(panel, eye, origin, hinge)
+        level = same_row({"b": b, "t": t}, {"b": centre[2], "t": centre[3]})
+        if not level and ((b + t) / 2 > mid if hinge < 0 else (b + t) / 2 < mid):
+            return l, r, b, t
+    return wall(panel, eye, origin)
 
 
 def _mid_x(p):
@@ -300,9 +324,10 @@ def arrange(monitors, eye, centre, snaps=None):
     c = by_name.get(centre)
     origin_panel = (c if c and c.get("panel") else with_panel[0])["panel"]
     origin = yaw_pitch(tuple(a - b for a, b in zip(origin_panel["center"], eye)))[0]
+    centre_wall = wall(origin_panel, eye, origin)
     items = {}
     for m in with_panel:
-        l, r, b, t = wall(m["panel"], eye, origin)
+        l, r, b, t = centre_wall if m["panel"] is origin_panel else untilted(m["panel"], eye, origin, centre_wall)
         items[m["name"]] = {"name": m["name"], "w": int(m["size"][0]), "h": int(m["size"][1]),
                             "l": l, "r": r, "b": b, "t": t}
     off = sorted((m["name"] for m in monitors if not m.get("panel") or m.get("hidden")), key=str)

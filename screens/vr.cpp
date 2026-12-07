@@ -1773,20 +1773,7 @@ void AnnounceOverlay(const char *key) { SendPointer(std::string("overlay ") + ke
 
 // Where a device's ray meets the screen's plane, in the screen's x (right) and y (up),
 // metres from its centre.
-bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y) {
-    const double o[3] = {d.m[0][3], d.m[1][3], d.m[2][3]}, dir[3] = {-d.m[0][2], -d.m[1][2], -d.m[2][2]};
-    const double c[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-    double n[3], ax[3], ay[3];
-    Column(p, 2, n), Column(p, 0, ax), Column(p, 1, ay);
-    const double denom = Dot3(dir, n);
-    if (std::fabs(denom) < 1e-4) return false;
-    const double co[3] = {c[0] - o[0], c[1] - o[1], c[2] - o[2]};
-    const double t = Dot3(co, n) / denom;
-    if (t <= 0) return false;
-    const double rel[3] = {o[0] + dir[0] * t - c[0], o[1] + dir[1] * t - c[1], o[2] + dir[2] * t - c[2]};
-    *x = Dot3(rel, ax), *y = Dot3(rel, ay);
-    return true;
-}
+bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y) { return posemath::RayOnPlane(p, d, x, y); }
 
 // Roll: a rotation about the screen's own front axis (counterclockwise as you see it).
 Mat RollZ(double rad) { return posemath::RollZ<Mat>(rad); }

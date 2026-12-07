@@ -7,7 +7,7 @@
 // the centre panel's take that side, and so on out; any other row is in the centre row when it's at the
 // same height (kde_layout.py's rows: heights overlapping by an eighth of the shorter one's or more), and
 // above or below it otherwise (Sides).
-//   The tilt is P' = P T(H) Rx(a) T(-H) on one panel of the row, its anchor (the one joined toward the
+//   The tilt is P' = P T(H) Rx(a) T(-H) on one panel of the row, its hinge panel (the one joined toward the
 // centre row, or else the one nearest the centre panel round the head), H the middle of its hinge edge
 // (a curved panel's: the chord through its two corners, so the corners stay put and a thin wedge opens
 // at the edge's middle; #3's research, section 5). The rest follow it along their joins: each is put
@@ -16,11 +16,11 @@
 // the press. Rows further out, joined above (or below) the row that tilts, ride along the same way: they
 // stay joined at its far edge and keep facing you as they did, and their own Tilt row tilts them
 // further (a first guess, to revisit after testing). Panels round the head face different ways, so a
-// joined neighbour can't keep its far hinge corner where it was too: only the anchor's hinge is fixed
+// joined neighbour can't keep its far hinge corner where it was too: only the hinge panel's hinge is fixed
 // (the neighbour's far corner comes down about 13 cm at 10 degrees for 1.2 m panels 2 m away, near the
 // least any turn about their shared edge allows).
 //   No feedback under the laser (DEE-336): the laser's spot is read on the pressed panel's plane as it
-// was at the press (Spot), and the angle is a function of that spot alone (Angle), like Rotate's knob
+// was at the press (posemath::RayOnPlane), and the angle is a function of that spot alone (Angle), like Rotate's knob
 // (vr.cpp's RollLever, ApplyRoll). The KDE layout ignores tilt: nothing here asks for a new one.
 //   M is any type with a float m[3][4] (vr::HmdMatrix34_t in vrtilt.cpp). Header only, no OpenVR, so its
 // test runs anywhere (screens/tests/tiltrow-test.cpp).
@@ -38,11 +38,10 @@
 namespace tiltrow {
 
 constexpr double kDeadZone = 1.0 / 8;   // kde_layout.py's DEAD_ZONE: of the shorter panel's height
-constexpr double kMaxDeg = 75;          // a hold turns it no further than this from where it was, either way
+constexpr double kMaxDeg = posemath::kTiltMaxDeg;   // no further than this from facing you, either way (Limit)
 constexpr double kSnapDeg = 2;          // within this of facing you, it faces you
 constexpr double kTapDeg = 2;           // pressed and let go having turned less than this: a click (faces you),
-constexpr double kTapM = 0.015;         // ...or having moved the laser less than this along its lever
-constexpr double kLeastLever = 0.12;    // posemath::kLeastLever: a small panel's lever no shorter
+                                        // ...or having moved the laser less than posemath::kLeverTapM along its lever
 
 constexpr double Rad(double deg) { return deg * M_PI / 180; }
 
@@ -72,12 +71,27 @@ void Heights(const Panel<M> &p, double *lo, double *hi) {
             *lo = std::min(*lo, c[1]), *hi = std::max(*hi, c[1]);
         }
 }
+// The heights the panel would have untilted on that edge, Above its bottom edge, Below its top: that
+// edge's corners stay where they are under any tilt on it, and the panel stands its height from them
+// (kde_layout.untilted's). So a row's side, read from these, doesn't change as it tilts (#24 review: a
+// loose panel tilted 60 degrees had shrunk into the centre row's heights).
+template <class M>
+void Untilted(const Panel<M> &p, Side side, double *lo, double *hi) {
+    const double v = side == Side::Above ? -p.height / 2 : p.height / 2;
+    double l[3], r[3];
+    edgesnap::At(p, -p.width / 2, v, l), edgesnap::At(p, p.width / 2, v, r);
+    if (side == Side::Above) *lo = std::min(l[1], r[1]), *hi = *lo + p.height;
+    else *hi = std::max(l[1], r[1]), *lo = *hi - p.height;
+}
 // kde_layout.same_row: heights overlapping by an eighth of the shorter one's or more.
+inline bool SameRow(double al, double ah, double bl, double bh) {
+    return std::min(ah, bh) - std::max(al, bl) >= kDeadZone * std::min(ah - al, bh - bl);
+}
 template <class M>
 bool SameRow(const Panel<M> &a, const Panel<M> &b) {
     double al, ah, bl, bh;
     Heights(a, &al, &ah), Heights(b, &bl, &bh);
-    return std::min(ah, bh) - std::max(al, bl) >= kDeadZone * std::min(ah - al, bh - bl);
+    return SameRow(al, ah, bl, bh);
 }
 
 // How panel a sits on panel b when they're joined (either one's join to the other): a's join to b, or b's
@@ -123,10 +137,12 @@ double Round(const double head[3], const Panel<M> &a, const Panel<M> &b) {
 // Each panel's side of the centre row (`centre`: the centre panel's id), seen from `head`. Empty: the
 // centre panel isn't among them.
 //   A row joined above (below) the centre row, or above (below) a row above (below) it, is above
-// (below). Any other row is in the centre row when its panel nearest the centre panel round the head
-// is at the same height as one of the centre panel's joined row (SameRow), else above or below by that
-// panel's height. (Not every panel of a row: one joined beside a row above you faces you about the
-// shared edge, which leans toward you, so its far end hangs lower, into the centre row's heights.)
+// (below). Any other row goes by its panel nearest the centre panel round the head (not every panel of
+// it: one joined beside a row above you faces you about the shared edge, which leans toward you, so its
+// far end hangs lower, into the centre row's heights), as it would stand untilted (Untilted): above, if
+// stood on its bottom edge it's higher than the centre panel and not at the same height as any of the
+// centre panel's joined row (SameRow); below, if hung from its top edge it's lower and not; else in the
+// centre row. A tilt on its bottom edge leaves the first as it was, one on its top edge the second.
 template <class M>
 std::map<int, Side> Sides(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, const double head[3]) {
     std::map<int, Side> out;
@@ -158,10 +174,14 @@ std::map<int, Side> Sides(const std::vector<Panel<M>> &ps, const Joins &joins, i
             const Panel<M> *nearest = nullptr;
             for (const Panel<M> &m : ps)
                 if (row.at(m.id) == r && (!nearest || Round(head, m, *c) < Round(head, *nearest, *c) - 1e-9)) nearest = &m;
-            bool level = false;
-            for (const Panel<M> &q : ps) level = level || (row.at(q.id) == row.at(centre) && SameRow(*nearest, q));
-            Heights(*nearest, &lo, &hi);
-            side[r] = level ? Side::Centre : (lo + hi) / 2 > mid ? Side::Above : Side::Below;
+            auto clear = [&](Side way) {   // stood untilted that way, clear of the centre row and on that side of it
+                double a, b, ql, qh;
+                Untilted(*nearest, way, &a, &b);
+                for (const Panel<M> &q : ps)
+                    if (row.at(q.id) == row.at(centre) && (Heights(q, &ql, &qh), SameRow(a, b, ql, qh))) return false;
+                return way == Side::Above ? (a + b) / 2 > mid : (a + b) / 2 < mid;
+            };
+            side[r] = clear(Side::Above) ? Side::Above : clear(Side::Below) ? Side::Below : Side::Centre;
         }
         out[p.id] = side.at(r);
     }
@@ -190,33 +210,67 @@ struct Plan {
     bool ok = false;
     const char *why = "";            // refused: why
     Side side = Side::Centre;
-    int anchor = -1;                 // the panel hinged; the rest follow it
+    int hingePanel = -1;             // the panel hinged; the rest follow it
     double hinge[3] = {};            // ...about this point of it (its own frame), along its x
     double head[3] = {};             // the head at the press
-    std::vector<Step> steps;         // after the anchor, each after the one it's placed on
+    std::vector<Step> steps;         // after the hinge panel, each after the one it's placed on
     std::map<int, Panel<M>> from;    // each moving panel as it was
     std::vector<int> Ids() const {
-        std::vector<int> out = {anchor};
+        std::vector<int> out = {hingePanel};
         for (const Step &s : steps) out.push_back(s.id);
         return out;
     }
 };
 
-// The tilt pressed on panel `pressed`, among the panels `ps` (those in the room that can move) joined by
-// `joins`, `centre` the centre panel's id, the head at `head`.
+// The hinge panel's turn (as Poses takes it) that has it facing the head about its hinge (edgesnap::Hinged,
+// as a snap faces it): a click on Tilt.
 template <class M>
-Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3]) {
+double FaceAngle(const Plan<M> &plan) {
+    if (!plan.ok) return 0;
+    const Panel<M> &a = plan.from.at(plan.hingePanel);
+    double at[3], axis[3], front[3], y[3], z[3], fy[3];
+    edgesnap::ToWorld(a.pose, plan.hinge, at);
+    posemath::Column(a.pose, 0, axis), posemath::Column(a.pose, 2, front);
+    const M f = edgesnap::Hinged<M>(at, axis, true, plan.hinge, plan.head, front);
+    posemath::Column(a.pose, 1, y), posemath::Column(a.pose, 2, z), posemath::Column(f, 1, fy);
+    return std::atan2(posemath::Dot3(fy, z), posemath::Dot3(fy, y));
+}
+
+// Panels a tilt left tilted, and on which edge (vrtilt.cpp keeps them while they stay where it left them).
+using Tilted = std::map<int, Side>;
+
+// Panel `pressed`, in the centre row now but left tilted by a tilt on edge `side` (its row changed since,
+// a neighbour snapped to it): it alone, to face you again on that edge. A reset is never refused for a
+// panel that's tilted (#24 review). False: it isn't (within kSnapDeg of facing you), or it's the centre panel.
+template <class M>
+bool TiltedAlone(const std::vector<Panel<M>> &ps, int centre, int pressed, const Tilted &tilted, Plan<M> *plan) {
+    const auto t = tilted.find(pressed);
+    if (t == tilted.end() || t->second == Side::Centre || pressed == centre) return false;
+    plan->side = t->second, plan->hingePanel = pressed;
+    Hinge(*Get(ps, pressed), plan->side, plan->hinge);
+    plan->from = {{pressed, *Get(ps, pressed)}};
+    plan->ok = true;
+    if (std::fabs(FaceAngle(*plan)) >= Rad(kSnapDeg)) return true;
+    plan->ok = false, plan->from.clear();
+    return false;
+}
+
+// The tilt pressed on panel `pressed`, among the panels `ps` (those in the room that can move) joined by
+// `joins`, `centre` the centre panel's id, the head at `head`; `tilted`, the panels a tilt left tilted.
+template <class M>
+Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {}) {
     Plan<M> plan;
     for (int i = 0; i < 3; ++i) plan.head[i] = head[i];
     if (!Get(ps, pressed)) return plan.why = "not a panel in the room", plan;
     const std::map<int, Side> sides = Sides(ps, joins, centre, head);
     if (sides.empty()) return plan.why = "no centre panel in the room", plan;
     plan.side = sides.at(pressed);
+    if (plan.side == Side::Centre && TiltedAlone(ps, centre, pressed, tilted, &plan)) return plan;
     if (plan.side == Side::Centre) return plan.why = "the centre row doesn't tilt", plan;
     const std::map<int, int> row = Rows(ps, joins);
     const int mine = row.at(pressed);
     const bool up = plan.side == Side::Above;
-    // The anchor: joined above (below) a panel of a row nearer the centre row, or else nearest the centre
+    // The hinge panel: joined above (below) a panel of a row nearer the centre row, or else nearest the centre
     // panel round the head; then the lower id.
     const Panel<M> *c = Get(ps, centre);
     double best = 1e9;
@@ -229,14 +283,14 @@ Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, in
                 inward = true;
         }
         const double score = (inward ? 0 : 10) + Round(head, p, *c);
-        if (score < best - 1e-9) best = score, plan.anchor = p.id;
+        if (score < best - 1e-9) best = score, plan.hingePanel = p.id;
     }
-    const Panel<M> &a = *Get(ps, plan.anchor);
+    const Panel<M> &a = *Get(ps, plan.hingePanel);
     Hinge(a, plan.side, plan.hinge);
-    // Out from the anchor along the joins: its row beside it, and rows further out above (below) it,
+    // Out from the hinge panel along the joins: its row beside it, and rows further out above (below) it,
     // never the centre row or a row nearer it.
-    std::set<int> moving = {plan.anchor};
-    std::vector<int> todo = {plan.anchor};
+    std::set<int> moving = {plan.hingePanel};
+    std::vector<int> todo = {plan.hingePanel};
     for (size_t k = 0; k < todo.size(); ++k) {
         const int x = todo[k];
         for (const Panel<M> &q : ps) {
@@ -253,13 +307,25 @@ Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, in
     return plan;
 }
 
-// Every moving panel's pose with the anchor turned by `a` (radians, about its hinge, its top toward its
+// Make(...).ok, without working out what moves (the bar menu asks it every frame it's open).
+template <class M>
+bool Offered(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {}) {
+    if (!Get(ps, pressed)) return false;
+    const std::map<int, Side> sides = Sides(ps, joins, centre, head);
+    if (sides.empty()) return false;
+    if (sides.at(pressed) != Side::Centre) return true;
+    Plan<M> plan;
+    for (int i = 0; i < 3; ++i) plan.head[i] = head[i];
+    return TiltedAlone(ps, centre, pressed, tilted, &plan);
+}
+
+// Every moving panel's pose with the hinge panel turned by `a` (radians, about its hinge, its top toward its
 // front for a > 0: a row above tilts toward you for a > 0, a row below for a < 0) from where it was.
 template <class M>
 std::map<int, M> Poses(const Plan<M> &plan, double a) {
     std::map<int, M> out;
     if (!plan.ok) return out;
-    out[plan.anchor] = posemath::TurnAbout(plan.from.at(plan.anchor).pose, plan.hinge, posemath::RotX<M>(a));
+    out[plan.hingePanel] = posemath::TurnAbout(plan.from.at(plan.hingePanel).pose, plan.hinge, posemath::RotX<M>(a));
     for (const Step &st : plan.steps) {
         // placed on the one before it by their join, the way it is placed on it now: the same turn about
         // their shared edge, wherever that edge has gone
@@ -272,57 +338,29 @@ std::map<int, M> Poses(const Plan<M> &plan, double a) {
     return out;
 }
 
-// The anchor's turn (as Poses takes it) that has it facing the head about its hinge (edgesnap::Hinged,
-// as a snap faces it): a click on Tilt.
-template <class M>
-double FaceAngle(const Plan<M> &plan) {
-    if (!plan.ok) return 0;
-    const Panel<M> &a = plan.from.at(plan.anchor);
-    double at[3], axis[3], front[3], y[3], z[3], fy[3];
-    edgesnap::ToWorld(a.pose, plan.hinge, at);
-    posemath::Column(a.pose, 0, axis), posemath::Column(a.pose, 2, front);
-    const M f = edgesnap::Hinged<M>(at, axis, true, plan.hinge, plan.head, front);
-    posemath::Column(a.pose, 1, y), posemath::Column(a.pose, 2, z), posemath::Column(f, 1, fy);
-    return std::atan2(posemath::Dot3(fy, z), posemath::Dot3(fy, y));
-}
-
-// The anchor's turn for a tilt `towardDeg` toward the head (negative: away): its top toward its front
+// The hinge panel's turn for a tilt `towardDeg` toward the head (negative: away): its top toward its front
 // above the centre row, its bottom below it.
 inline double Toward(Side side, double towardDeg) { return side == Side::Below ? -Rad(towardDeg) : Rad(towardDeg); }
 
 // ---------------------------------------------------------------- the laser
 
-// Where a laser (its pose: from its origin down its -z) meets the plane of pose `plane`: x right, y up,
-// metres from its centre. False: along the plane, or pointing away from it. vr.cpp's RayOnPlane.
-template <class M>
-bool Spot(const M &plane, const M &laser, double *x, double *y) {
-    const double o[3] = {laser.m[0][3], laser.m[1][3], laser.m[2][3]}, dir[3] = {-laser.m[0][2], -laser.m[1][2], -laser.m[2][2]};
-    double n[3], ax[3], ay[3];
-    posemath::Column(plane, 2, n), posemath::Column(plane, 0, ax), posemath::Column(plane, 1, ay);
-    const double denom = posemath::Dot3(dir, n);
-    if (std::fabs(denom) < 1e-4) return false;
-    const double co[3] = {plane.m[0][3] - o[0], plane.m[1][3] - o[1], plane.m[2][3] - o[2]};
-    const double t = posemath::Dot3(co, n) / denom;
-    if (t <= 0) return false;
-    const double rel[3] = {o[0] + dir[0] * t - plane.m[0][3], o[1] + dir[1] * t - plane.m[1][3], o[2] + dir[2] * t - plane.m[2][3]};
-    *x = posemath::Dot3(rel, ax), *y = posemath::Dot3(rel, ay);
-    return true;
-}
-
-// The hold: the laser's spot went up or down from y0 (on the pressed panel's plane as it was at the
-// press), and the panel turns as far round its hinge as a point `length` out from it would go along its
-// arc (the panel's height, at least kLeastLever). Up turns it by a > 0 (Poses): a row above tips its
+// The hold: the laser's spot went up or down from y0 (posemath::RayOnPlane, on the pressed panel's plane
+// as it was at the press), and the panel turns as far round its hinge as a point `length` out from it would go along its
+// arc (the panel's height, at least posemath::kLeastLever). Up turns it by a > 0 (Poses): a row above tips its
 // top toward you, a row below its bottom away; down, the other way. So the laser going away from the
 // centre row brings the free edge toward you, which is the way that edge looks to go from where you are
 // as it comes toward you.
 struct Lever {
     double y0 = 0, length = 1;
 };
-inline Lever MakeLever(double y0, double height) { return {y0, std::max(kLeastLever, height)}; }
-inline double Angle(const Lever &l, double y) { return std::clamp((y - l.y0) / l.length, -Rad(kMaxDeg), Rad(kMaxDeg)); }
+inline Lever MakeLever(double y0, double height) { return {y0, std::max(posemath::kLeastLever, height)}; }
+inline double Angle(const Lever &l, double y) { return (y - l.y0) / l.length; }
+// The hinge panel's turn `a` kept within kMaxDeg of facing you (`face`: FaceAngle, the turn that faces
+// it): one limit for a hold, however many, and the command (#24 review: holds added up past 75 degrees).
+inline double Limit(double a, double face) { return std::clamp(a, face - Rad(kMaxDeg), face + Rad(kMaxDeg)); }
 // Within kSnapDeg of facing the head (`face`: FaceAngle), facing it.
 inline double Snapped(double a, double face) { return std::fabs(a - face) < Rad(kSnapDeg) ? face : a; }
 // Let go having turned at most `most` (radians): a click.
-inline bool Tap(const Lever &l, double most) { return most < Rad(kTapDeg) || most * l.length < kTapM; }
+inline bool Tap(const Lever &l, double most) { return most < Rad(kTapDeg) || most * l.length < posemath::kLeverTapM; }
 
 }  // namespace tiltrow

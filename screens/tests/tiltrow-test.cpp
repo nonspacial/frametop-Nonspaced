@@ -116,8 +116,8 @@ static void rows() {
     // overlapping its height by less than an eighth: above (the dead zone)
     t.ps.back() = Facing(7, 70, 2, 0.9 * (1 - 0.1), 1.6, 0.9);
     check("sides: overlapping it by a tenth: above", Sides(t.ps, t.joins, 0, kHead).at(7) == Side::Above);
-    t.ps.back() = Facing(7, 70, 2, 0.9 * (1 - 0.15), 1.6, 0.9);
-    check("sides: by more than an eighth: the centre row", Sides(t.ps, t.joins, 0, kHead).at(7) == Side::Centre);
+    t.ps.back() = Facing(7, 70, 2, 0.9 * (1 - 0.2), 1.6, 0.9);   // (untilted heights: a panel facing you stands its full height)
+    check("sides: by a fifth: the centre row", Sides(t.ps, t.joins, 0, kHead).at(7) == Side::Centre);
 }
 
 static void refuses() {
@@ -140,7 +140,7 @@ static void hinges() {
     // pressed on B, beside A: the row tilts on A, the one joined to the centre row
     const Plan<M> up = Make(s.ps, s.joins, 0, 2, kHead);
     check("above: it tilts", up.ok && up.side == Side::Above);
-    check("above: hinged on the panel joined to the centre row", up.anchor == 1);
+    check("above: hinged on the panel joined to the centre row", up.hingePanel == 1);
     check("above: on its bottom edge", near(up.hinge[1], -0.45) && near(up.hinge[0], 0) && near(up.hinge[2], 0));
     const auto got = Poses(up, Rad(20));
     const P a0 = s.at(1), a1 = With(a0, got.at(1));
@@ -150,7 +150,7 @@ static void hinges() {
     check("above: turned 20 degrees", near(Dot(a0.pose, 1, a1.pose, 1), std::cos(Rad(20))));
 
     const Plan<M> down = Make(s.ps, s.joins, 0, 5, kHead);
-    check("below: it tilts", down.ok && down.side == Side::Below && down.anchor == 5);
+    check("below: it tilts", down.ok && down.side == Side::Below && down.hingePanel == 5);
     check("below: on its top edge", near(down.hinge[1], 0.45));
     const auto dg = Poses(down, Toward(Side::Below, 20));
     const P d0 = s.at(5), d1 = With(d0, dg.at(5));
@@ -222,7 +222,7 @@ static void outerRows() {
     check("outer row: so further tilted than before", ToHead(o, 0, 0.45) < ToHead(was.at(4), 0, 0.45) - 0.05);
     // its own Tilt: it alone, about its bottom edge (A's top), further
     const Plan<M> pl = Make(s.ps, s.joins, 0, 4, kHead);
-    check("outer row: tilts on its own", pl.ok && pl.side == Side::Above && pl.anchor == 4 && pl.Ids().size() == 1);
+    check("outer row: tilts on its own", pl.ok && pl.side == Side::Above && pl.hingePanel == 4 && pl.Ids().size() == 1);
     const P o2 = With(o, Poses(pl, Rad(15)).at(4));
     check("outer row: on its bottom edge, A's top", Moved(o, o2, -0.8, -0.45) < 1e-4 && Moved(o, o2, 0.8, -0.45) < 1e-4);
     check("outer row: still joined to A", edgesnap::Holds(o2, a, s.joins.at(4)));
@@ -259,7 +259,7 @@ static void laser() {
     double target[3];
     edgesnap::At(s.at(2), 0, -0.25, target);               // the menu, low on B
     double x, y;
-    check("laser: on the pressed panel", Spot(plane, Laser(hand, target), &x, &y) && near(x, 0, 1e-3) && near(y, -0.25, 1e-3));
+    check("laser: on the pressed panel", posemath::RayOnPlane(plane, Laser(hand, target), &x, &y) && near(x, 0, 1e-3) && near(y, -0.25, 1e-3));
     const Lever lever = MakeLever(y, s.at(2).height);
     check("laser: the lever is the panel's height", near(lever.length, 0.7));
     double hinge0[2][3];
@@ -271,7 +271,7 @@ static void laser() {
         double aim[3] = {target[0], target[1] + 0.02 * k, target[2]};
         const M l = Laser(hand, aim);
         double hx, hy;
-        if (!Spot(plane, l, &hx, &hy)) { fixed = false; break; }
+        if (!posemath::RayOnPlane(plane, l, &hx, &hy)) { fixed = false; break; }
         const double a = Angle(lever, hy);
         s.Set(Poses(pl, a));
         double h[3];
@@ -283,7 +283,7 @@ static void laser() {
         last = a;
         // read again after the move, the laser held: the same angle (no feedback)
         double hx2, hy2;
-        Spot(plane, l, &hx2, &hy2);
+        posemath::RayOnPlane(plane, l, &hx2, &hy2);
         same = same && Angle(lever, hy2) == a;
     }
     check("laser: the hinge stays put while the laser sweeps", fixed);
@@ -291,8 +291,7 @@ static void laser() {
     check("laser: the panels moving under it don't change the angle (read on the plane at the press)", same);
     check("laser: up tips a row above toward you", ToHead(s.at(1), 0, 0.45) < ToHead(Wall().at(1), 0, 0.45));
     check("laser: as far round as the spot went along the lever", near(Angle(lever, y + 0.07), 0.1) && near(Angle(lever, y - 0.07), -0.1));
-    check("laser: no more than 75 degrees", near(Angle(lever, y + 5), Rad(kMaxDeg)) && near(Angle(lever, y - 5), -Rad(kMaxDeg)));
-    check("laser: along the plane, no spot", !Spot(plane, posemath::Mul(plane, posemath::RotX<M>(M_PI / 2)), &x, &y));
+    check("laser: along the plane, no spot", !posemath::RayOnPlane(plane, posemath::Mul(plane, posemath::RotX<M>(M_PI / 2)), &x, &y));
 }
 
 static void face() {
@@ -313,7 +312,59 @@ static void face() {
     const Lever lever = MakeLever(0, 0.7);
     check("click: let go having turned under 2 degrees", Tap(lever, Rad(1.9)) && !Tap(lever, Rad(3)));
     check("click: or under 1.5 cm of laser on a big panel", Tap(MakeLever(0, 0.2), Rad(4)) && !Tap(MakeLever(0, 0.2), Rad(5)));
-    check("lever: a small panel's no shorter than 12 cm", near(MakeLever(0, 0.05).length, kLeastLever));
+    check("lever: a small panel's no shorter than 12 cm", near(MakeLever(0, 0.05).length, posemath::kLeastLever));
+}
+
+// (review, #24) A loose panel's side is read from where it stands untilted (its hinge edge and its
+// height), so tilting it never moves it into the centre row: its Tilt stays offered mid-hold, and a
+// click or `tilt N face` can always bring it back.
+static void loose() {
+    Scene s = Wall();
+    s.ps.push_back(Facing(7, 60, 2, 0.9, 1.2, 1.0));   // 0.9 m up, 1 m tall, joined to nothing
+    check("loose: above the centre row", Sides(s.ps, s.joins, 0, kHead).at(7) == Side::Above && Offered(s.ps, s.joins, 0, 7, kHead));
+    const Plan<M> first = Make(s.ps, s.joins, 0, 7, kHead);
+    for (double deg : {30.0, 60.0, 75.0, -60.0}) {
+        Scene t = s;
+        t.Set(Poses(first, Rad(deg)));
+        char what[96];
+        std::snprintf(what, sizeof what, "loose: tilted %.0f degrees, still above, Tilt still offered", deg);
+        check(what, Sides(t.ps, t.joins, 0, kHead).at(7) == Side::Above && Offered(t.ps, t.joins, 0, 7, kHead) && Make(t.ps, t.joins, 0, 7, kHead).ok);
+        const Plan<M> back = Make(t.ps, t.joins, 0, 7, kHead);
+        const P faced = With(t.at(7), Poses(back, FaceAngle(back)).at(7));
+        std::snprintf(what, sizeof what, "loose: from %.0f degrees, the click faces it again on the same hinge", deg);
+        check(what, back.ok && std::fabs(Across(faced.pose, 1)) < 2e-3 && Moved(s.at(7), faced, -0.6, -0.5) < 1e-3);
+    }
+    // a panel tilted and then counted in the centre row some other way (a join changed): it can still be faced
+    Scene t = s;
+    t.Set(Poses(first, Rad(50)));
+    t.joins[7] = {6, Rel::Right, Point::Centre};   // joined beside R: the centre row's now
+    const Tilted left = {{7, Side::Above}};   // (vrtilt.cpp: where the tilt left it)
+    check("tilted in the centre row: the click is never refused", Offered(t.ps, t.joins, 0, 7, kHead, left) && Make(t.ps, t.joins, 0, 7, kHead, left).ok);
+    const Plan<M> back = Make(t.ps, t.joins, 0, 7, kHead, left);
+    const P faced = With(t.at(7), Poses(back, FaceAngle(back)).at(7));
+    check("tilted in the centre row: facing again on its hinge, nothing else moving", back.ok && back.Ids().size() == 1 &&
+                                                                                       std::fabs(Across(faced.pose, 1)) < 2e-3 && Moved(s.at(7), faced, 0.6, -0.5) < 1e-3);
+    check("tilted in the centre row, not by a tilt: no Tilt", !Offered(t.ps, t.joins, 0, 7, kHead));
+    t.Set({{7, faced.pose}});
+    check("facing again in the centre row: no Tilt any more", !Offered(t.ps, t.joins, 0, 7, kHead, left));
+    check("the centre panel: never", !Offered(s.ps, s.joins, 0, 0, kHead, {{0, Side::Above}}));
+    check("facing in the centre row: still no Tilt", !Offered(s.ps, s.joins, 0, 6, kHead));
+}
+
+// (review, #24) One limit for a hold, again and again, and the command: kMaxDeg from facing you.
+static void limits() {
+    const double face = Rad(10);   // facing is 10 degrees on from here
+    check("limit: within 75 degrees of facing, as asked", near(Limit(Rad(40), face), Rad(40)) && near(Limit(Rad(-50), face), Rad(-50)));
+    check("limit: no further than 75 degrees from facing", near(Limit(Rad(120), face), face + Rad(kMaxDeg)) && near(Limit(Rad(-90), face), face - Rad(kMaxDeg)));
+    Scene s = Wall();
+    s.ps.push_back(Facing(7, 60, 2, 0.9, 1.2, 1.0));
+    for (int k = 0; k < 3; ++k) {   // three holds of 60 degrees each
+        const Plan<M> pl = Make(s.ps, s.joins, 0, 7, kHead);
+        s.Set(Poses(pl, Limit(Rad(60), FaceAngle(pl))));
+    }
+    const Plan<M> pl = Make(s.ps, s.joins, 0, 7, kHead);
+    check("limit: three holds of 60 degrees end 75 from facing", near(FaceAngle(pl), -Rad(kMaxDeg), 2e-3));
+    check("the command's limit is the hold's", kMaxDeg == posemath::kTiltMaxDeg);
 }
 
 static void turnAbout() {
@@ -335,6 +386,8 @@ int main() {
     curved();
     laser();
     face();
+    loose();
+    limits();
     turnAbout();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed ? 1 : 0;

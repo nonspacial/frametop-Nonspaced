@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -27,10 +28,33 @@ struct Tilting {
     tiltrow::Plan<Mat> plan;
     tiltrow::Lever lever;
     Mat plane{};       // the pressed panel as it was at the press: the laser's spot is read on its plane
-    double face = 0;   // the anchor's turn facing the head (a hold snaps to it)
+    double face = 0;   // the hinge panel's turn facing the head (a hold snaps to it)
     double most = 0;   // the most it has turned (under kTap when let go: a click)
 };
 std::map<int, Tilting> g_tilts;   // by the pressed panel
+
+// Where a tilt left each panel it moved, and on which edge: while it's still there (nothing else moved
+// it), it was left tilted, and Tilt stays offered to face it again even if its row is counted in the
+// centre row since (tiltrow::TiltedAlone; #24 review: a reset is never refused for a tilted panel).
+struct Left {
+    tiltrow::Side side = tiltrow::Side::Centre;
+    Mat pose{};
+};
+std::map<int, Left> g_left;
+
+tiltrow::Tilted StillTilted() {
+    tiltrow::Tilted out;
+    for (auto it = g_left.begin(); it != g_left.end();) {
+        const auto s = g_screens.find(it->first);
+        if (s == g_screens.end() || std::memcmp(&s->second.pose, &it->second.pose, sizeof(Mat)) != 0) {
+            it = g_left.erase(it);
+            continue;
+        }
+        out[it->first] = it->second.side;
+        ++it;
+    }
+    return out;
+}
 
 int CentrePanel(const std::vector<TiltPanel> &ps) {
     for (const TiltPanel &p : ps)
@@ -42,18 +66,25 @@ int CentrePanel(const std::vector<TiltPanel> &ps) {
     return ps.empty() ? -1 : ps.front().id;
 }
 
-// Panel i's tilt as things are now: the panels in the room but those another hand or laser is moving.
-tiltrow::Plan<Mat> PlanFor(int i) {
-    tiltrow::Plan<Mat> plan;
+// What panel i's tilt goes by now: the head, and the panels in the room but those another hand or laser
+// is moving. False: no head pose.
+bool Room(int i, double eye[3], std::vector<TiltPanel> *ps) {
     Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return plan.why = "no head pose", plan;
-    const double eye[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
-    std::vector<TiltPanel> ps;
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
+    for (int k = 0; k < 3; ++k) eye[k] = head.m[k][3];
     for (const TiltPanel &p : RoomPanels()) {
         const auto it = g_screens.find(p.id);
-        if (p.id == i || (it != g_screens.end() && it->second.drag == Drag::None)) ps.push_back(p);
+        if (p.id == i || (it != g_screens.end() && it->second.drag == Drag::None)) ps->push_back(p);
     }
-    return tiltrow::Make(ps, JoinsNow(), CentrePanel(ps), i, eye);
+    return true;
+}
+
+tiltrow::Plan<Mat> PlanFor(int i) {
+    tiltrow::Plan<Mat> plan;
+    double eye[3];
+    std::vector<TiltPanel> ps;
+    if (!Room(i, eye, &ps)) return plan.why = "no head pose", plan;
+    return tiltrow::Make(ps, JoinsNow(), CentrePanel(ps), i, eye, StillTilted());
 }
 
 void Apply(const tiltrow::Plan<Mat> &plan, double a) {
@@ -63,12 +94,13 @@ void Apply(const tiltrow::Plan<Mat> &plan, double a) {
         Screen &s = it->second;
         if (s.drag != Drag::None && s.drag != Drag::Tilt) continue;   // (a hand took it meanwhile)
         SetAbsolute(s, pose, s.universe);
+        g_left[id] = {plan.side, s.pose};
     }
 }
 
 void Say(int i, const tiltrow::Plan<Mat> &plan, const char *what, double a, const char *by) {
     std::printf("screen %d: tilt %s (%s): its row %s the centre row, hinged on screen %d's %s edge, %.1f deg, %zu panel%s moved\n", i + 1, what,
-                by, tiltrow::Name(plan.side), plan.anchor + 1, plan.side == tiltrow::Side::Above ? "bottom" : "top", a * 180 / M_PI,
+                by, tiltrow::Name(plan.side), plan.hingePanel + 1, plan.side == tiltrow::Side::Above ? "bottom" : "top", a * 180 / M_PI,
                 plan.Ids().size(), plan.Ids().size() == 1 ? "" : "s");
     std::fflush(stdout);
 }
@@ -85,8 +117,8 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
         std::printf("screen %d: no tilt (%s): %s\n", i + 1, by, plan.why);
         return Refused(why, plan.why);
     }
-    if (face) a = tiltrow::FaceAngle(plan);
-    else a = tiltrow::Toward(plan.side, a);
+    const double facing = tiltrow::FaceAngle(plan);
+    a = face ? facing : tiltrow::Limit(tiltrow::Toward(plan.side, a), facing);
     Apply(plan, a);
     Say(i, plan, face ? "facing you" : "set", a, by);
     JoinsAfterMove(plan.Ids());
@@ -95,7 +127,11 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
 
 }  // namespace
 
-bool TiltOffered(int i) { return PlanFor(i).ok; }
+bool TiltOffered(int i) {
+    double eye[3];
+    std::vector<TiltPanel> ps;
+    return Room(i, eye, &ps) && tiltrow::Offered(ps, JoinsNow(), CentrePanel(ps), i, eye, StillTilted());
+}
 
 bool TiltBegin(Screen &s, int i, vr::TrackedDeviceIndex_t dev) {
     Tilting t;
@@ -104,7 +140,7 @@ bool TiltBegin(Screen &s, int i, vr::TrackedDeviceIndex_t dev) {
     Mat l;
     double x, y;
     t.plane = t.plan.from.at(i).pose;
-    if (!LaserPose(dev, &l) || !tiltrow::Spot(t.plane, l, &x, &y)) return std::printf("screen %d: no tilt: the laser isn't on it\n", i + 1), false;
+    if (!LaserPose(dev, &l) || !posemath::RayOnPlane(t.plane, l, &x, &y)) return std::printf("screen %d: no tilt: the laser isn't on it\n", i + 1), false;
     t.lever = tiltrow::MakeLever(y, s.heightMetres());
     t.face = tiltrow::FaceAngle(t.plan);
     Say(i, t.plan, "held", 0, DeviceLabel(dev).c_str());
@@ -116,11 +152,11 @@ void UpdateTilt(Screen &s, int i) {
     const auto it = g_tilts.find(i);
     Mat l;
     double x, y;
-    if (it == g_tilts.end() || !LaserPose(s.dragDevice, &l) || !tiltrow::Spot(it->second.plane, l, &x, &y)) return;
+    if (it == g_tilts.end() || !LaserPose(s.dragDevice, &l) || !posemath::RayOnPlane(it->second.plane, l, &x, &y)) return;
     Tilting &t = it->second;
     const double a = tiltrow::Angle(t.lever, y);
     t.most = std::max(t.most, std::fabs(a));
-    Apply(t.plan, tiltrow::Snapped(a, t.face));
+    Apply(t.plan, tiltrow::Limit(tiltrow::Snapped(a, t.face), t.face));
 }
 
 bool TiltClick(int i) {

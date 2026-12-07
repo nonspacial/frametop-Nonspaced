@@ -11,6 +11,10 @@ namespace posemath {
 // How far up or down (degrees) a yaw/pitch aim may point: short of straight up or down, where
 // yaw stops meaning anything. The pointer helper's aims and gaze hold use it.
 constexpr double kPitchClampDeg = 85;
+// How far a panel tilts from facing you, either way: the bar menu's Tilt held, and `tilt N DEGREES` (tiltrow.h).
+constexpr double kTiltMaxDeg = 75;
+// A held knob (Rotate, Tilt) let go having moved the laser less than this along its lever: a click.
+constexpr double kLeverTapM = 0.015;
 
 template <class M>
 M Identity() {
@@ -82,6 +86,23 @@ M RollZ(double rad) {
     m.m[0][0] = m.m[1][1] = float(std::cos(rad));
     m.m[1][0] = float(std::sin(rad)), m.m[0][1] = float(-std::sin(rad));
     return m;
+}
+
+// Where a laser (its pose: from its origin down its -z) meets the plane of pose p: *x right, *y up, metres
+// from its centre. False: along the plane, or pointing away from it. Rotate's spot (vr.cpp) and Tilt's.
+template <class M>
+bool RayOnPlane(const M &p, const M &laser, double *x, double *y) {
+    const double o[3] = {laser.m[0][3], laser.m[1][3], laser.m[2][3]}, dir[3] = {-laser.m[0][2], -laser.m[1][2], -laser.m[2][2]};
+    double n[3], ax[3], ay[3];
+    Column(p, 2, n), Column(p, 0, ax), Column(p, 1, ay);
+    const double denom = Dot3(dir, n);
+    if (std::fabs(denom) < 1e-4) return false;
+    const double co[3] = {p.m[0][3] - o[0], p.m[1][3] - o[1], p.m[2][3] - o[2]};
+    const double t = Dot3(co, n) / denom;
+    if (t <= 0) return false;
+    const double rel[3] = {o[0] + dir[0] * t - p.m[0][3], o[1] + dir[1] * t - p.m[1][3], o[2] + dir[2] * t - p.m[2][3]};
+    *x = Dot3(rel, ax), *y = Dot3(rel, ay);
+    return true;
 }
 
 // A pitch about a pose's own right axis (x), its top toward its front for rad > 0: Mul(p, RotX(rad)).

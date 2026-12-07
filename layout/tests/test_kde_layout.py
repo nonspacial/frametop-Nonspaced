@@ -754,11 +754,16 @@ class TiltIgnored(unittest.TestCase):
     def test_tilted_rows_lay_out_as_they_did(self):
         flat = kde_layout.arrange(self.ms(self.above, self.next, self.below), EYE, "A")
         self.assertEqual(problems(flat, self.ms(self.above, self.next, self.below)), [])
-        for deg in (5, 20, 45, -15):
-            ms = self.ms(tilted(self.above, deg, -1), tilted(self.next, deg, -1), tilted(self.below, deg, 1))
+        # (review: past about 45 degrees N moved in KDE) up to the 75 a hold allows, and held again and
+        # again (each about the same hinge, so they add up)
+        for degs in ((5,), (20,), (45,), (60,), (75,), (-15,), (-75,), (40, 35), (30, 30, 30)):
+            above, nxt, below = self.above, self.next, self.below
+            for deg in degs:
+                above, nxt, below = tilted(above, deg, -1), tilted(nxt, deg, -1), tilted(below, deg, 1)
+            ms = self.ms(above, nxt, below)
             got = kde_layout.arrange(ms, EYE, "A")
-            self.assertEqual(got["positions"], flat["positions"], deg)
-            self.assertEqual(got["snaps"], flat["snaps"], deg)
+            self.assertEqual(got["positions"], flat["positions"], degs)
+            self.assertEqual(got["snaps"], flat["snaps"], degs)
 
     def test_the_hinge_stays(self):
         """(the helper) the bottom edge stays where it was, the top comes toward the eye."""
