@@ -95,7 +95,15 @@ PACKAGES = {
                            "inputFocusStore.ForceActivateLaserMouse, LASER there; screens/padmode.h); "
                            "a Remote Play stream from a PC, and a PC's SteamVR over Steam Link: screens.log says "
                            "\"PC stream: ...\" as each starts and ends, and meanwhile dashboard apps and Steam's "
-                           "windows are gamescope's and Steam's own panels (screens/pcstream.h)",
+                           "windows are gamescope's and Steam's own panels (screens/pcstream.h); "
+                           "the touch modifiers' tinted beam (screens/vrbeam.cpp, screens/laserbeam.h): with a thumb "
+                           "resting on right A, B or X and the right laser on a panel, the beam starts at the "
+                           "laser's tip (LaserPose: the render model's tip component) and ends where SteamVR's "
+                           "laser meets the panel, flat and curved (ComputeOverlayIntersection), as long as the "
+                           "laser (its length set by SetOverlayTextureBounds and SetOverlayTexelAspect), wide enough "
+                           "that no white or cyan of SteamVR's beam shows beside it (laserbeam.h's kSteamVrBeam, "
+                           "assumed), drawn over SteamVR's beam (sort order 30) and keeping up with it through a "
+                           "quick sweep (SetOverlayTransformTrackedDeviceRelative on the right controller)",
     "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
             "its scale a minute after the desktop starts (KWin's support information shows it; "
             "kscreen-doctor shows 1 from 6.6); every screen comes back "

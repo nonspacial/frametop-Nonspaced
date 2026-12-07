@@ -315,6 +315,8 @@ extern InGames g_inGames;    // whether the panels hide in one
 int64_t NowMs();
 bool DevicePose(vr::TrackedDeviceIndex_t dev, Mat *out);
 bool LaserPose(vr::TrackedDeviceIndex_t dev, Mat *out);   // where its laser starts, pointing down its -z
+Mat TipOffset(vr::TrackedDeviceIndex_t dev);   // ...in the device's frame (its render model's tip)
+bool PredictedPose(vr::TrackedDeviceIndex_t dev, Mat *out);   // predicted for when the next frame shows
 bool IsHandController(vr::TrackedDeviceIndex_t i);   // a hand's controller (not the 3D mouse's, not a hand)
 int ControllerHolds(vr::TrackedDeviceIndex_t dev);   // a button down on it: 1, 0, or -1 (SteamVR won't say)
 vr::EVROverlayError PinShow(vr::VROverlayHandle_t overlay);
@@ -504,6 +506,15 @@ void LoadCurveRadii();
 void CurveRadiusKnown(int i, const std::string &key);   // its key now: its remembered radius, if any
 void CurveRadiusGone(int i);
 void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
+
+// ---------------------------------------------------------------- vrbeam.cpp's
+
+// The touch modifiers' tinted beam (#28): each tick (ft_vr_draw_touch_beam), over the right laser (`dev`)
+// on panel `panel` (-1: none) in the colours ft_vr_touch_beam gave this tick; hidden with none. Its
+// overlay goes at shutdown.
+void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev);
+void TouchBeamLocked();   // Steam's PIN lock hid every overlay: the beam stays hidden through the unlock
+void DestroyTouchBeam();
 
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's
 
