@@ -392,6 +392,50 @@ static void limits() {
     check("the command's limit is the hold's", kMaxDeg == posemath::kTiltMaxDeg);
 }
 
+// (#52) A PC's display panels tilt about the row with that PC's primary monitor's panel, its centre panel
+// (centrepanel.h, as a swap and a slide go by it); the Frame's desktop still about Screen 1's row. The
+// Wall's desktop screens (0 to 6) and a PC's panels off to the right, higher: its primary P (10) with Q
+// (11) joined beside it, U (13) joined above it and W (12) joined below it, W level with Screen 1.
+static void pcCentre() {
+    Scene s = Wall();
+    const P p = Facing(10, -100, 2, 1.1, 1.6, 0.9);
+    s.joins[11] = {10, Rel::Right, Point::Centre};
+    s.joins[12] = {10, Rel::Below, Point::Centre};
+    s.joins[13] = {10, Rel::Above, Point::Centre};
+    s.ps.push_back(p);
+    s.ps.push_back(JoinedTo(11, p, s.joins[11], 1.6, 0.9));
+    s.ps.push_back(JoinedTo(12, p, s.joins[12], 1.6, 0.9));
+    s.ps.push_back(JoinedTo(13, p, s.joins[13], 1.6, 0.9));
+    const auto desktop = [](int id) { return id < 10; };
+    const int pc = CentreOf(s.ps, 10, desktop), frame = CentreOf(s.ps, centrepanel::kScreen1, desktop);
+    check("pc centre: a PC's panel goes by its primary's panel", pc == 10);
+    check("pc centre: the Frame's desktop by Screen 1", frame == 0);
+    check("pc centre: its primary's panel never tilts", !Make(s.ps, s.joins, pc, 10, kHead).ok && !Offered(s.ps, s.joins, pc, 10, kHead));
+    check("pc centre: nor its row", !Make(s.ps, s.joins, pc, 11, kHead).ok && !Offered(s.ps, s.joins, pc, 11, kHead));
+    const Plan<M> below = Make(s.ps, s.joins, pc, 12, kHead);
+    check("pc centre: the row under its primary is below, hinged on its own top edge",
+          below.ok && below.side == Side::Below && below.hingePanel == 12 && below.Ids().size() == 1);
+    const P w = s.at(12), tilted = below.ok ? With(w, Poses(below, Toward(below.side, 20)).at(12)) : w;
+    check("pc centre: tilted, its top edge stays on the primary's bottom edge",
+          below.ok && Moved(w, tilted, -0.8, 0.45) < 1e-3 && Moved(w, tilted, 0.8, 0.45) < 1e-3 && Moved(w, tilted, 0, -0.45) > 0.1);
+    const Plan<M> above = Make(s.ps, s.joins, pc, 13, kHead);
+    check("pc centre: the row over its primary is above, hinged on its bottom edge, nothing else moving",
+          above.ok && above.side == Side::Above && above.hingePanel == 13 && above.Ids().size() == 1);
+    // the Frame's own desktop: as before, about Screen 1's row
+    check("pc centre: the Frame's centre row still doesn't tilt", !Make(s.ps, s.joins, frame, 0, kHead).ok && !Make(s.ps, s.joins, frame, 6, kHead).ok);
+    const Plan<M> a = Make(s.ps, s.joins, frame, 1, kHead);
+    check("pc centre: the Frame's row over Screen 1 still tilts on its bottom edge", a.ok && a.side == Side::Above && a.hingePanel == 1);
+    // its primary's panel not in the room (hidden): Screen 1's, as before #52
+    std::vector<P> without;
+    for (const P &q : s.ps)
+        if (q.id != 10) without.push_back(q);
+    check("pc centre: its primary's panel not in the room: Screen 1", CentreOf(without, 10, desktop) == 0 && CentreOf(s.ps, -1, desktop) == 0);
+    std::vector<P> pcOnly;
+    for (const P &q : without)
+        if (!desktop(q.id)) pcOnly.push_back(q);
+    check("pc centre: nor Screen 1 nor a desktop screen: the first panel", CentreOf(pcOnly, 10, desktop) == 11);
+}
+
 static void turnAbout() {
     const M p = Facing(0, 30, 2, 0.5, 1, 1).pose;
     const double h[3] = {0.2, -0.5, 0.1};
@@ -414,6 +458,7 @@ int main() {
     loose();
     faceOnly();
     limits();
+    pcCentre();
     turnAbout();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed ? 1 : 0;

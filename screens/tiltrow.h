@@ -32,6 +32,7 @@
 #include <set>
 #include <vector>
 
+#include "centrepanel.h"
 #include "edgesnap.h"
 #include "posemath.h"
 
@@ -196,6 +197,19 @@ void Hinge(const Panel<M> &p, Side side, double out[3]) {
     const double v = side == Side::Above ? -p.height / 2 : p.height / 2;
     edgesnap::Surface(p.curve, -p.width / 2, v, l), edgesnap::Surface(p.curve, p.width / 2, v, r);
     for (int i = 0; i < 3; ++i) out[i] = (l[i] + r[i]) / 2;
+}
+
+// The centre panel a tilt pressed on a panel goes by, of the panels `ps` in the room (#52): `own`, that
+// panel's own centre panel (vrjoins.cpp's CentrePanelsFor, as a swap and a slide go by: its PC's primary
+// monitor's panel for a PC's display panel, else Screen 1; -1: none). Not in the room (hidden), Screen 1;
+// with Screen 1 not in it either, the first desktop screen that is (`desktop(id)`), then the first panel.
+template <class M, class Desktop>
+int CentreOf(const std::vector<Panel<M>> &ps, int own, Desktop desktop) {
+    if (own >= 0 && Get(ps, own)) return own;
+    if (Get(ps, centrepanel::kScreen1)) return centrepanel::kScreen1;
+    for (const Panel<M> &p : ps)
+        if (desktop(p.id)) return p.id;
+    return ps.empty() ? -1 : ps.front().id;
 }
 
 // One panel moving with the tilt: placed on panel `on` by `link` (link.to == on).
