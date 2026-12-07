@@ -272,20 +272,46 @@ bool TiltedAlone(const std::vector<Panel<M>> &ps, int centre, int pressed, const
     return false;
 }
 
-// The tilt pressed on panel `pressed`, among the panels `ps` (those in the room that can move) joined by
-// `joins`, `centre` the centre panel's id, the head at `head`; `tilted`, the panels a tilt left tilted.
+// Whether panel id is a centre panel: `centre`, the one a tilt goes by, or one of `centres` (every layout's:
+// Screen 1 and each PC's primary monitor's panel, CentrePanelsFor's).
+inline bool IsCentre(int id, int centre, const centrepanel::Centres &centres) { return id >= 0 && (id == centre || centres.Rank(id) >= 0); }
+
+// The rows (Rows' names) of every centre panel among `ps`: every centre row in the room, which no tilt turns
+// (Sol, #52 round 1: a Frame panel joined beside a PC's primary, above Screen 1, tilted the primary with it).
 template <class M>
-Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {}) {
+std::set<int> CentreRows(const std::vector<Panel<M>> &ps, const std::map<int, int> &row, int centre, const centrepanel::Centres &centres) {
+    std::set<int> out;
+    for (const Panel<M> &p : ps)
+        if (IsCentre(p.id, centre, centres)) out.insert(row.at(p.id));
+    return out;
+}
+
+// The tilt pressed on panel `pressed`, among the panels `ps` (those in the room that can move) joined by
+// `joins`, `centre` the centre panel's id it goes by, the head at `head`; `tilted`, the panels a tilt left
+// tilted; `centres`, every layout's centre panel (CentrePanelsFor's). No panel of a centre row turns, its own
+// or another layout's, the rows that would ride along included: a tilt that would turn one is refused (and
+// not offered: Offered is Make's ok), but a panel a tilt left tilted in one may still face you again, alone.
+template <class M>
+Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {},
+             const centrepanel::Centres &centres = {}) {
     Plan<M> plan;
     for (int i = 0; i < 3; ++i) plan.head[i] = head[i];
     if (!Get(ps, pressed)) return plan.why = "not a panel in the room", plan;
     const std::map<int, Side> sides = Sides(ps, joins, centre, head);
     if (sides.empty()) return plan.why = "no centre panel in the room", plan;
     plan.side = sides.at(pressed);
-    if (plan.side == Side::Centre && TiltedAlone(ps, centre, pressed, tilted, &plan)) return plan;
-    if (plan.side == Side::Centre) return plan.why = "the centre row doesn't tilt", plan;
     const std::map<int, int> row = Rows(ps, joins);
+    const std::set<int> flat = CentreRows(ps, row, centre, centres);
     const int mine = row.at(pressed);
+    const auto refused = [head](const char *why) {   // (a fresh plan: nothing half worked out kept)
+        Plan<M> no;
+        for (int i = 0; i < 3; ++i) no.head[i] = head[i];
+        return no.why = why, no;
+    };
+    if (plan.side == Side::Centre || flat.count(mine)) {
+        if (!IsCentre(pressed, centre, centres) && TiltedAlone(ps, centre, pressed, tilted, &plan)) return plan;
+        return refused("the centre row doesn't tilt");
+    }
     const bool up = plan.side == Side::Above;
     // The hinge panel: joined above (below) a panel of a row nearer the centre row, or else nearest the centre
     // panel round the head; then the lower id.
@@ -319,21 +345,19 @@ Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, in
             plan.steps.push_back({q.id, x, l});
         }
     }
+    for (int id : moving)
+        if (flat.count(row.at(id))) return refused("it would turn a centre row");   // (one riding along)
     for (int id : moving) plan.from[id] = *Get(ps, id);
     plan.ok = true;
     return plan;
 }
 
-// Make(...).ok, without working out what moves (the bar menu asks it every frame it's open).
+// Whether Tilt is offered on panel `pressed`: Make(...).ok, one rule for the bar menu and the command (Sol,
+// #52 round 1: the menu's shortcut had offered what the plan should refuse).
 template <class M>
-bool Offered(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {}) {
-    if (!Get(ps, pressed)) return false;
-    const std::map<int, Side> sides = Sides(ps, joins, centre, head);
-    if (sides.empty()) return false;
-    if (sides.at(pressed) != Side::Centre) return true;
-    Plan<M> plan;
-    for (int i = 0; i < 3; ++i) plan.head[i] = head[i];
-    return TiltedAlone(ps, centre, pressed, tilted, &plan);
+bool Offered(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {},
+             const centrepanel::Centres &centres = {}) {
+    return Make(ps, joins, centre, pressed, head, tilted, centres).ok;
 }
 
 // Every moving panel's pose with the hinge panel turned by `a` (radians, about its hinge, its top toward its

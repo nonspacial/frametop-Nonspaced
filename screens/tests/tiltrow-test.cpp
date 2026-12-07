@@ -4,6 +4,7 @@
 // click facing it again.
 #include "../tiltrow.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -442,6 +443,61 @@ static void pcCentre() {
     check("pc centre: nor Screen 1 nor a desktop screen: the first panel", CentreOf(pcOnly, 10, desktop) == 11);
 }
 
+// (Sol, #52 round 1) Every centre row in the room is kept flat, not only the pressed panel's: Screen 1's
+// and each PC's primary monitor's panel's, the rows riding along included. Sol's scene: a PC's primary P
+// (10) snapped above Screen 1 (0), a Frame panel F (1) joined beside P. F goes by Screen 1, so its row
+// (P's) counted as above it, and a 20 degree tilt on F turned P 20 degrees. Under Screen 1, D (5) and a
+// second PC's primary P2 (20) joined below D; over F, a Frame panel G (2).
+static void centreRows() {
+    Scene s;
+    const P c = Facing(0, 0, 2, 0, 1.6, 0.9);
+    s.joins[10] = {0, Rel::Above, Point::Centre};
+    const P p = JoinedTo(10, c, s.joins[10], 1.6, 0.9);
+    s.joins[1] = {10, Rel::Right, Point::Centre};
+    const P f = JoinedTo(1, p, s.joins[1], 1.6, 0.9);
+    s.joins[2] = {1, Rel::Above, Point::Centre};
+    s.joins[5] = {0, Rel::Below, Point::Centre};
+    const P d = JoinedTo(5, c, s.joins[5], 1.6, 0.9);
+    s.joins[20] = {5, Rel::Below, Point::Centre};
+    s.ps = {c, p, f, JoinedTo(2, f, s.joins[2], 1.6, 0.9), d, JoinedTo(20, d, s.joins[20], 1.6, 0.9)};
+    centrepanel::Table told;
+    told.Tell("pc", 10, {10});
+    told.Tell("pc2", 20, {20});
+    const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
+    const auto desktop = [](int id) { return id < 10; };
+    const auto plan = [&](int pressed, const Tilted &tilted = {}) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Make(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const auto offered = [&](int pressed, const Tilted &tilted = {}) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Offered(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const Plan<M> onF = plan(1);
+    bool turnsP = false;
+    if (onF.ok) turnsP = Moved(p, With(p, Poses(onF, Toward(onF.side, 20)).at(10)), 0, 0.45) > 1e-3;
+    check("centre rows: a Frame panel beside a PC's primary doesn't tilt it", !onF.ok && !turnsP);
+    check("centre rows: nor is Tilt offered there", !offered(1));
+    check("centre rows: the primary itself, neither", !plan(10).ok && !offered(10));
+    const Plan<M> onD = plan(5);
+    check("centre rows: a row a centre row would ride along on doesn't tilt", !onD.ok && !offered(5));
+    const Plan<M> onG = plan(2);
+    check("centre rows: a row over them still tilts, alone", onG.ok && onG.Ids() == std::vector<int>{2} && offered(2));
+    for (int id : {0, 1, 2, 5, 10, 20}) {
+        char what[80];
+        std::snprintf(what, sizeof what, "centre rows: the menu and the command agree on screen %d", id + 1);
+        check(what, offered(id) == plan(id).ok);
+    }
+    // F left tilted by a tilt (before it was joined so): it can still face you again, alone
+    Scene t = s;
+    t.Set({{1, posemath::TurnAbout(f.pose, std::array<double, 3>{0, -0.45, 0}.data(), posemath::RotX<M>(Rad(20)))}});
+    const auto in2 = [&t](int id) { return Get(t.ps, id) != nullptr; };
+    const centrepanel::Centres cs = told.For(1, in2);
+    const Plan<M> back = Make(t.ps, t.joins, CentreOf(t.ps, cs.own, desktop), 1, kHead, {{1, Side::Above}}, cs);
+    check("centre rows: a panel in one left tilted faces you again, alone", back.ok && back.faceOnly && back.Ids() == std::vector<int>{1});
+    check("centre rows: and only faces you", back.ok && Turn(back, Rad(30), FaceAngle(back)) == 0);
+}
+
 static void turnAbout() {
     const M p = Facing(0, 30, 2, 0.5, 1, 1).pose;
     const double h[3] = {0.2, -0.5, 0.1};
@@ -465,6 +521,7 @@ int main() {
     faceOnly();
     limits();
     pcCentre();
+    centreRows();
     turnAbout();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed ? 1 : 0;

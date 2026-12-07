@@ -1,7 +1,8 @@
 // The bar menu's Tilt on OpenVR (#24; tiltrow.h has the rules, as decided on #6). Held, it tilts the
 // panel's joined row about the edge nearest the centre row as the laser goes up or down (StartDrag's
 // Drag::Tilt, UpdateDrag), the rows further out riding along; clicked or tapped, the row faces you
-// again. The centre row has no Tilt row (TiltOffered, vrbarmenu.cpp's KindOf).
+// again. No centre row tilts, nor has a Tilt row (TiltOffered, vrbarmenu.cpp's KindOf): the pressed panel's
+// own, nor any other layout's, through a join (Sol, #52 round 1).
 //   The centre panel is the pressed panel's own (GLOSSARY.md; CentrePanelsFor, vrjoins.cpp, as a swap and a
 // slide go by, #52): a PC's display panel's, its PC's primary monitor's panel; the Frame's desktop screens'
 // and every other's, Screen 1 (ft_layout.py's kde_arranged). Not in the room, tiltrow::CentreOf's fallback.
@@ -67,10 +68,8 @@ void PcLayoutsAfterTilt(const std::vector<int> &moved) {
     }
 }
 
-// Panel i's centre panel among the panels `ps` in the room, the head at `eye`.
-int CentrePanel(int i, const double eye[3], const std::vector<TiltPanel> &ps) {
-    double at[3];   // (its centre point: a swap's and a slide's, not a tilt's)
-    const int own = CentrePanelsFor(i, eye, at).own;
+// The centre panel a tilt goes by among the panels `ps` in the room, `own` the pressed panel's own.
+int CentrePanel(int own, const std::vector<TiltPanel> &ps) {
     return tiltrow::CentreOf(ps, own, [](int id) {
         const auto it = g_screens.find(id);
         return it != g_screens.end() && it->second.Desktop();
@@ -90,12 +89,17 @@ bool Room(int i, double eye[3], std::vector<TiltPanel> *ps) {
     return true;
 }
 
+// Panel i's tilt as it would go now: about its own centre panel's row, every layout's centre row (Screen
+// 1's, each PC's primary monitor's panel's) kept flat (Sol, #52 round 1). The bar menu offers Tilt and the
+// command and the hold take it by this one plan.
 tiltrow::Plan<Mat> PlanFor(int i) {
     tiltrow::Plan<Mat> plan;
     double eye[3];
     std::vector<TiltPanel> ps;
     if (!Room(i, eye, &ps)) return plan.why = "no head pose", plan;
-    return tiltrow::Make(ps, JoinsNow(), CentrePanel(i, eye, ps), i, eye, StillTilted());
+    double at[3];   // (its centre point: a swap's and a slide's, not a tilt's)
+    const centrepanel::Centres centres = CentrePanelsFor(i, eye, at);
+    return tiltrow::Make(ps, JoinsNow(), CentrePanel(centres.own, ps), i, eye, StillTilted(), centres);
 }
 
 void Apply(const tiltrow::Plan<Mat> &plan, double a) {
@@ -143,11 +147,7 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
 
 }  // namespace
 
-bool TiltOffered(int i) {
-    double eye[3];
-    std::vector<TiltPanel> ps;
-    return Room(i, eye, &ps) && tiltrow::Offered(ps, JoinsNow(), CentrePanel(i, eye, ps), i, eye, StillTilted());
-}
+bool TiltOffered(int i) { return PlanFor(i).ok; }
 
 bool TiltBegin(Screen &s, int i, vr::TrackedDeviceIndex_t dev) {
     Tilting t;
