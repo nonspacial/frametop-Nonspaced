@@ -656,7 +656,8 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def setScreenShown(self, index, shown):
-        """Hide screen `index` (0-based) on its own, whatever the visibility mode, or show it."""
+        """Hide screen `index` (0-based) on its own, whatever the visibility mode, or show it: the
+        user's own, so its joined row closes up or opens back out (`conceal N slide`, #23)."""
         layout = ft_layout.load_layout()
         screens = layout.setdefault("screens", [])
         while len(screens) <= index:
@@ -673,7 +674,7 @@ class Backend(QObject):
                 self.message.emit("Saved; the desktop applies it when it next starts "
                                   "(its compositor is older than hiding screens one at a time)", False)
         if self._running:
-            self._ask_screens(f"{'reveal' if shown else 'conceal'} {index + 1}", then=applied)
+            self._ask_screens(f"{'reveal' if shown else 'conceal'} {index + 1} slide", then=applied)
 
     def _barNumber(self, key, default, lo, hi):
         value = ft_conf.number(ft_layout.read_conf(), key, default)

@@ -4,8 +4,8 @@ With a host's "monitors" switch on ("Let Frametop control NAME's displays" in Fr
 Settings; ft-layout remote host NAME monitors=on), Frametop's build of Vibepollo on that PC gets
 a plan made from the host's display panels: each monitor with a connected panel stays on at
 its panel's stream size (the PC picks a mode of that size, or makes one on Hyprland) and the
-scale picked for it (`scale`, else its own), and every other monitor (no panel here, or its
-panel disconnected) goes off. The PC applies it only while one of those panels streams, and
+scale picked for it (`scale`, else its own), and every other monitor (no panel here, its panel
+disconnected, or hidden: put_away) goes off. The PC applies it only while one of those panels streams, and
 puts every monitor back when Frametop lets go of it (the last panel disconnected, the headset
 off), or 15 seconds after the last stream drops (/api/frametop/monitors). A size
 its monitor refuses (one bigger than its panel, or any made mode on some drivers) is in the
@@ -30,6 +30,24 @@ def monitor_of(d):
     display, a window panel, an app."""
     app = str(d.get("app", ""))
     return app[len("display:"):] if app.startswith("display:") and not d.get("window") else None
+
+
+def put_away(host, d):
+    """Whether a display panel the user has hidden puts its monitor away while it's hidden (#23, the
+    user's decision on #19): a real monitor's with the host's switch on, or one of Frametop's virtual
+    monitors' (Vibepollo's), whatever the switch. Its stream stops, its monitor goes off (a virtual one
+    is let go), and both come back when it's shown. Not a window panel's, and not desktopless mode's
+    hiding ("hidden": "desktopless"): the PC's windows float from those monitors."""
+    if d.get("hidden") is not True or d.get("window") or d.get("off"):
+        return False
+    if monitor_of(d) is not None:
+        return controls(host)
+    return d.get("app") == "monitor" and host.get("kind", "vibepollo") == "vibepollo"
+
+
+def streams(host, d):
+    """Whether a display's stream runs: connected (not `off`) and not put away while hidden."""
+    return not d.get("off") and not put_away(host, d)
 
 
 def mode_of(d):
@@ -97,13 +115,13 @@ def scale_of(d):
 
 def wishes(host):
     """{monitor id: {on, mode?, scale?}} from the host's display panels. A monitor with two
-    panels is on when either is connected."""
+    panels is on when either is connected and not put away (hidden: put_away)."""
     out = {}
     for d in host.get("displays", []):
         monitor = monitor_of(d)
         if monitor is None:
             continue
-        on = not d.get("off")
+        on = streams(host, d)
         if out.get(monitor, {}).get("on") and not on:
             continue
         wish = {"on": on}

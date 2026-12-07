@@ -75,6 +75,11 @@ def frame_on(layout):
     return state(layout).get("frame") is not False
 
 
+# A PC display panel's "hidden" while the mode hides it: hidden as True is, but not the user's own, so its
+# monitor stays on (its windows float from it) where hiding it yourself turns it off (#23).
+MODE_HIDDEN = "desktopless"
+
+
 def pulled_hosts(layout):
     """[(host, port)]: the PCs in the mode (window_hosts that opted in): their displays hide and
     their windows open as panels. None by default."""
@@ -333,7 +338,8 @@ def hide_desktops(layout):
         fresh = False
     numbers = hide_screens(layout) if frame_on(layout) else []
     for _, d in displays:
-        d["hidden"] = True
+        if not d.get("hidden"):
+            d["hidden"] = MODE_HIDDEN   # (not the user's: its PC's monitor stays on, ft_hostmonitors.put_away)
     return numbers + [k for k, _ in displays], fresh
 
 

@@ -730,8 +730,15 @@ def send_hidden(sock, layout):
 
 
 def set_hidden(which, hidden):
-    """Hide (or show) screen N (1-based) or "all" on its own: saved, and applied if the
-    desktop runs."""
+    """Hide (or show) screen N (1-based), a remote display's panel N or "all" on its own, the
+    user's own: saved, and applied if the desktop runs, its joined row closing up or opening
+    back out (`conceal N slide`, #23; a profile's or desktopless mode's hiding slides nothing).
+    A PC display panel that puts its monitor away while hidden (ft_hostmonitors.put_away: a
+    real monitor's with the switch on, a virtual monitor's) keeps its place in the layout file,
+    its stream stops once its row has closed, and the PC's plan and VR layout turn the monitor
+    off; shown again, the monitor comes back first, then the stream and the panel where it was,
+    then its row opens out and the PC's layout follows."""
+    import ft_hostmonitors
     layout = load_layout()
     n = screen_count(layout)
     remotes = {num: d for num, _, d in remote_displays(layout)}
@@ -743,11 +750,22 @@ def set_hidden(which, hidden):
         picked, picked_remote = ([int(which) - 1] if which.isdigit() else []), []
     if not (picked or picked_remote) or not all(0 <= i < n for i in picked):
         raise RuntimeError(f"no screen {which} (1 to {n}, or a remote display's number)")
+    host_of = {num: h for num, h, _ in remote_displays(layout)}
+    was_away = [num for num in picked_remote if ft_hostmonitors.put_away(host_of[num], remotes[num])]
     for num in picked_remote:
         if hidden:
             remotes[num]["hidden"] = True
         else:
             remotes[num].pop("hidden", None)
+    away = [num for num in picked_remote if ft_hostmonitors.put_away(host_of[num], remotes[num])]
+    sock = None
+    try:
+        sock = screens_socket()
+        if away:   # (its place kept: the PC's layout has it there while its panel's gone, #23)
+            eye, heading = remote_anchor(sock, layout)
+            capture_remotes(sock, layout, eye, heading, only={remotes[num]["id"] for num in away})
+    except RuntimeError as e:
+        log(f"saved; not applied now: {e}")
     screens = layout.setdefault("screens", [])
     while len(screens) < n:
         screens.append({})
@@ -757,12 +775,31 @@ def set_hidden(which, hidden):
         else:
             screens[i].pop("hidden", None)
     save_layout(layout)
+    hosts = list({id(host_of[num]): host_of[num] for num in away + was_away}.values())
+    if sock is None:
+        return
     try:
-        sock = screens_socket()
-        for num in [i + 1 for i in picked] + picked_remote:
-            sock.ask(f"{'conceal' if hidden else 'reveal'} {num}")
+        if hidden:
+            for num in [i + 1 for i in picked] + picked_remote:
+                sock.ask(f"conceal {num} slide")
+            for num in away:
+                sock.ask(f"remote {num} stop")   # (its row closed first: it's in it until now)
+        else:
+            if hosts:
+                sync_monitors(hosts)   # its monitor back on first
+            back = [num for num in was_away if start_remote(sock, num, host_of[num], remotes[num]) != "ok restored"]
+            if back:
+                eye, heading = remote_anchor(sock, layout)
+                place_remotes(sock, layout, native_count(layout), eye, heading, only={remotes[num]["id"] for num in back})
+            for num in [i + 1 for i in picked] + picked_remote:
+                sock.ask(f"reveal {num} slide")
     except RuntimeError as e:
         log(f"saved; not applied now: {e}")
+        return
+    if hosts and hidden:
+        sync_monitors(hosts)
+    if hosts:
+        send_pc_layouts(hosts)
 
 
 def parse_get(reply):
@@ -1540,22 +1577,24 @@ def _set_release_owed(names, owed):
 
 def start_remotes(sock, layout, only=None):
     """Start the remote displays' streams (or just the ids in `only`; ft-screens leaves one
-    running with the same settings alone), and stop the streams of ones no longer listed or
-    disconnected ("off"). They start without a head pose too: placing them waits for one
-    (place_remotes)."""
+    running with the same settings alone), and stop the streams of ones no longer listed,
+    disconnected ("off") or hidden with their monitors put away (ft_hostmonitors.streams). They
+    start without a head pose too: placing them waits for one (place_remotes)."""
     displays = remote_displays(layout)
     running = remotes_running(sock)
     if running is None:
         if displays:
             log("remote displays: this ft-screens can't show them (build it again)")
         return False
-    stopped = set(running) - {n for n, _, d in displays if not d.get("off")} if only is None else set()
+    import ft_hostmonitors
+    streams = ft_hostmonitors.streams   # (connected, and not put away while hidden: #23)
+    stopped = set(running) - {n for n, h, d in displays if streams(h, d)} if only is None else set()
     for n in stopped:
         sock.ask(f"remote {n} stop")
-    starting = [h for _, h, d in displays if not d.get("off") and (only is None or d.get("id") in only)]
+    starting = [h for _, h, d in displays if streams(h, d) and (only is None or d.get("id") in only)]
     sync_monitors(starting)
     for n, host, d in displays:
-        if d.get("off"):
+        if not streams(host, d):
             continue
         if only is None or d.get("id") in only:
             try:
@@ -1570,11 +1609,12 @@ def start_remotes(sock, layout, only=None):
 
 def place_remotes(sock, layout, count, eye, heading, only=None):
     """The remote displays (those in `only`, or all) round this head. How many it placed."""
+    import ft_hostmonitors
     displays = remote_displays(layout)
     placed = 0
     for (n, host, d), t in zip(displays, plan_remotes(layout, count, displays)):
-        if d.get("off"):
-            continue  # disconnected: no panel
+        if not ft_hostmonitors.streams(host, d):
+            continue  # disconnected, or put away while hidden: no panel
         if only is None or d.get("id") in only:
             try:
                 place_remote(sock, n, d, t, eye, heading)
@@ -1588,9 +1628,12 @@ def place_remotes(sock, layout, count, eye, heading, only=None):
     return placed
 
 
-def capture_remotes(sock, layout, eye, heading):
-    """Where the remote displays are now (each one running) into their entries."""
+def capture_remotes(sock, layout, eye, heading, only=None):
+    """Where the remote displays are now (each one running, or those with ids in `only`) into
+    their entries."""
     for n, _, d in remote_displays(layout):
+        if only is not None and d.get("id") not in only:
+            continue
         try:
             g = parse_get(sock.ask(f"get {n}"))
         except RuntimeError:
@@ -2049,7 +2092,8 @@ def remote_command(args):
             send_pc_layouts([host])  # (its size in KDE)
         # Disconnected: the new settings are for its next connection. A scale changes the PC's
         # desktop, not the stream, so the stream goes on.
-        if d.get("off") or keys == {"scale"}:
+        import ft_hostmonitors
+        if not ft_hostmonitors.streams(host, d) or keys == {"scale"}:   # (put away while hidden: its next show)
             return
         try:
             sock = screens_socket()
@@ -2474,10 +2518,11 @@ KSCREEN_ROTATION = {1: "normal", 2: "left", 4: "inverted", 8: "right"}  # kscree
 
 def arrangement(sizes, layout=None):
     """KWin's output positions for the screens of logical `sizes` [(w, h)], by the KDE layout rule
-    (kde_layout.py) from where they are around you, centred on Screen 1 (the centre panel):
-    {0-based index: (x, y)}. Hidden screens and those pinned to a wrist or to your head (Keep in
-    View) are left out of it and go after it, at its right end. None when there's nothing to go by
-    (gamescope, no ft-screens)."""
+    (kde_layout.py) from where they are around you, centred on Screen 1 (the centre panel; while
+    it's hidden, the screen joined to it nearest it, #23): {0-based index: (x, y)}. Hidden screens
+    and those pinned to a wrist or to your head (Keep in View) are left out of it and parked past
+    its right end, out of the pointer's reach (kde_layout.parked). None when there's nothing to go
+    by (gamescope, no ft-screens)."""
     got = kde_arranged(sizes, layout)
     return None if got is None else kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
 

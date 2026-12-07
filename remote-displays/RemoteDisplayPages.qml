@@ -891,7 +891,7 @@ Item {
                                             enabled: disp.modelData.connected
                                             checked: disp.modelData.shown
                                             onToggled: backend.setShown(disp.modelData.id, checked)
-                                            Controls.ToolTip.text: "Hide its panel in VR; the stream keeps going, slowly"
+                                            Controls.ToolTip.text: "Hide its panel in VR: its row closes up. A monitor Frametop controls, or a virtual one, turns off until it's shown"
                                             Controls.ToolTip.visible: hovered
                                         }
                                         Controls.ToolButton {

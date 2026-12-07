@@ -56,6 +56,25 @@ class Plan(unittest.TestCase):
         host["displays"][0]["off"] = True
         self.assertEqual(hm.wishes(host)["eDP-2"], {"on": False})
 
+    def test_a_hidden_panel_puts_its_monitor_away(self):
+        """Hidden by the user (#23): its monitor goes off, real (the switch on) or virtual, and comes back
+        when it's shown; desktopless mode's hiding ("desktopless") and a window panel's don't."""
+        host = pc()
+        host["displays"][0]["hidden"] = True
+        self.assertEqual(hm.wishes(host)["eDP-2"], {"on": False})
+        self.assertTrue(hm.put_away(host, host["displays"][0]))
+        host["displays"][2]["hidden"] = True
+        self.assertTrue(hm.put_away(host, host["displays"][2]), "a virtual monitor's panel")
+        host["displays"][3]["hidden"] = True
+        self.assertFalse(hm.put_away(host, host["displays"][3]), "a window panel")
+        host["displays"][0]["hidden"] = "desktopless"
+        self.assertEqual(hm.wishes(host)["eDP-2"]["on"], True, "desktopless mode's: its windows float from it")
+        off = pc(monitors=False)
+        off["displays"][0]["hidden"] = True
+        self.assertFalse(hm.put_away(off, off["displays"][0]), "the switch off: the PC's own")
+        off["displays"][2]["hidden"] = True
+        self.assertTrue(hm.put_away(off, off["displays"][2]), "...but a virtual monitor is Frametop's")
+
     def test_two_panels_of_a_monitor_keep_it_on_while_either_is_connected(self):
         host = pc()
         host["displays"].append({"id": "pc-edp-2", "app": "display:eDP-2", "off": True})

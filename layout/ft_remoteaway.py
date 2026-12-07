@@ -26,8 +26,9 @@ LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-remot
 
 
 def connected(L, layout):
-    """[(number, host, display)] of the remote displays that are connected (not `off`)."""
-    return [(n, h, d) for n, h, d in L.remote_displays(layout) if not d.get("off")]
+    """[(number, host, display)] of the remote displays that are connected (not `off`), but those
+    hidden with their monitors put away (ft_hostmonitors.streams, #23): no stream for them."""
+    return [(n, h, d) for n, h, d in L.remote_displays(layout) if ft_hostmonitors.streams(h, d)]
 
 
 def away(L):

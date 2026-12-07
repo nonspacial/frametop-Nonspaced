@@ -713,14 +713,31 @@ class Hidden(Layouts):
         self.assertEqual(result["positions"], {"L": (0, 0), "R": (1920, 0)})
         self.assertIn(result["primary"], ("L", "R"))
 
+    def test_hiding_the_centre_panel_hands_it_to_the_joined_one(self):
+        """#23: the joined panel nearest the centre point takes its place, as the primary, even with one
+        nearer that isn't joined; none joined, the nearest."""
+        ms = [monitor("L", (1920, 1080), panel(-50.0, 0.0, 1.6, 0.9)), monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9), hidden=True),
+              monitor("R", (1920, 1080), panel(44.0, 0.0, 1.6, 0.9))]
+        self.assertEqual(kde_layout.arrange(ms, EYE, "C")["primary"], "R", "nearest")
+        joined = kde_layout.arrange(ms, EYE, "C", joins={"L": ("C", "left", "centre")})
+        self.assertEqual(joined["primary"], "L")
+        self.assertEqual(joined["positions"], {"L": (0, 0), "R": (1920, 0)})
+        through = kde_layout.arrange(ms + [monitor("X", (1920, 1080), panel(-95.0, 0.0, 1.6, 0.9))], EYE, "C",
+                                     joins={"X": ("C", "left", "centre")})
+        self.assertEqual(through["primary"], "X", "joined, if further than one that isn't")
+
     def test_nothing_shown(self):
         result = kde_layout.arrange(self.row({"L", "C", "R"}), EYE, "C")
         self.assertEqual((result["positions"], result["primary"]), ({}, None))
 
-    def test_parked_after_the_layout(self):
+    def test_parked_after_the_layout_out_of_reach(self):
+        """Hidden screens and those on a wrist go after the layout, past a gap, so the pointer can't walk
+        onto a screen you don't see (#23); together, touching each other."""
+        gap = kde_layout.PARK_GAP
         sizes = {"A": (1920, 1080), "B": (960, 540), "H": (1280, 720), "W": (800, 600)}
         got = kde_layout.parked({"A": (0, 540), "B": (480, 0)}, sizes, ["H", "W"])
-        self.assertEqual(got, {"A": (0, 540), "B": (480, 0), "H": (1920, 540), "W": (3200, 540)})
+        self.assertEqual(got, {"A": (0, 540), "B": (480, 0), "H": (1920 + gap, 540), "W": (3200 + gap, 540)})
+        self.assertGreater(gap, 0)
         self.assertEqual(kde_layout.parked({}, sizes, ["W"]), {"W": (0, 0)})
 
 
@@ -1000,8 +1017,9 @@ class FrameDesktop(unittest.TestCase):
         moves = self.run_apply(panels)
         # Screen 2 above Screen 1, Screen 3 (1280x720 logical) to its right, centred; the hidden
         # Screen 4 and the wrist's Screen 5 after them, at the right end.
+        gap = kde_layout.PARK_GAP
         self.assertEqual(moves, {"1": (0, 1080), "2": (0, 0), "3": (1920, 1260),
-                                 "4": (3200, 1260), "5": (5120, 1260)})
+                                 "4": (3200 + gap, 1260), "5": (5120 + gap, 1260)})
 
     def test_a_move_rearranges(self):
         """Screen 2 moved from above Screen 1 to its left: the layout follows."""

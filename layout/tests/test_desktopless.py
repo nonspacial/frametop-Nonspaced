@@ -498,6 +498,27 @@ class Desktopless(unittest.TestCase):
         self.d.capture(layout, profile)
         self.assertEqual(profile["hidden"], [2, 3])
 
+    def test_its_hiding_never_puts_a_pcs_monitor_away(self):
+        """The mode hides the PC's display panels but its monitors stay on (its windows float from them):
+        its hiding is "desktopless", which never turns a monitor off (#23), and a panel the user had
+        hidden before stays the user's; off, the mode's go and the user's stay."""
+        import ft_hostmonitors
+        layout = self.m.load_layout()
+        layout["hosts"][0]["monitors"] = True
+        layout["hosts"][0]["displays"].append({"id": "linuxpc-hdmi", "client": "c", "app": "display:HDMI-A-1",
+                                               "size": [1920, 1080], "hidden": True})
+        self.m.save_layout(layout)
+        self.d.command(["on"])
+        host = self.m.load_layout()["hosts"][0]
+        dp2, hdmi = host["displays"][0], host["displays"][1]
+        self.assertTrue(dp2.get("hidden"))
+        self.assertFalse(ft_hostmonitors.put_away(host, dp2))
+        self.assertTrue(ft_hostmonitors.put_away(host, hdmi), "the user's own hiding")
+        self.d.command(["off"])
+        host = self.m.load_layout()["hosts"][0]
+        self.assertFalse(host["displays"][0].get("hidden"))
+        self.assertIs(host["displays"][1].get("hidden"), True)
+
     def test_on_records_the_pcs_it_holds(self):
         self.d.command(["on"])
         self.assertEqual(self.m.load_layout()["desktopless"]["before"]["hosts"], ["linuxpc"])
