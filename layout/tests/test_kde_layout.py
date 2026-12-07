@@ -736,6 +736,21 @@ def tilted(p, degrees, hinge):
     return {**p, "center": at, "y": y, "z": z}
 
 
+def turned(p, point, axis, degrees):
+    """Panel p turned rigidly about the line through `point` along `axis` (unit), its top toward its
+    front for degrees > 0 when `axis` is its x."""
+    t = math.radians(degrees)
+    c, s = math.cos(t), math.sin(t)
+
+    def rot(v):   # Rodrigues
+        k = axis
+        d = sum(a * b for a, b in zip(k, v))
+        x = (k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0])
+        return tuple(v[i] * c + x[i] * s + k[i] * d * (1 - c) for i in range(3))
+    at = tuple(a + b for a, b in zip(point, rot(tuple(q - r for q, r in zip(p["center"], point)))))
+    return {**p, "center": at, "x": rot(p["x"]), "y": rot(p["y"]), "z": rot(p["z"])}
+
+
 class TiltIgnored(unittest.TestCase):
     """(#24, decision 11 on #6) The KDE layout ignores tilt: a row above or below the centre row
     tilted toward you, or away, on its edge nearest the centre row, lays out as it did."""
@@ -764,6 +779,30 @@ class TiltIgnored(unittest.TestCase):
             got = kde_layout.arrange(ms, EYE, "A")
             self.assertEqual(got["positions"], flat["positions"], degs)
             self.assertEqual(got["snaps"], flat["snaps"], degs)
+
+    def test_a_stack_rides_along(self):
+        """(Sol, #24 round 1) A three-panel stack, C, then M joined above it, then O joined above M: M
+        tilted on its bottom edge carries O along on its top edge (and O may be tilted further on its
+        own). The rule reads O untilted on M untilted, so O stays above M in KDE."""
+        c = panel(0.0, 0.0, 1.6, 0.9)
+        m = panel(0.0, 0.9, 1.6, 0.9)
+        o = panel(0.0, 1.8, 1.6, 0.9)
+        joins = {"M": ("C", "above", "centre"), "O": ("M", "above", "centre")}
+
+        def ms(mp, op):
+            return [monitor("C", (1920, 1080), c), monitor("M", (1920, 1080), mp), monitor("O", (1920, 1080), op)]
+        flat = kde_layout.arrange_joined(ms(m, o), EYE, "C", joins)
+        self.assertEqual(flat["snaps"]["O"], ("above", "M", "centre"))
+        for deg in (20, 35, 60, 75, -30):
+            for own in (0, 20, -15):
+                hinge = tuple(a - 0.45 * b for a, b in zip(m["center"], m["y"]))   # M's bottom edge's middle
+                axis = m["x"]
+                rode = turned(o, hinge, axis, deg)   # carried on M's top edge
+                mt = turned(m, hinge, axis, deg)
+                op = tilted(rode, own, -1)
+                got = kde_layout.arrange_joined(ms(mt, op), EYE, "C", joins)
+                self.assertEqual(got["positions"], flat["positions"], (deg, own))
+                self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
 
     def test_the_hinge_stays(self):
         """(the helper) the bottom edge stays where it was, the top comes toward the eye."""

@@ -41,7 +41,9 @@ nearest the centre panel) is taken instead of the nearest.
 
 Units: a monitor's size and the positions out are KDE's logical units; KDE's y grows downwards.
 """
-from layout_geometry import cross, surface_point, wrap, yaw_pitch
+import math
+
+from layout_geometry import cross, dot, normalize, surface_point, wrap, yaw_pitch
 
 DEAD_ZONE = 1 / 8   # of the shorter panel's height (rows) or the narrower one's width (above, below)
 # The order rows above or below claim their places in (_row_on): a row with a panel past the
@@ -85,13 +87,98 @@ def untilted(panel, eye, origin, centre):
     wall) and not in its row: that; hung from its top edge, lower and not in its row: that; else as
     it is. A tilt on the edge each reading stands on leaves it as it was. An upright panel reads the
     same any way."""
+    return wall(panel, eye, origin, hinge_of(panel, eye, origin, centre))
+
+
+def hinge_of(panel, eye, origin, centre):
+    """The edge untilted() stands the panel on: -1 its bottom edge (above the centre panel), 1 its top
+    edge (below it), 0 neither (in its row)."""
     mid = (centre[2] + centre[3]) / 2
     for hinge in (-1, 1):
-        l, r, b, t = wall(panel, eye, origin, hinge)
+        _, _, b, t = wall(panel, eye, origin, hinge)
         level = same_row({"b": b, "t": t}, {"b": centre[2], "t": centre[3]})
         if not level and ((b + t) / 2 > mid if hinge < 0 else (b + t) / 2 < mid):
-            return l, r, b, t
-    return wall(panel, eye, origin)
+            return hinge
+    return 0
+
+
+def _turned(panel, point, axis, angle):
+    """The panel ("get") turned rigidly by `angle` radians about the line through `point` along `axis`."""
+    c, s = math.cos(angle), math.sin(angle)
+
+    def rot(v):   # Rodrigues
+        k = cross(axis, v)
+        d = dot(axis, v)
+        return tuple(v[i] * c + k[i] * s + axis[i] * d * (1 - c) for i in range(3))
+    z = panel.get("z") or cross(panel["x"], panel["y"])
+    at = tuple(a + b for a, b in zip(point, rot(tuple(q - r for q, r in zip(panel["center"], point)))))
+    return {**panel, "center": at, "x": rot(panel["x"]), "y": rot(panel["y"]), "z": rot(z)}
+
+
+def _upright(panel, hinge):
+    """The turn that stands the panel upright on its bottom (hinge -1) or top (1) edge: (a point on
+    that edge, its direction, the angle), the turn a tilt on it gave, undone."""
+    z = panel.get("z") or cross(panel["x"], panel["y"])
+    p = {"center": panel["center"], "axes": (panel["x"], panel["y"], z), "curve": panel.get("curve", 0)}
+    w, h = panel["metres"], panel["height"]
+    a, b = surface_point(p, -w / 2, hinge * h / 2), surface_point(p, w / 2, hinge * h / 2)
+    axis = normalize(tuple(q - r for q, r in zip(b, a)))
+    up = (0.0, 1.0, 0.0)
+    target = normalize(tuple(u - dot(up, axis) * k for u, k in zip(up, axis)))
+    y = panel["y"]
+    return a, axis, math.atan2(dot(cross(y, target), axis), dot(y, target))
+
+
+def carried(panels, eye, origin, centre, joins):
+    """`panels` ({name: "get"}) with each row joined further out than a tilted row read where it would
+    be with that row untilted (#24, Sol round 1: a row riding along on a tilted one is carried by it, so
+    on its own it can look level with it). Rows are panels joined side by side; a row joined above a
+    row above the centre panel (below one below it) rides on it. In order outward, each riding row is
+    turned as its row's own tilt would be undone (stood upright on its hinge edge: _upright), after the
+    turns that row has itself been given. untilted() then reads each as it stands. `joins`: {name: (the
+    name it's joined to, "left" | "right" | "above" | "below", snap point)}; `centre`: the centre
+    panel's wall."""
+    names = [n for n in panels]
+    row = {n: n for n in names}
+
+    def root(n):
+        while row[n] != n:
+            n = row[n]
+        return n
+    for a, (b, rel, _) in joins.items():
+        if rel in ("left", "right") and a in row and b in row:
+            row[root(a)] = root(b)
+    side = {n: hinge_of(panels[n], eye, origin, centre) for n in names}
+    inner = {}   # a row -> the panel (of a row nearer the centre row) it rides on
+    for a, (b, rel, _) in joins.items():
+        if rel not in ("above", "below") or a not in row or b not in row:
+            continue
+        upper, lower = (a, b) if rel == "above" else (b, a)
+        if side[upper] == -1 and side[lower] == -1:
+            inner.setdefault(root(upper), lower)
+        elif side[upper] == 1 and side[lower] == 1:
+            inner.setdefault(root(lower), upper)
+    turns = {}
+
+    def turns_of(r, seen=()):
+        if r not in turns:
+            n = inner.get(r)
+            if n is None or r in seen:
+                turns[r] = []
+            else:
+                before = turns_of(root(n), seen + (r,))
+                p = panels[n]
+                for t in before:
+                    p = _turned(p, *t)
+                turns[r] = before + [_upright(p, side[n])]
+        return turns[r]
+    out = {}
+    for n in names:
+        p = panels[n]
+        for t in turns_of(root(n)):
+            p = _turned(p, *t)
+        out[n] = p
+    return out
 
 
 def _mid_x(p):
@@ -306,12 +393,13 @@ def _row_on(row, base, up, snaps, rects, placed, pool, out):
     return used
 
 
-def arrange(monitors, eye, centre, snaps=None):
+def arrange(monitors, eye, centre, snaps=None, joins=None):
     """The KDE layout of `monitors`: [{"name", "size": (w, h) logical, "panel": ft-screens' "get"
     of its panel or None, "hidden": bool}], seen from `eye` (world x, y, z), centred on the one
     named `centre` (with no panel, the first in the list that has one: the list is in screen
     order). Otherwise the order of `monitors` doesn't change the layout. `snaps`: {name: snap
-    point} to take instead of the nearest.
+    point} to take instead of the nearest. `joins` (arrange_joined's): which rows ride on a tilted
+    one (carried).
 
     Returns {"positions": {name: (x, y)} with the top left at 0,0, "off": [names] (hidden or no
     panel), "primary": the centre panel used (another when it's hidden; None with none shown),
@@ -325,9 +413,11 @@ def arrange(monitors, eye, centre, snaps=None):
     origin_panel = (c if c and c.get("panel") else with_panel[0])["panel"]
     origin = yaw_pitch(tuple(a - b for a, b in zip(origin_panel["center"], eye)))[0]
     centre_wall = wall(origin_panel, eye, origin)
+    others = {m["name"]: m["panel"] for m in with_panel if m["panel"] is not origin_panel}
+    others = carried(others, eye, origin, centre_wall, joins or {})
     items = {}
     for m in with_panel:
-        l, r, b, t = centre_wall if m["panel"] is origin_panel else untilted(m["panel"], eye, origin, centre_wall)
+        l, r, b, t = centre_wall if m["panel"] is origin_panel else untilted(others[m["name"]], eye, origin, centre_wall)
         items[m["name"]] = {"name": m["name"], "w": int(m["size"][0]), "h": int(m["size"][1]),
                             "l": l, "r": r, "b": b, "t": t}
     off = sorted((m["name"] for m in monitors if not m.get("panel") or m.get("hidden")), key=str)
@@ -385,9 +475,9 @@ def given_snaps(placed, joins):
 
 def arrange_joined(monitors, eye, centre, joins):
     """arrange(), the panels joined in VR at the snap points they're snapped at there (given_snaps)."""
-    got = arrange(monitors, eye, centre)
+    got = arrange(monitors, eye, centre, joins=joins)
     snaps = given_snaps(got["snaps"], joins or {})
-    return arrange(monitors, eye, centre, snaps) if snaps else got
+    return arrange(monitors, eye, centre, snaps, joins) if snaps else got
 
 
 def row_spot(snaps, name):

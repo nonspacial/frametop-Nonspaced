@@ -148,6 +148,14 @@ static void hinges() {
     check("above: its top comes toward you", ToHead(a1, 0, 0.45) < ToHead(a0, 0, 0.45) - 0.05);
     check("above: still joined to the centre panel", edgesnap::Holds(a1, s.at(0), s.joins.at(1)));
     check("above: turned 20 degrees", near(Dot(a0.pose, 1, a1.pose, 1), std::cos(Rad(20))));
+    // (Sol, #24 round 1) far enough that its centre crosses the centre panel's edge plane: still joined
+    for (double deg : {65.0, 75.0}) {
+        const P far = With(a0, Poses(up, Rad(deg)).at(1));
+        const P o = With(s.at(4), Poses(up, Rad(deg)).at(4));
+        char what[80];
+        std::snprintf(what, sizeof what, "above: at %.0f degrees, still joined to the centre panel, and O to it", deg);
+        check(what, edgesnap::Holds(far, s.at(0), s.joins.at(1)) && edgesnap::Holds(o, far, s.joins.at(4)));
+    }
 
     const Plan<M> down = Make(s.ps, s.joins, 0, 5, kHead);
     check("below: it tilts", down.ok && down.side == Side::Below && down.hingePanel == 5);
@@ -351,6 +359,23 @@ static void loose() {
     check("facing in the centre row: still no Tilt", !Offered(s.ps, s.joins, 0, 6, kHead));
 }
 
+// (Sol, #24 round 1) A panel faced back alone (in the centre row now) may only face back: a hold or a
+// command doesn't tilt it further.
+static void faceOnly() {
+    Scene s = Wall();
+    s.ps.push_back(Facing(7, 60, 2, 0.9, 1.2, 1.0));
+    s.Set(Poses(Make(s.ps, s.joins, 0, 7, kHead), Rad(50)));
+    s.joins[7] = {6, Rel::Right, Point::Centre};
+    const Plan<M> pl = Make(s.ps, s.joins, 0, 7, kHead, {{7, Side::Above}});
+    const double f = FaceAngle(pl);
+    check("face only: the plan says so", pl.ok && pl.faceOnly);
+    check("face only: a hold or a command turns it nowhere", Turn(pl, Rad(30), f) == 0 && Turn(pl, -Rad(10), f) == 0);
+    check("face only: facing it is what it does", near(Turn(pl, f, f), f));
+    const Plan<M> row = Make(s.ps, s.joins, 0, 1, kHead);
+    check("a row above: not face only, held as far as the limit", !row.faceOnly && near(Turn(row, Rad(30), FaceAngle(row)), Rad(30)) &&
+                                                                    near(Turn(row, Rad(200), FaceAngle(row)), Limit(Rad(200), FaceAngle(row))));
+}
+
 // (review, #24) One limit for a hold, again and again, and the command: kMaxDeg from facing you.
 static void limits() {
     const double face = Rad(10);   // facing is 10 degrees on from here
@@ -387,6 +412,7 @@ int main() {
     laser();
     face();
     loose();
+    faceOnly();
     limits();
     turnAbout();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);

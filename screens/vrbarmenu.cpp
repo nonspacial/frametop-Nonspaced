@@ -518,6 +518,8 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data) {
                 // never gets to the ReleaseAwayBy below, so KWin would keep the button, as with the bar's own)
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
             }
+            const bool tilt = row >= 0 && row < int(g_menu.rows.size()) && g_menu.rows[size_t(row)].item == panelmenu::Item::Tilt;
+            if (tilt && ev.data.mouse.button != vr::VRMouseButton_Left) continue;   // (its release is the catcher's, the left one: BarLetGo)
             PressRow(row, ev.trackedDeviceIndex, DeviceLabel(ev.trackedDeviceIndex).c_str());
         } else if (ev.eventType == vr::VREvent_MouseButtonUp) {
             const vr::TrackedDeviceIndex_t dev = ev.trackedDeviceIndex;
@@ -527,13 +529,10 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data) {
             // Rotate pressed and let go without turning: a click, which levels it (as the roll button did)
             const bool level = g_menu.holding == dev && it != g_screens.end() && it->second.drag == Drag::Roll &&
                                it->second.dragDevice == dev && RollClick(it->second);
-            // ...and Tilt: a click, which faces its row to you again
-            const bool face = g_menu.holding == dev && it != g_screens.end() && it->second.drag == Drag::Tilt &&
-                              it->second.dragDevice == dev && TiltClick(panel);
-            if (g_menu.holding == dev) CloseMenu(level ? "Rotate tapped" : face ? "Tilt tapped" : "let go");
+            // (Tilt's release is the bar's, wherever it lands: vrbarhold.cpp's BarLetGo)
+            if (g_menu.holding == dev) CloseMenu(level ? "Rotate tapped" : "let go");
             EndDragsBy(dev);
             if (level) LevelScreen(it->second, panel, DeviceLabel(dev).c_str());
-            if (face) TiltFace(panel, DeviceLabel(dev).c_str());
             ReleaseAwayBy(dev, ev.data.mouse.button, handle, data);
         }
     }

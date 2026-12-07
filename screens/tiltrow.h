@@ -211,6 +211,7 @@ struct Plan {
     const char *why = "";            // refused: why
     Side side = Side::Centre;
     int hingePanel = -1;             // the panel hinged; the rest follow it
+    bool faceOnly = false;           // it may only face you again (TiltedAlone): Turn
     double hinge[3] = {};            // ...about this point of it (its own frame), along its x
     double head[3] = {};             // the head at the press
     std::vector<Step> steps;         // after the hinge panel, each after the one it's placed on
@@ -246,12 +247,12 @@ template <class M>
 bool TiltedAlone(const std::vector<Panel<M>> &ps, int centre, int pressed, const Tilted &tilted, Plan<M> *plan) {
     const auto t = tilted.find(pressed);
     if (t == tilted.end() || t->second == Side::Centre || pressed == centre) return false;
-    plan->side = t->second, plan->hingePanel = pressed;
+    plan->side = t->second, plan->hingePanel = pressed, plan->faceOnly = true;
     Hinge(*Get(ps, pressed), plan->side, plan->hinge);
     plan->from = {{pressed, *Get(ps, pressed)}};
     plan->ok = true;
     if (std::fabs(FaceAngle(*plan)) >= Rad(kSnapDeg)) return true;
-    plan->ok = false, plan->from.clear();
+    plan->ok = plan->faceOnly = false, plan->from.clear();
     return false;
 }
 
@@ -358,6 +359,14 @@ inline double Angle(const Lever &l, double y) { return (y - l.y0) / l.length; }
 // The hinge panel's turn `a` kept within kMaxDeg of facing you (`face`: FaceAngle, the turn that faces
 // it): one limit for a hold, however many, and the command (#24 review: holds added up past 75 degrees).
 inline double Limit(double a, double face) { return std::clamp(a, face - Rad(kMaxDeg), face + Rad(kMaxDeg)); }
+// The turn a hold or `tilt N DEGREES` asking for `a` gets: Limit's, or none at all for a panel that may
+// only face you again (Plan::faceOnly: in the centre row now, Sol #24 round 1); facing you (a == face)
+// it always gets.
+template <class M>
+double Turn(const Plan<M> &plan, double a, double face) {
+    if (plan.faceOnly) return a == face ? face : 0;
+    return Limit(a, face);
+}
 // Within kSnapDeg of facing the head (`face`: FaceAngle), facing it.
 inline double Snapped(double a, double face) { return std::fabs(a - face) < Rad(kSnapDeg) ? face : a; }
 // Let go having turned at most `most` (radians): a click.

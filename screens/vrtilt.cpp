@@ -117,8 +117,12 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
         std::printf("screen %d: no tilt (%s): %s\n", i + 1, by, plan.why);
         return Refused(why, plan.why);
     }
+    if (!face && plan.faceOnly) {   // (in the centre row now: only facing you again, Sol #24 round 1)
+        std::printf("screen %d: no tilt (%s): in the centre row, it only faces you again\n", i + 1, by);
+        return Refused(why, "in the centre row: only `tilt N face`");
+    }
     const double facing = tiltrow::FaceAngle(plan);
-    a = face ? facing : tiltrow::Limit(tiltrow::Toward(plan.side, a), facing);
+    a = tiltrow::Turn(plan, face ? facing : tiltrow::Toward(plan.side, a), facing);
     Apply(plan, a);
     Say(i, plan, face ? "facing you" : "set", a, by);
     JoinsAfterMove(plan.Ids());
@@ -155,8 +159,9 @@ void UpdateTilt(Screen &s, int i) {
     if (it == g_tilts.end() || !LaserPose(s.dragDevice, &l) || !posemath::RayOnPlane(it->second.plane, l, &x, &y)) return;
     Tilting &t = it->second;
     const double a = tiltrow::Angle(t.lever, y);
+    if (t.plan.faceOnly) return;   // (it only faces you again, on the release: a click whatever the laser did)
     t.most = std::max(t.most, std::fabs(a));
-    Apply(t.plan, tiltrow::Limit(tiltrow::Snapped(a, t.face), t.face));
+    Apply(t.plan, tiltrow::Turn(t.plan, tiltrow::Snapped(a, t.face), t.face));
 }
 
 bool TiltClick(int i) {

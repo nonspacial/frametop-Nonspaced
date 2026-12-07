@@ -228,6 +228,27 @@ static void holds() {
     check("its curve changed: the corner's off", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) > 2e-3);
     curvedNow.pose = Place(curvedNow, n, s.join, kHead);
     check("...placed again: corner to corner", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) < 1e-3 && Holds(curvedNow, n, s.join));
+    // (Sol, #24 round 1) A join kept through a turn about the shared edge (the bar menu's Tilt) holds by
+    // where the edges are, wherever the turn has taken the panel's centre; only folded back over its
+    // neighbour, it doesn't. Finding a new snap still wants it on the far side (Measure).
+    const Join above = {1, Rel::Above, Point::Right};
+    P up = m0;
+    up.pose = Place(up, n, above, kHead);
+    const double hinge[3] = {0, -0.3375, 0};
+    for (double deg : {40.0, 65.0, 75.0, -60.0}) {
+        const P t = With(up, posemath::TurnAbout(up.pose, hinge, posemath::RotX<M>(deg * M_PI / 180)));
+        char what[80];
+        std::snprintf(what, sizeof what, "tilted %.0f degrees on the shared edge: the join holds", deg);
+        check(what, Holds(t, n, above));
+    }
+    const P folded = With(up, posemath::TurnAbout(up.pose, hinge, posemath::RotX<M>(170 * M_PI / 180)));
+    check("folded back over its neighbour: not", !Holds(folded, n, above));
+    check("...nor slid 2 cm along the edge", !Holds(With(up, posemath::TurnAbout(posemath::Mul(up.pose, posemath::Translation<M>(0.02, 0, 0)), hinge,
+                                                                                    posemath::RotX<M>(0.5))), n, above));
+    check("...nor lifted 2 cm off it", !Holds(Moved(up, 0, 0.02, 0), n, above));
+    Snap<M> none;
+    const P past = With(up, posemath::TurnAbout(up.pose, hinge, posemath::RotX<M>(80 * M_PI / 180)));
+    check("a new snap still wants it beyond the edge: tilted 80 degrees, its centre's not", !Find(past, others, kHead, &none) || none.join.rel != Rel::Above);
 }
 
 // (Sol, #20 round 3) A panel curved automatically is fitted to the head's distance as it drops (vr.cpp's

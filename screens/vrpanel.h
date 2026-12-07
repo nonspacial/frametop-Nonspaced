@@ -606,7 +606,7 @@ void ArrangedFromFollows(const universefix::Switch &sw, universefix::Kind from);
 void BarPressed(Screen &s, vr::TrackedDeviceIndex_t dev, double along);   // its bar pressed: it waits (BarHold)
 void BarCarry(Screen &s, const char *why);   // its waiting press becomes a move now
 void BarHold(Screen &s);   // each tick: a waiting press held or moved enough starts the move
-vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting or carrying (kNone: none)
+vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting or carrying, or a Tilt held (kNone: none)
 bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // The next event on one of our overlays (false: none), a bar's press seen first: a carry's wheel pushes
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and
