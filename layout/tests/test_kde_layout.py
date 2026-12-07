@@ -848,6 +848,31 @@ class TiltIgnored(unittest.TestCase):
                 self.assertEqual(got["positions"], flat["positions"], (deg, own))
                 self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
 
+    def test_a_gapped_stack(self):
+        """(Sol, #24 round 3) The same stack with the middle panel 15 cm clear of the centre panel (not
+        joined to it) and the top one snapped to the middle one: the middle row goes by its height, as an
+        unjoined row does, and the top one by its join to it, carried back as the middle one's tilt is
+        undone. It stays above the middle one in KDE, however far the middle one tilts."""
+        c = panel(0.0, 0.0, 1.6, 0.9)
+        snapped = snapped_above(c, 1.6, 0.9)
+        m = {**snapped, "center": (snapped["center"][0], snapped["center"][1] + 0.15, snapped["center"][2])}
+        o = snapped_above(m, 1.6, 0.9)
+        joins = {"O": ("M", "above", "centre")}
+
+        def ms(mp, op):
+            return [monitor("C", (1920, 1080), c), monitor("M", (1920, 1080), mp), monitor("O", (1920, 1080), op)]
+        flat = kde_layout.arrange_joined(ms(m, o), EYE, "C", joins)
+        self.assertEqual(flat["snaps"]["M"][:2], ("above", "C"))
+        self.assertEqual(flat["snaps"]["O"], ("above", "M", "centre"))
+        hinge = tuple(a - 0.45 * b for a, b in zip(m["center"], m["y"]))
+        for deg in (15, 30, 60, 75, -15, -30, -60, -75):
+            mt = turned(m, hinge, m["x"], deg)
+            for own in (0, 40, -40):
+                ot = tilted(snapped_above(mt, 1.6, 0.9), own, -1)
+                got = kde_layout.arrange_joined(ms(mt, ot), EYE, "C", joins)
+                self.assertEqual(got["positions"], flat["positions"], (deg, own))
+                self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
+
     def test_the_hinge_stays(self):
         """(the helper) the bottom edge stays where it was, the top comes toward the eye."""
         t = tilted(self.above, 30, -1)

@@ -134,11 +134,14 @@ def carried(panels, eye, origin, centre, joins, centre_name):
     tilt undone: {name: (the panel, its hinge)}, the hinge as wall() takes it, or None for untilted()
     to read it by its height.
 
-    Rows are panels joined side by side. A row's side comes from its joins first (Sol, #24 round 2: a
-    row riding on one tilted 75 degrees can hang lower than the row it rides on): the centre panel's
-    row is the centre row (hinge 0, read as it is); a row joined above the centre row or a row above it
-    is above (stood on its bottom edge, -1), one joined below the centre row or a row below it below
-    (hung from its top edge, 1). Only a row joined to none of those goes by its height (None).
+    Rows are panels joined side by side. A row's side comes from its joins where it can (Sol, #24 round
+    2: a row riding on one tilted 75 degrees can hang lower than the row it rides on): the centre
+    panel's row is the centre row (hinge 0, read as it is); a row joined above the centre row or a row
+    above it is above (stood on its bottom edge, -1), one joined below the centre row or a row below it
+    below (hung from its top edge, 1). A stack joined to none of those (Sol, round 3: one standing clear
+    of the centre row) goes by its innermost row's height, as an unjoined row does (hinge_of: above
+    with nothing joined under it, below with nothing joined over it), and its rows further out by their
+    joins to that one. A row left over (none) is read by its height (None).
 
     A row joined to one further out than the centre row rides on it: a tilt there carried it along
     (tiltrow.h). In order outward, each riding row is turned as the tilt of the row it rides on would
@@ -160,21 +163,40 @@ def carried(panels, eye, origin, centre, joins, centre_name):
     inner = {}   # a riding row -> the panel it rides on (in a row further out than the centre row)
     stacked = [((a, b) if rel == "above" else (b, a)) for a, (b, rel, _) in joins.items()
                if rel in ("above", "below") and a in row and b in row]
-    changed = True
-    while changed:
-        changed = False
-        for upper, lower in sorted(stacked, key=str):
-            ru, rl = root(upper), root(lower)
-            if ru == rl:
-                continue
-            if ru not in side and side.get(rl) in (0, -1):
-                side[ru], changed = -1, True
-                if side[rl] == -1:
-                    inner[ru] = lower
-            elif rl not in side and side.get(ru) in (0, 1):
-                side[rl], changed = 1, True
-                if side[ru] == 1:
-                    inner[rl] = upper
+
+    def outward():
+        """Rows joined further out than a row with a side take theirs from it, out as far as they go."""
+        changed = True
+        while changed:
+            changed = False
+            for upper, lower in sorted(stacked, key=str):
+                ru, rl = root(upper), root(lower)
+                if ru == rl:
+                    continue
+                if ru not in side and side.get(rl) in (0, -1):
+                    side[ru], changed = -1, True
+                    if side[rl] == -1:
+                        inner[ru] = lower
+                elif rl not in side and side.get(ru) in (0, 1):
+                    side[rl], changed = 1, True
+                    if side[ru] == 1:
+                        inner[rl] = upper
+    outward()
+    while True:
+        # A stack clear of the centre row: its innermost row by its height (an above row with no row
+        # left without a side joined under it, a below row with none joined over it), then out from it.
+        left = sorted({root(n) for n in names} - set(side), key=str)
+        seeds = {}
+        for r in left:
+            h = hinge_of(panels[r], eye, origin, centre)
+            below_it = {root(lo) for up, lo in stacked if root(up) == r and root(lo) != r and root(lo) in left}
+            above_it = {root(up) for up, lo in stacked if root(lo) == r and root(up) != r and root(up) in left}
+            if (h == -1 and not below_it) or (h == 1 and not above_it) or h == 0:
+                seeds[r] = h
+        if not seeds:
+            break
+        side.update(seeds)
+        outward()
     turns = {}
 
     def turns_of(r, seen=()):
