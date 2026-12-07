@@ -22,11 +22,21 @@
               go of it there when the laser goes elsewhere or the touch ends. The keyboard's Shift
               goes where typing goes. A key is down on a target while either holds it there
               (struct ft_holds). A remote display typing leaves lets go of the keys' keys there,
-              not the touch's (r1: a Moonlight stream's "blur keep", or a KWin window's or a
-              Together panel's releases of the other keys alone); a Mac (r2) lets go of every key,
+              not the touch's (r1: "blur keep", which a Moonlight stream, a KWin window and a
+              Together panel know); a Mac (r2) lets go of every key,
               and the touch presses its own again. A VR game shuts the touch out in ft-screens itself
               (g_gameRunning), whatever a new relay thinks. A laser's click reaches its panel only
               after ft-screens has put the touch where the laser is (FT_TOUCH_SYNC).
+              Council round 1 (2026-12-07): typing may move with the keyboard's key held, and the
+              keyboard's may be Right Shift, another key on the same host, whose Shift bit a
+              Moonlight stream (r1) sends with every key (stream/streamkeys.h: either side's key held);
+              the shared clipboard goes to a remote display with typing alone, not a touch's key
+              (clipAt; ft-stream's "key C V touch"); a remote display's stream restarts or a new display
+              takes its index, with nothing of ours down on its host after (StreamRestarts: ft-screens
+              forgets what it held there, and the touch presses its own again); and the laser moves
+              from a panel's popup back onto its window (PopupMove: the window's enter, then the
+              popup's leave, in one poll; ft-screens follows the overlay the laser is on, touchmods.h's
+              ft_touch_aim). Each fix's undoing is a one-line swap (the Undo comments).
               The seat's focus and its owed releases are left out here: the other kinds check them.
    Restarts: the relay may die and come back (systemd restarts it). Toggles: pause and POINTER=0/1. *)
 EXTENDS Naturals
@@ -60,15 +70,22 @@ VARIABLES
   relGame,     \* ...as the relay knows it (its pause.game: a new relay doesn't yet)
   clicked,     \* the last laser click while touched on a panel: "none", "with" or "without" the key down there
   bareUp,      \* the touch's key came up on its target some other way than the touch's (a bare Alt-up)
-  carrying     \* Move All Windows carries the room (Y's touch and a trigger, or the bar menu's row, #29)
+  carrying,    \* Move All Windows carries the room (Y's touch and a trigger, or the bar menu's row, #29)
+  kbR,         \* the keyboard's key is Right Shift (another key than the touch's Left Shift), not Left
+  mask,        \* the Shift bit r1's Moonlight stream sends with each key (streamkeys.h's modifiers)
+  aim,         \* where the right laser really is ("none", or one of Places); laser is ft-screens' idea of it
+  onPopup,     \* ...on a popup of that panel, not its window
+  clipAt       \* the remote displays the desktop's clipboard went to and hasn't come back from (sharedclip.h)
 
 Places == {"desktop", "r1", "r2"}
 Keeps == {"r1"}   \* the remote displays that keep a touch's keys as typing leaves (ft_touch_blur)
+Remotes == {"r1", "r2"}
 Sources == {"keys", "touch"}
-TVars == <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying>>
+TVars == <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying,
+           kbR, mask, aim, onPopup, clipAt>>
 vars == <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
           frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, seen, spent, laser, tOn, kb, kbOn,
-          typingTo, down, held, game, relGame, clicked, bareUp, carrying>>
+          typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, mask, aim, onPopup, clipAt>>
 
 Keyboard == Kind \in {"key", "mod", "host"}
 \* the relay reads the device: a pass-through keyboard only while grabbed (else Steam reads it raw)
@@ -77,7 +94,8 @@ Active == pointerOn /\ ~paused  \* state["pointer"]
 
 TypeOK == /\ \A v \in {phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
                        frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, seen, spent, kb,
-                       game, relGame, bareUp, carrying} : v \in BOOLEAN
+                       game, relGame, bareUp, carrying, kbR, mask, onPopup} : v \in BOOLEAN
+          /\ aim \in Places \cup {"none"} /\ clipAt \subseteq Remotes
           /\ clicked \in {"none", "with", "without"}
           /\ laser \in Places \cup {"none"} /\ tOn \in Places \cup {"none"} /\ kbOn \in Places \cup {"none"}
           /\ typingTo \in Places /\ down \in [Places -> BOOLEAN] /\ held \in [Places -> SUBSET Sources]
@@ -93,6 +111,7 @@ Init == /\ phys = FALSE /\ relayUp = TRUE /\ typing \in BOOLEAN /\ focus \in BOO
         /\ typingTo \in (IF Kind = "touch" THEN Places ELSE {"desktop"})
         /\ down = [t \in Places |-> FALSE] /\ held = [t \in Places |-> {}]
         /\ game = FALSE /\ relGame = FALSE /\ clicked = "none" /\ bareUp = FALSE /\ carrying = FALSE
+        /\ kbR = FALSE /\ mask = FALSE /\ aim = laser /\ onPopup = FALSE /\ clipAt = {typingTo} \cap Remotes
 
 \* ft-screens' handle_key for a press: Frunner, else the remote, else the desktop if it types there
 \* and a screen has focus ("ok typing goes to Steam", "ok no focus"); send_key ignores a second press
@@ -236,23 +255,47 @@ RelayStarts ==
 \* ft_holds_release, so it's down there while anyone holds it.
 Put(t, src) == held' = [held EXCEPT ![t] = @ \cup {src}] /\ down' = [down EXCEPT ![t] = TRUE]
 Let(t, src) == held' = [held EXCEPT ![t] = @ \ {src}] /\ down' = [down EXCEPT ![t] = held'[t] # {}]
-TouchSame == UNCHANGED <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
-                         frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn>>
+\* the keyboard's Right Shift is down on t (another key than the touch's: not in held)
+DownR(t) == kb /\ kbR /\ kbOn = t
+\* r1's Shift bit after each step: either side's Shift held there (streamkeys.h's Put). Undo item 8: the
+\* bit of the key that changed last, as before:
+\*   IF down'["r1"] # down["r1"] THEN down'["r1"] ELSE IF (kb /\ kbR /\ kbOn = "r1")' # DownR("r1") THEN (kb /\ kbR /\ kbOn = "r1")' ELSE mask
+MaskStep == mask' = (down'["r1"] \/ (kb /\ kbR /\ kbOn = "r1")')
+\* what a touch action leaves alone, and r1's Shift bit after it (last in each: it reads the others' new values)
+TouchSame == /\ UNCHANGED <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
+                            frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn>>
+             /\ MaskStep
+\* A touch's key going down on t sends the desktop's clipboard there? Not with the touch's mark (ft-stream's
+\* "key C V touch"). Undo item 1: clipAt \cup ({t} \cap Remotes)
+TouchClip(t) == clipAt
 \* the relay's touch set reaches ft-screens (touch_tell: empty while paused or while it knows of a VR
 \* game); a button let go is no longer spent
 RelaySays == phys /\ ~paused /\ ~relGame
 Hear ==
   /\ Kind = "touch" /\ relayUp /\ seen # RelaySays
   /\ seen' = RelaySays /\ spent' = (spent /\ seen')
-  /\ UNCHANGED <<laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying>> /\ TouchSame
+  /\ UNCHANGED <<laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup, clipAt>>
+  /\ TouchSame
 \* ...and a set not heard for 3 s is empty (TOUCH_QUIET_MS: the relay went)
 Lapse ==
   /\ Kind = "touch" /\ ~relayUp /\ seen /\ seen' = FALSE /\ spent' = FALSE
-  /\ UNCHANGED <<laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying>> /\ TouchSame
-\* the laser goes onto a panel, another, or off them (or ft-screens pauses, hides, a gamepad mode)
+  /\ UNCHANGED <<laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup, clipAt>>
+  /\ TouchSame
+\* the laser goes onto a panel, another, or off them (or ft-screens pauses, hides, a gamepad mode); ft-screens
+\* sees it so
 LaserMoves ==
-  /\ Kind = "touch" /\ laser' \in (Places \cup {"none"}) \ {laser}
-  /\ UNCHANGED <<seen, spent, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying>> /\ TouchSame
+  /\ Kind = "touch" /\ aim' \in (Places \cup {"none"}) \ {aim} /\ laser' = aim' /\ onPopup' = FALSE
+  /\ UNCHANGED <<seen, spent, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, clipAt>>
+  /\ TouchSame
+\* the laser goes onto the panel's popup, or from it back onto its window: in one poll, the window's leave
+\* then the popup's enter, or the window's enter then the popup's leave (the window is polled first). Undo
+\* item 9 (a leave clears the panel, whichever of its overlays it's from):
+\*   laser' = IF onPopup THEN "none" ELSE laser
+PopupMove ==
+  /\ Kind = "touch" /\ aim # "none" /\ onPopup' = ~onPopup
+  /\ laser' = laser
+  /\ UNCHANGED <<seen, spent, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim, clipAt>>
+  /\ TouchSame
 \* ft-screens' touch_step (ft_touch_update): held where the laser is while seen and not spent; let go
 \* where it's held when not, or the laser went elsewhere (then held again there: the next step)
 \* While Move All Windows carries, the touch holds nothing (touchmods.h's ft_touch_decide: the thumb on its
@@ -260,63 +303,92 @@ LaserMoves ==
 Wanted == seen /\ ~spent /\ laser # "none" /\ ~game /\ ~carrying
 TouchStep ==
   /\ Kind = "touch"
-  /\ \/ tOn # "none" /\ (~Wanted \/ tOn # laser) /\ Let(tOn, "touch") /\ tOn' = "none"
-     \/ tOn = "none" /\ Wanted /\ Put(laser, "touch") /\ tOn' = laser
-  /\ UNCHANGED <<seen, spent, laser, kb, kbOn, typingTo, game, relGame, clicked, bareUp, carrying>> /\ TouchSame
-\* the keyboard's Shift: down where typing goes, up where it went down (handle_key)
+  /\ \/ tOn # "none" /\ (~Wanted \/ tOn # laser) /\ Let(tOn, "touch") /\ tOn' = "none" /\ UNCHANGED clipAt
+     \/ tOn = "none" /\ Wanted /\ Put(laser, "touch") /\ tOn' = laser /\ clipAt' = TouchClip(laser)
+  /\ UNCHANGED <<seen, spent, laser, kb, kbOn, typingTo, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup>>
+  /\ TouchSame
+\* the keyboard's Shift, left or right: down where typing goes, up where it went down (handle_key). Its press
+\* on a remote display is typing's: the clipboard goes there (ft-stream's g_clip.Focus).
 KbPress ==
-  /\ Kind = "touch" /\ relayUp /\ ~kb /\ kb' = TRUE /\ kbOn' = typingTo /\ Put(typingTo, "keys")
-  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying>> /\ TouchSame
+  /\ Kind = "touch" /\ relayUp /\ ~kb /\ kb' = TRUE /\ kbOn' = typingTo /\ kbR' \in BOOLEAN
+  /\ IF kbR' THEN UNCHANGED <<down, held>> ELSE Put(typingTo, "keys")
+  /\ clipAt' = clipAt \cup ({typingTo} \cap Remotes)
+  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying, aim, onPopup>> /\ TouchSame
 KbRelease ==
-  /\ Kind = "touch" /\ relayUp /\ kb /\ kb' = FALSE /\ kbOn' = "none"
-  /\ IF kbOn # "none" THEN Let(kbOn, "keys") ELSE UNCHANGED <<down, held>>
-  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying>> /\ TouchSame
-\* typing moves (with the keyboard's Shift up); a remote display it leaves lets go of the keys' keys there,
-\* and keeps the touch's if its backend can (remote_blur: "blur keep"): it comes up only the touch's way.
-\* Another backend lets go of every key there, and ft-screens forgets the touch's (it's pressed again).
+  /\ Kind = "touch" /\ relayUp /\ kb /\ kb' = FALSE /\ kbOn' = "none" /\ kbR' = FALSE
+  /\ IF kbOn # "none" /\ ~kbR THEN Let(kbOn, "keys") ELSE UNCHANGED <<down, held>>
+  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying, aim, onPopup, clipAt>>
+  /\ TouchSame
+\* typing moves, the keyboard's key held or not; a remote display it leaves lets go of the keys' keys there
+\* (the keyboard's Shift comes up there), and keeps the touch's if its backend can (remote_blur: "blur keep"):
+\* it comes up only the touch's way. A Mac lets go of every key there, and ft-screens forgets the touch's
+\* (it's pressed again). The desktop keeps the keyboard's: its release goes there (handle_key's desk). The
+\* clipboard comes back from where typing left, and goes where it goes ("blur", "focus").
 TypingMoves ==
-  /\ Kind = "touch" /\ ~kb /\ typingTo' \in Places \ {typingTo}
+  /\ Kind = "touch" /\ typingTo' \in Places \ {typingTo}
   /\ IF typingTo \in Keeps
        THEN /\ held' = [held EXCEPT ![typingTo] = @ \ {"keys"}]
             /\ down' = [down EXCEPT ![typingTo] = held'[typingTo] # {}]
             /\ UNCHANGED tOn
+            /\ kbOn' = IF kbOn = typingTo THEN "none" ELSE kbOn
      ELSE IF typingTo # "desktop"
        THEN /\ held' = [held EXCEPT ![typingTo] = {}] /\ down' = [down EXCEPT ![typingTo] = FALSE]
             /\ tOn' = IF tOn = typingTo THEN "none" ELSE tOn
-       ELSE UNCHANGED <<down, held, tOn>>
+            /\ kbOn' = IF kbOn = typingTo THEN "none" ELSE kbOn
+       ELSE UNCHANGED <<down, held, tOn, kbOn>>
+  /\ clipAt' = (clipAt \ {typingTo}) \cup ({typingTo'} \cap Remotes)
   /\ bareUp' = (bareUp \/ (tOn \in Keeps /\ down[tOn] /\ ~down'[tOn]))
-  /\ UNCHANGED <<seen, spent, laser, kb, kbOn, game, relGame, clicked, carrying>> /\ TouchSame
+  /\ UNCHANGED <<seen, spent, laser, kb, game, relGame, clicked, carrying, kbR, aim, onPopup>> /\ TouchSame
+\* a remote display's stream ends and starts again (a drop, ft-stream restarting; or a new display at its
+\* index): nothing of ours is down on its host now, nor has it the clipboard. ft-screens hears so as it ends
+\* and as the new one goes live (ft_screens_remote_reset): nobody holds anything there, and the touch forgets
+\* its key there, to press it again with its next step. Undo item 4a (the holds kept):
+\*   held' = held /\ kbOn' = kbOn, and item 4b (the touch's kept): tOn' = tOn /\ held' = [held EXCEPT ![t] = @ \cap {"touch"}]
+StreamRestarts ==
+  /\ Kind = "touch" /\ \E t \in Remotes :
+       /\ down' = [down EXCEPT ![t] = FALSE]
+       /\ held' = [held EXCEPT ![t] = {}] /\ kbOn' = (IF kbOn = t THEN "none" ELSE kbOn)
+       /\ tOn' = (IF tOn = t THEN "none" ELSE tOn)
+       /\ clipAt' = clipAt \ {t}
+  /\ UNCHANGED <<seen, spent, laser, kb, typingTo, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup>> /\ TouchSame
 \* a VR game starts or ends; the relay hears of it later (its "vrgame" heartbeat)
 GameFlips ==
   /\ Kind = "touch" /\ game' = ~game
-  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, relGame, clicked, bareUp, carrying>> /\ TouchSame
+  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, relGame, clicked, bareUp, carrying, kbR, aim, onPopup, clipAt>>
+  /\ TouchSame
 RelayLearnsGame ==
   /\ Kind = "touch" /\ relayUp /\ relGame # game /\ relGame' = game
-  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, clicked, bareUp, carrying>> /\ TouchSame
+  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, clicked, bareUp, carrying, kbR, aim, onPopup, clipAt>>
+  /\ TouchSame
 \* Move All Windows starts (with right Y touched, either trigger on a panel: its press goes to no app)
 \* or ends (the trigger's release, a pause, a reset)
 CarryFlips ==
   /\ Kind = "touch" /\ carrying' = ~carrying
-  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp>> /\ TouchSame
+  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, kbR, aim, onPopup, clipAt>>
+  /\ TouchSame
 \* the right laser clicks its panel while touched there: ft-screens puts the touch where the laser is
 \* first (FT_TOUCH_SYNC runs touch_step), so no step is left to take as the click goes
 Click ==
   /\ Kind = "touch" /\ Wanted /\ ~ENABLED TouchStep
   /\ clicked' = IF tOn = laser /\ down[laser] THEN "with" ELSE "without"
-  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, bareUp, carrying>> /\ TouchSame
+  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, bareUp, carrying, kbR, aim, onPopup, clipAt>>
+  /\ TouchSame
 
 Next == \/ /\ \/ Press \/ Release \/ Reconcile \/ TypingFlip \/ ApplyRoles \/ FocusLeave \/ FocusEnter \/ RemoteOn
               \/ RemoteOff \/ FrunnerOpen \/ FrunnerClose \/ Pause \/ Resume \/ PointerOff \/ PointerOn
               \/ RelayDies
            /\ UNCHANGED TVars
         \* a new relay: ft-screens' "keys release" lets go of every key everywhere, the touch's and the
-        \* keyboard's included; a touch still seen holds nothing until let go (ft_touch_letgo)
+        \* keyboard's included; a touch still seen holds nothing until let go (ft_touch_letgo); the remote
+        \* display typing is on is blurred (its clipboard comes back)
         \/ /\ RelayStarts
            /\ down' = [t \in Places |-> FALSE] /\ held' = [t \in Places |-> {}] /\ tOn' = "none" /\ kbOn' = "none"
            /\ spent' = seen /\ relGame' = FALSE   \* (a new relay knows of no game yet)
-           /\ UNCHANGED <<seen, laser, kb, typingTo, game, clicked, bareUp, carrying>>
-        \/ Hear \/ Lapse \/ LaserMoves \/ TouchStep \/ KbPress \/ KbRelease \/ TypingMoves
-        \/ GameFlips \/ RelayLearnsGame \/ Click \/ CarryFlips
+           /\ clipAt' = clipAt \ {typingTo}
+           /\ UNCHANGED <<seen, laser, kb, typingTo, game, clicked, bareUp, carrying, kbR, aim, onPopup>>
+           /\ MaskStep
+        \/ Hear \/ Lapse \/ LaserMoves \/ PopupMove \/ TouchStep \/ KbPress \/ KbRelease \/ TypingMoves
+        \/ StreamRestarts \/ GameFlips \/ RelayLearnsGame \/ Click \/ CarryFlips
 
 Spec == Init /\ [][Next]_vars
 
@@ -327,15 +399,17 @@ DesktopComesUp == Settled => (~seat /\ (~kwin \/ lost) /\ ~remoteHeld /\ ~frunne
 VirtualComesUp == Settled => ~vdev
 DriverComesUp  == Settled => ~drv
 \* Touch modifiers. The key is down on a target exactly while a source holds it there: the touch where
-\* ft-screens holds it, the keyboard where its press went. So it comes up where it went down, and a
-\* keyboard's Shift let go doesn't drop the touch's, nor the other way round.
-HeldWhileHeld == Kind = "touch" => \A t \in Places : down[t] = (tOn = t \/ kbOn = t)
+\* ft-screens holds it, the keyboard's (Left Shift) where its press went. So it comes up where it went
+\* down, a keyboard's Shift let go doesn't drop the touch's, nor the other way round, and a host whose
+\* stream restarted has it down again exactly when ft-screens says so.
+HeldWhileHeld == Kind = "touch" => \A t \in Places : down[t] = (tOn = t \/ (kbOn = t /\ ~kbR))
 \* With the relay caught up and ft-screens' step done, the touch holds the key exactly while touched,
-\* not paused nor spent, in no VR game, with the laser on a panel, and on that panel.
+\* not paused nor spent, in no VR game, with the laser on a panel, and on that panel (where it really is:
+\* a popup and its window are one panel).
 TouchFollowsLaser ==
   (Kind = "touch" /\ relayUp /\ relGame = game /\ seen = RelaySays /\ ~ENABLED TouchStep) =>
-    /\ (tOn # "none") = (phys /\ ~paused /\ ~game /\ ~spent /\ ~carrying /\ laser # "none")
-    /\ (tOn # "none" => tOn = laser)
+    /\ (tOn # "none") = (phys /\ ~paused /\ ~game /\ ~spent /\ ~carrying /\ aim # "none")
+    /\ (tOn # "none" => tOn = aim)
 \* In a VR game the touch holds nothing, once ft-screens' step is done, whatever the relay says.
 NoTouchInGame == (Kind = "touch" /\ game /\ ~ENABLED TouchStep) => tOn = "none"
 \* While Move All Windows carries, the touch holds nothing, once ft-screens' step is done.
@@ -347,4 +421,8 @@ NoBareUp == ~bareUp
 \* Nothing touched or typed, and caught up: nothing is down anywhere.
 TouchComesUp ==
   (Kind = "touch" /\ relayUp /\ ~phys /\ ~kb /\ ~seen /\ ~ENABLED TouchStep) => \A t \in Places : ~down[t]
+\* A Moonlight stream's Shift bit is on exactly while a Shift, either side's, is down there (item 8).
+ShiftBitTrue == Kind = "touch" => mask = (down["r1"] \/ DownR("r1"))
+\* Only the remote display typing goes to has the desktop's clipboard (item 1).
+ClipWithTyping == clipAt \subseteq {typingTo}
 =============================================================================
