@@ -378,6 +378,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
             if (on != g_paused)
                 std::printf("%s\n", on ? "paused for a VR game: everything hidden, KWin slowed down" : "resumed");
             if (on && !g_paused) {   // a carry doesn't go on through a game (the helper would keep the laser)
+                for (const auto &[i, o] : g_screens)
+                    if (o.toggleCarry) SwapForget(i);   // (a game took it, not a drop: no swap)
                 CarryLetGo("paused");
                 LayoutLetGo("paused");
                 CarryFollowEnd();

@@ -520,7 +520,8 @@ void KeepJoins(const std::vector<int> &changed);
 // vrpanelswap.cpp: swapping two panels (panelswap.h). SwapHover, from SnapMove on each hand's move: true
 // while the panel is over another's inner half (no edge snap then), arming a swap after half a second;
 // SwapArmed, the panel it would swap with now (-1: none). SwapTake as a move is let go (before EndDrag,
-// whose SwapForget forgets the drag's hover; a throw or Tab's next panel calls it first: no swap), and
+// whose SwapForget forgets the drag's hover; a release that isn't a deliberate drop calls it first: no
+// swap), and
 // SwapDropped after it: the two swapped and their joined
 // neighbours placed again (false: no swap, dropped as it is). UpdateSwapGlow (from UpdateSnapGlow): the
 // target's dim glow.
@@ -532,6 +533,8 @@ bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw);
 int SwapArmed(int index);
 SwapDrop SwapTake(int index);
 void SwapForget(int index);
+void SwapForgetBy(vr::TrackedDeviceIndex_t dev);   // ...for the panels device `dev` drags (it went away)
+void SwapRestart(int index);   // a two-hand turn begun: the hover starts again (where its drag began kept)
 bool SwapDropped(Screen &s, int index, const SwapDrop &d);
 void UpdateSwapGlow();
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner

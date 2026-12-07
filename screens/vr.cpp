@@ -5808,7 +5808,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                         SnapRewound(s, e.panel, r->second);   // (where it settles, snapped there or not: the drop's)
                         settled.insert(e.panel);
                     }
-                    if (throwing.count(e.panel)) SwapForget(e.panel);
+                    if (throwing.count(e.panel) || e.lost) SwapForget(e.panel);   // (not a drop: thrown, or the hand lost)
                     FinishDrag(s, e.panel);
                     letGo.insert(e.panel);
                 }
@@ -7215,7 +7215,8 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             handle(&e, data);
         }
         // A carrying controller that goes away drops its screen.
-        if (ev.eventType == vr::VREvent_TrackedDeviceDeactivated) EndDragsBy(ev.trackedDeviceIndex);
+        if (ev.eventType == vr::VREvent_TrackedDeviceDeactivated)
+            SwapForgetBy(ev.trackedDeviceIndex), EndDragsBy(ev.trackedDeviceIndex);   // (not a drop: no swap)
         g_roomView.Event(ev.eventType);
     }
     // Once a second (raw->standing) and every 5 seconds (the universe): two cheap reads.

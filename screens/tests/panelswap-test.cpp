@@ -215,7 +215,44 @@ static void stackedAndBroken() {
     const Swapped<M> s = Swap(std::vector<P>{a, p, b}, joins, 1, 3, 1, at, kHead);
     check("the panel above A is above B now, at its left edge", JoinAfter(s, 2) == (Join{3, Rel::Above, Point::Left}) && Holding(s, p, b));
     check("...its left corner on B's", CornerGap(With(p, PoseAfter(s, p)), -0.6, -0.3375, With(b, PoseAfter(s, b)), -0.5, 0.28125) < 1e-3);
-    check("a join of a panel not in the room to one swapped breaks", !JoinAfter(s, 9).on() && Changed(s, 9));
+    // (9's join was to A: B's now, kept unchecked till both are shown: Sol, #21)
+    check("a hidden panel's join to one swapped: re-pointed, kept", JoinAfter(s, 9) == (Join{3, Rel::Right, Point::Top}) && Changed(s, 9));
+    joins[1] = {8, Rel::Below, Point::Centre};   // (A joined below hidden 8)
+    const Swapped<M> h = Swap(std::vector<P>{a, p, b}, joins, 1, 3, 1, at, kHead);
+    check("...and one swapped's join to a hidden panel: the other's now, kept", JoinAfter(h, 3) == (Join{8, Rel::Below, Point::Centre}) &&
+                                                                                    !JoinAfter(h, 1).on());
+}
+
+// Equal sizes, the head elsewhere than when they were joined (Sol, #21): each takes the other's pose
+// exactly, and nothing else moves; only different sizes re-place.
+static void equalSizes() {
+    const double head[3] = {0.5, 1.6, 0};
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P a = JoinedTo(Facing(2, -45, 2, 0, 1.6, 0.9), c, Rel::Right, Point::Centre);
+    const P d = JoinedTo(Facing(3, -80, 2, 0, 1.6, 0.9), a, Rel::Right, Point::Centre);
+    const P b = Facing(4, 40, 2, 0.8, 1.6, 0.9);
+    const std::map<int, Join> joins = {{2, {1, Rel::Right, Point::Centre}}, {3, {2, Rel::Right, Point::Centre}}};
+    double at[3];
+    CentreAt(c, at);
+    const Swapped<M> r = Swap(std::vector<P>{c, a, d, b}, joins, 4, 2, 1, at, head);
+    check("equal sizes, the head moved: B exactly where A was, A where B was", SamePose(r.poses.at(4), a.pose) && SamePose(r.poses.at(2), b.pose));
+    check("...C and D stay exactly", !r.poses.count(1) && !r.poses.count(3));
+    check("...the joins re-pointed", JoinAfter(r, 4) == (Join{1, Rel::Right, Point::Centre}) && JoinAfter(r, 3) == (Join{4, Rel::Right, Point::Centre}));
+    const Swapped<M> s = Swap(std::vector<P>{c, a, d, b}, joins, 2, 3, 1, at, head);
+    check("two of a row, equal sizes: their poses exchanged exactly", SamePose(s.poses.at(2), d.pose) && SamePose(s.poses.at(3), a.pose) &&
+                                                                         s.poses.size() == 2);
+}
+
+// A two-hand turn begun (Sol, #21): the hover starts again, the drag's start kept.
+static void turned() {
+    std::map<int, Held<M>> drags;
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9);
+    Held<M> &h = Track(drags, 1, 3, a.pose);
+    for (int64_t t = 0; t <= 400; t += 100) Step(h.hover, 2, t);
+    Restart(h.hover);
+    check("a turn begun: not armed, the start kept", Armed(h.hover, 400) == -1 && SamePose(h.from, a.pose));
+    Step(h.hover, 2, 500), Step(h.hover, 2, 600);
+    check("...a short turn doesn't count toward the half second", Armed(h.hover, 600) == -1);
 }
 
 // The drag a hover belongs to (review, #21): a new drag, or a panel made again at the same index (a remote
@@ -258,6 +295,8 @@ int main() {
     stackedAndBroken();
     tracked();
     droppedPlaced();
+    equalSizes();
+    turned();
     face();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;

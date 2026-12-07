@@ -71,6 +71,8 @@ inline void Step(Hover &h, int over, int64_t now) {
     h.last = now;
     if (h.target >= 0 && now - h.since >= kArmMs) h.armed = true;
 }
+// The hover from nothing again (a two-hand turn begun: the half second starts once one hand moves it again).
+inline void Restart(Hover &h) { h = {}; }
 // Armed now: the target to swap with, or -1 (not armed, or no move for kGapMs: the hand's moves stopped).
 inline int Armed(const Hover &h, int64_t now) { return h.armed && h.target >= 0 && now - h.last <= kGapMs ? h.target : -1; }
 
@@ -114,8 +116,10 @@ bool SamePose(const M &a, const M &b, double tol = 1e-5) {
 // group of theirs is placed again from its root outward, each panel by its join to the one placed before
 // it (or that one's join to it, the other way round): the root is the centre panel, or of a group without
 // it, its panel nearest the centre point as it was before the swap (so the one that took the centre
-// panel's place, when it went). A join of a moved panel that doesn't hold after (a loop of joins, a panel
-// not in the room) is broken.
+// panel's place, when it went). A panel whose join still holds where the exchange put it stays exactly
+// there (the same sizes: nothing re-faces the head); only where the sizes differ is it placed again. A join
+// of a moved panel that doesn't hold after (a loop of joins) is broken; one with an end not in `panels`
+// (hidden, say) is kept, re-pointed, as it can't be judged till both are shown.
 template <class M>
 Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b, int centre,
                 const double centreAt[3], const double head[3]) {
@@ -168,10 +172,18 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
                 if (placed[v]) continue;
                 const auto jv = out.joins.find(v), ju = out.joins.find(u);
                 Join j;
-                if (jv != out.joins.end() && jv->second.to == u) j = jv->second;   // v joined to u
-                else if (ju != out.joins.end() && ju->second.to == v) j = {u, edgesnap::Opposite(ju->second.rel), ju->second.point};
-                else continue;
-                panels[at[v]].pose = edgesnap::Place(panels[at[v]], panels[at[u]], j, head);
+                bool holds = false;
+                if (jv != out.joins.end() && jv->second.to == u) {   // v joined to u
+                    j = jv->second, holds = edgesnap::Holds(panels[at[v]], panels[at[u]], j);
+                } else if (ju != out.joins.end() && ju->second.to == v) {
+                    j = {u, edgesnap::Opposite(ju->second.rel), ju->second.point};
+                    holds = edgesnap::Holds(panels[at[u]], panels[at[v]], ju->second);
+                } else {
+                    continue;
+                }
+                // where it holds as it is (the same sizes: the poses exchanged exactly), it stays; only where
+                // the sizes differ is it placed again, facing the head now (Sol, #21)
+                if (!holds) panels[at[v]].pose = edgesnap::Place(panels[at[v]], panels[at[u]], j, head);
                 placed[v] = true;
                 next.push_back(v);
             }
@@ -180,12 +192,13 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     std::map<int, bool> moved;
     for (const auto &p : panels)   // (the dropped one always: it's where the hand let it go, not at was[a])
         if (p.id == a || !SamePose(p.pose, was[p.id])) out.poses[p.id] = p.pose, moved[p.id] = true;
-    // joins that don't hold where they are now break
+    // joins that don't hold where they are now break; one with an end not in the room (hidden) is kept
+    // re-pointed, to be judged once both are shown (Sol, #21)
     for (auto it = out.joins.begin(); it != out.joins.end();) {
         const int owner = it->first;
         const Join &j = it->second;
         const bool touched = moved[owner] || moved[j.to] || owner == a || owner == b || j.to == a || j.to == b;
-        const bool holds = at.count(owner) && at.count(j.to) && edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
+        const bool holds = !at.count(owner) || !at.count(j.to) || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
         it = touched && !holds ? out.joins.erase(it) : std::next(it);
     }
     // which panels' joins changed

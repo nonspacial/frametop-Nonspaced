@@ -3,8 +3,9 @@
 // SnapMove: over another panel's inner half the edge snap holds off, and after half a second there a swap
 // is armed and the target glows dim in the snap glow's colour (SNAP_GLOW_COLOR) over its whole face.
 // Leaving it, a two-hand turn or Alt's turn cancels it, and carry-all arms none. Nothing turns or moves a
-// panel while the hand has it (DEE-336): the swap happens on the drop, and only a drop: a throw, a push or
-// Tab's next panel in Meta+A's carry cancels it (SwapForget before FinishDrag).
+// panel while the hand has it (DEE-336): the swap happens on the drop, and only a deliberate one: a throw,
+// a push, Tab's next panel in Meta+A's carry, a game pausing the carry, a hand lost or a controller gone
+// cancel it (SwapForget before FinishDrag).
 //   Dropped armed (FinishDrag: in the room, not onto a wrist, the head or a screen), the two swap: each
 // keeps its size and takes the other's place, snap point and joins; their joined neighbours are placed
 // again from the centre panel outward, sliding where the sizes differ. The centre panel is the PC's primary
@@ -85,6 +86,16 @@ SwapDrop SwapTake(int index) {
 }
 
 void SwapForget(int index) { g_drags.erase(index); }
+
+void SwapRestart(int index) {
+    const auto it = g_drags.find(index);
+    if (it != g_drags.end()) panelswap::Restart(it->second.hover);
+}
+
+void SwapForgetBy(vr::TrackedDeviceIndex_t dev) {
+    for (const auto &[i, s] : g_screens)
+        if (s.drag != Drag::None && s.dragDevice == dev) SwapForget(i);
+}
 
 bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     const auto bt = g_screens.find(d.with);
@@ -181,7 +192,9 @@ void UpdateSwapGlow() {
         if (vr::VROverlay()->CreateOverlay("frametop.swapglow", "Frametop: a swap's target", &g_face.overlay) != vr::VROverlayError_None)
             return (void)(g_face.overlay = vr::k_ulOverlayHandleInvalid);
         vr::VROverlay()->SetOverlayInputMethod(g_face.overlay, vr::VROverlayInputMethod_None);
-        // (the panels' sort order: drawn by distance, so a panel held in front of it stays clear)
+        // over the panels, the dragged one held in front included, as the dock glow (UpdateTargetGlow): an
+        // equal-size panel over it would hide it all otherwise (Sol, #21)
+        vr::VROverlay()->SetOverlaySortOrder(g_face.overlay, 1);
     }
     const Screen &s = on->second;
     const double W = s.metres, H = s.heightMetres();
