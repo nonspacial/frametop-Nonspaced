@@ -1,5 +1,6 @@
 // Placing joined panels again from the centre panel outward (GLOSSARY.md: joined, centre panel, centre row),
-// for a swap (#21, panelswap.h) and a resize (#22, as decided on #6 point 7). Each joined group is placed
+// for a swap (#21, panelswap.h), a resize (#22, as decided on #6 point 7) and a panel hidden or shown again
+// (#23, as decided on #5 point 9: HideSlide). Each joined group is placed
 // from its root, its centre panel (Screen 1, or a PC's primary monitor's panel: Centres, centrepanel.h; or,
 // of a group without one, its panel nearest the centre point), each panel by its join to the one placed
 // before it (or that one's join to it, the other way round: edgesnap::Place), so where a panel changed size
@@ -13,6 +14,10 @@
 // where one would collide, that row and those past it stay where they were (the rows nearer the centre
 // row still go), and their joins are judged like any others (Settle: those that don't hold break,
 // as a drop's do: edgesnap.h). The resized panel's own rows always go.
+//   A panel hidden on its own is a ghost there (Options::ghosts): placed like the others, but with no width,
+// so the row closes up over it toward the centre panel, by its width past it and by half each side of a
+// hidden centre panel, whose centre point stays. A panel joined above or below a ghost isn't placed from it
+// (what it stood on is gone): it stays where it is, its join kept for when the ghost is shown again.
 //   Settle then says which panels moved and which joins changed. Header only, no OpenVR, so its test runs
 // anywhere (screens/tests/joinslide-test.cpp).
 #pragma once
@@ -42,6 +47,9 @@ constexpr double kDepth = 0.3;
 // after takes the drop's looser edgesnap::kTouch; placing takes this, so a resize of a few millimetres
 // isn't left as a gap (Sol, #22).
 constexpr double kAlign = 0.001;
+// A ghost's width (metres): a hidden panel, as a re-placing closes its row over it (not quite none, so its
+// top and bottom edges keep a direction).
+constexpr double kGhost = 1e-4;
 
 // Each panel's place in `panels` by its id.
 template <class M>
@@ -263,6 +271,9 @@ struct Options {
     // Each panel as it was before the change, where that isn't how it comes in (a resized panel before its
     // resize; a swapped one, the other as it was): what its turn from facing is measured on.
     std::map<int, edgesnap::Panel<M>> before;
+    // Panels hidden on their own (#23), where they were last shown: ghosts of no width (kGhost), so the row
+    // closes up over them. Nothing is placed above or below one from it, and none holds a row back.
+    std::vector<int> ghosts;
 };
 
 // The joined groups of `starts` placed again outward from their roots (above): the first of `centres` in
@@ -274,6 +285,9 @@ template <class M>
 std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, const std::vector<int> &starts,
                          const Centres &centres, const double c[3], const double head[3], const Options<M> &o = {}) {
     std::map<int, size_t> at = IndexOf(panels);
+    std::map<int, double> width;   // the ghosts' own widths, put back at the end
+    for (auto &p : panels)
+        if (Has(o.ghosts, p.id)) width[p.id] = p.width, p.width = kGhost;
     std::map<int, M> was;
     for (const auto &p : panels) was[p.id] = p.pose;
     std::map<int, edgesnap::Panel<M>> then;   // as they were: what each one's turn is measured on
@@ -349,7 +363,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
                 bool holds = false;
                 if (placed[v] || !link(u, v, &j, &holds)) continue;
                 if (edgesnap::Stacked(j.rel)) {
-                    across.push_back({u, v});
+                    if (!Has(o.ghosts, u)) across.push_back({u, v});   // (above or below a ghost: it stays)
                     continue;
                 }
                 place(u, v, j, holds);
@@ -359,7 +373,11 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         }
     }
     std::vector<int> stayed;
-    if (!o.needRoom) return stayed;
+    const auto real = [&] {
+        for (auto &p : panels)
+            if (width.count(p.id)) p.width = width[p.id];
+    };
+    if (!o.needRoom) return real(), stayed;
     // a unit's panels: its rows and those past it
     const auto within = [&](int id, int unit) {
         for (int u = unitOf.count(id) ? unitOf[id] : -1; u >= 0; u = parent[u])
@@ -381,6 +399,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
             std::vector<size_t> own, others;
             bool moved = false;
             for (size_t k = 0; k < panels.size(); ++k) {
+                if (width.count(panels[k].id)) continue;   // (a ghost holds nothing back)
                 const bool in = unitOf.count(panels[k].id) && unitOf[panels[k].id] == int(u);
                 (in ? own : others).push_back(k);
                 moved = moved || (in && !SamePose(panels[k].pose, was[panels[k].id]));
@@ -405,6 +424,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         }
     }
     std::sort(stayed.begin(), stayed.end());
+    real();
     return stayed;
 }
 
@@ -497,6 +517,51 @@ Placed<M> Resized(const std::vector<edgesnap::Panel<M>> &panels, const std::map<
     std::map<int, edgesnap::Panel<M>> b;
     if (before) b[mover] = *before;
     return Resized(panels, joins, std::vector<int>{mover}, centres, centreAt, head, b);
+}
+
+// Panel `id` hidden on its own (`shown` false), or shown again (true) (#23, as decided on #5 point 9): its
+// joined group placed again from its centre panel outward (Outward), every panel hidden on its own a ghost
+// (Options::ghosts), so hiding one closes its row up toward the centre panel and showing it opens the row
+// back out; the centre panel hidden, its centre point stays and both sides close in by half its width. Rows
+// above and below ride along where their own row has room (else they stay, their joins judged); the row
+// of the panel hidden or shown always goes. A panel standing on a hidden one stays where it is.
+//   `panels`: the shown panels in the room (`id` among them when shown); `hidden`: each panel hidden on its
+// own where it was last shown (`id` among them when hidden), which nothing here moves; `centres`, `centreAt`:
+// Resized's. A row tilted (#24) stays tilted: each panel keeps its turn from facing about the edge it's
+// joined by. The joins with a hidden end are kept (Settle's deferred: each is judged when that panel is
+// shown again, by its own HideSlide). `id` in neither: nothing (not ok).
+template <class M>
+Placed<M> HideSlide(std::vector<edgesnap::Panel<M>> panels, const std::vector<edgesnap::Panel<M>> &hidden, const std::map<int, Join> &joins,
+                    int id, bool shown, const Centres &centres, const double centreAt[3], const double head[3]) {
+    std::map<int, M> was;
+    for (const auto &p : panels) was[p.id] = p.pose;
+    std::map<int, Join> on;
+    for (const auto &[owner, j] : joins)
+        if (j.on()) on[owner] = j;
+    Options<M> o;
+    o.needRoom = true, o.movers = {id};
+    std::vector<edgesnap::Panel<M>> room = panels;
+    const edgesnap::Panel<M> *self = nullptr;
+    for (const auto &p : panels)
+        if (p.id == id && shown) self = &p;
+    for (const auto &h : hidden) {
+        if (was.count(h.id)) continue;   // (shown after all)
+        room.push_back(h), o.ghosts.push_back(h.id);
+        if (h.id == id && !shown) self = &h, o.before[id] = h;   // (its neighbours' turns: on it as it was)
+    }
+    if (!self) return {};
+    double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
+    for (const auto &p : room)
+        if (p.id == centres.own)
+            for (int i = 0; i < 3; ++i) c[i] = p.pose.m[i][3];
+    const std::vector<int> stayed = Outward(room, on, {id}, centres, c, head, o);
+    std::vector<edgesnap::Panel<M>> after;
+    for (const auto &p : room)
+        if (!Has(o.ghosts, p.id)) after.push_back(p);
+    Placed<M> out = Settle(after, was, joins, on, {}, {id}, head);
+    for (int s : stayed)
+        if (!Has(o.ghosts, s)) out.stayed.push_back(s);
+    return out;
 }
 
 // The joins a swap or a resize left to judge (Placed::deferred), judged once both their ends are in

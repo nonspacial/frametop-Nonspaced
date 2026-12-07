@@ -116,6 +116,14 @@ int main() {
     check("reach is the whole word", V("reach") == Reach && V("reaches") == Unknown && V("reach 1") == Unknown && GroupOf(Reach) == ReadoutGroup);
     check("screens and state are prefixes", V("screens please") == Screens && V("statex") == State);
     check("concealed before conceal", V("concealed 2") == Concealed);
+    // a user's own hide slides the rows (#23): "conceal N slide", "reveal N slide"; without it (a profile,
+    // desktopless) nothing slides
+    c = {};
+    check("conceal 2: no slide", Parse("conceal 2", c) == ConcealReveal && !std::strcmp(c.word, "2") && !c.slide);
+    check("conceal 2 slide", Parse("conceal 2 slide", c) == ConcealReveal && !std::strcmp(c.word, "2") && c.slide);
+    check("reveal all slide", Parse("reveal all slide", c) == ConcealReveal && !std::strcmp(c.word, "all") && c.slide);
+    check("...not the last command's", Parse("reveal 3", c) == ConcealReveal && !c.slide);
+    check("conceal 2 with another word: unknown", V("conceal 2 sideways") == Unknown && V("conceal 2 slide more") == Unknown);
     check("hide, show, toggle are prefixes", V("hidex") == HideShowToggle && V("toggled") == HideShowToggle);
     check("hold needs its two numbers", V("hold 1 2") == Hold && V("hold") == Unknown);
     check("spindistance is no spin; spin needs its space", V("spindistance x") == Unknown && V("spin") == Unknown);

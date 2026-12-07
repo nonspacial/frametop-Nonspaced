@@ -570,6 +570,9 @@ void TellCentre(const std::string &host, int centre, const std::vector<int> &mem
 void CentreLive(int index);
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
 void JudgeDeferred();
+// vrhideslide.cpp: a panel hidden on its own (`conceal N slide`) closes its joined row up toward the centre
+// panel, and shown again (`reveal N slide`) opens it back out (#23, joinslide.h's HideSlide); KDE follows.
+void SlideHidden(int index, bool shown);
 // vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
 // resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
 // true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);

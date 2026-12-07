@@ -480,6 +480,142 @@ static void bothTilted() {
     check("...U2 with it, turned as it was", edgesnap::Holds(a2, a1, joins.at(3), kHead) && std::fabs(TurnDeg(a2, a1, joins.at(3)) - was2) < 0.5);
 }
 
+
+// Hiding a joined panel closes its row up toward the centre panel, and showing it again opens the row back
+// out (#23, as decided on #5 point 9): a hidden panel is a ghost of no width, so the panels past it slide in
+// by its width, rows above them riding along where their row has room, and back out when it's shown.
+static R Close(const std::vector<P> &shown, const std::vector<P> &hidden, const std::map<int, Join> &joins, int id, const P &centre) {
+    double at[3];
+    CentreOf(centre, at);
+    return HideSlide(shown, hidden, joins, id, false, centre.id, at, kHead);
+}
+static R Open(const std::vector<P> &shown, const std::vector<P> &hidden, const std::map<int, Join> &joins, int id, const P &centre) {
+    double at[3];
+    CentreOf(centre, at);
+    return HideSlide(shown, hidden, joins, id, true, centre.id, at, kHead);
+}
+static std::vector<P> Moved(const R &r, std::vector<P> ps) {
+    for (P &p : ps) p = After(r, p);
+    return ps;
+}
+
+static void hideInRow() {
+    const Row w;
+    // A hidden: D slides in onto C's right edge, by A's 1.6 m
+    const R r = Close({w.c, w.d, w.l, w.ll}, {w.a}, w.joins, 2, w.c);
+    const P d2 = After(r, w.d);
+    check("A hidden: D slides in onto C's right edge, corner to corner", r.ok && CornerGap(d2, -0.6, 0, w.c, 0.8, 0) < 1e-3);
+    check("...toward the centre panel", FromCentre(d2.pose, w.c) < FromCentre(w.d.pose, w.c) - 1.0);
+    check("...C, L and LL stay, A isn't moved", !r.poses.count(1) && !r.poses.count(4) && !r.poses.count(5) && !r.poses.count(2));
+    check("...no join changed: D's to A kept, to judge when A's shown", r.changed.empty() && JoinAfter(r, 3) == w.joins.at(3) &&
+                                                                            JoinAfter(r, 2) == w.joins.at(2));
+    // shown again: A back where it was, D back out on its edge
+    const R s = Open({w.c, d2, w.l, w.ll, w.a}, {}, w.joins, 2, w.c);
+    const P a3 = After(s, w.a), d3 = After(s, d2);
+    check("A shown again: back where it was", SamePose(a3.pose, w.a.pose, 1e-3));
+    check("...D slides back out, where it was, joined", SamePose(d3.pose, w.d.pose, 1e-3) && Holding(s, d2, w.a));
+    check("...nothing else moves, no join changed", !s.poses.count(1) && !s.poses.count(4) && !s.poses.count(5) && s.changed.empty());
+
+    // the left side the same: L hidden, LL slides right onto C's left edge
+    const R l = Close({w.c, w.a, w.d, w.ll}, {w.l}, w.joins, 4, w.c);
+    check("L hidden: LL slides in onto C's left edge", CornerGap(After(l, w.ll), 0.5, 0, w.c, -0.8, 0) < 1e-3 && !l.poses.count(2));
+    // the outermost hidden: nothing past it, nothing moves
+    const R e = Close({w.c, w.a, w.l, w.ll}, {w.d}, w.joins, 3, w.c);
+    check("D, the row's end, hidden: nothing moves", e.ok && e.poses.empty() && e.changed.empty());
+}
+
+static void hideCentre() {
+    const Row w;
+    // C hidden: its centre point stays, both sides close in by half its width
+    const R r = Close({w.a, w.d, w.l, w.ll}, {w.c}, w.joins, 1, w.c);
+    const P a2 = After(r, w.a), l2 = After(r, w.l), d2 = After(r, w.d), ll2 = After(r, w.ll);
+    double cl[3], ar[3], lr[3];
+    CentreOf(w.c, cl);
+    edgesnap::At(a2, -0.8, 0, ar), edgesnap::At(l2, 0.6, 0, lr);
+    check("the centre panel hidden: A's left edge's middle at its centre point",
+          std::hypot(ar[0] - cl[0], ar[1] - cl[1], ar[2] - cl[2]) < 1e-3);
+    check("...and L's right edge's middle", std::hypot(lr[0] - cl[0], lr[1] - cl[1], lr[2] - cl[2]) < 1e-3);
+    check("...D and LL ride in with them, joined", Holding(r, w.d, w.a) && Holding(r, w.ll, w.l) &&
+                                                     FromCentre(d2.pose, w.c) < FromCentre(w.d.pose, w.c) - 0.5 &&
+                                                     FromCentre(ll2.pose, w.c) < FromCentre(w.ll.pose, w.c) - 0.4);
+    check("...C isn't moved, no join changed", !r.poses.count(1) && r.changed.empty());
+    const R s = Open(Moved(r, {w.a, w.d, w.l, w.ll, w.c}), {}, w.joins, 1, w.c);
+    check("C shown again: every panel back where it was",
+          SamePose(After(s, a2).pose, w.a.pose, 1e-3) && SamePose(After(s, d2).pose, w.d.pose, 1e-3) &&
+              SamePose(After(s, l2).pose, w.l.pose, 1e-3) && SamePose(After(s, ll2).pose, w.ll.pose, 1e-3) && !s.poses.count(1));
+}
+
+// Panels with a gap between them don't slide: G, right of D but not joined to it, stays when A's hidden.
+static void hideGap() {
+    const Row w;
+    const P g = Facing(9, -125, 2, 0, 1.0, 0.5625);
+    const R r = Close({w.c, w.d, w.l, w.ll, g}, {w.a}, w.joins, 2, w.c);
+    check("a panel not joined, past the hidden one: it stays", r.poses.count(3) && !r.poses.count(9));
+}
+
+// Rows above: U above D rides along as D slides in, where its row has room; V just left of U (touching,
+// not joined) in its way: U stays, its join to D broken. A panel standing on the hidden one stays.
+static void hideRowsAbove() {
+    const Row w;
+    const P u = JoinedTo(Facing(6, -80, 2, 0.8, 1.0, 0.5625), w.d, Rel::Above, Point::Left);
+    std::map<int, Join> joins = w.joins;
+    joins[6] = {3, Rel::Above, Point::Left};
+    const R r = Close({w.c, w.d, w.l, w.ll, u}, {w.a}, joins, 2, w.c);
+    check("the row above D rides along, joined", r.poses.count(6) && Holding(r, u, w.d) && r.stayed.empty());
+    const P v = JoinedTo(Facing(9, -60, 2, 0.8, 1.0, 0.5625), u, Rel::Left, Point::Centre);
+    const R s = Close({w.c, w.d, w.l, w.ll, u, v}, {w.a}, joins, 2, w.c);
+    check("...no room (a panel where it would go): it stays, its join to D broken",
+          !s.poses.count(6) && Has(s.stayed, 6) && !JoinAfter(s, 6).on() && Has(s.changed, 6) && s.poses.count(3));
+
+    // T above A: what it stood on is gone, so it stays, its join kept for when A's back
+    const P t = JoinedTo(Facing(7, -45, 2, 0.8, 1.0, 0.5625), w.a, Rel::Above, Point::Centre);
+    joins = w.joins;
+    joins[7] = {2, Rel::Above, Point::Centre};
+    const R o = Close({w.c, w.d, w.l, w.ll, t}, {w.a}, joins, 2, w.c);
+    check("a panel standing on the hidden one stays, its join kept", !o.poses.count(7) && JoinAfter(o, 7) == joins.at(7));
+    const R b = Open(Moved(o, {w.c, w.d, w.l, w.ll, t, w.a}), {}, joins, 2, w.c);
+    check("...A shown again under it: still joined", !b.poses.count(7) && Holding(b, t, w.a) && b.changed.empty());
+}
+
+// Two hidden in one row, C - A - D - E: A, then D. Each shown again opens its part back out.
+static void hideTwo() {
+    const Row w;
+    const P e = JoinedTo(Facing(10, -110, 2, 0, 1.0, 0.5625), w.d, Rel::Right, Point::Centre);
+    std::map<int, Join> joins = w.joins;
+    joins[10] = {3, Rel::Right, Point::Centre};
+    const R r1 = Close({w.c, w.d, e}, {w.a}, joins, 2, w.c);
+    const P d1 = After(r1, w.d), e1 = After(r1, e);
+    const R r2 = Close({w.c, e1}, {w.a, w.d}, joins, 3, w.c);
+    const P e2 = After(r2, e1);
+    check("A then D hidden: E on C's right edge", CornerGap(e2, -0.5, 0, w.c, 0.8, 0) < 1e-3);
+    const R r3 = Open({w.c, e2, w.a}, {w.d}, joins, 2, w.c);
+    const P e3 = After(r3, e2);
+    check("A shown again (D still hidden): E on A's right edge", !r3.poses.count(2) && CornerGap(e3, -0.5, 0, w.a, 0.8, 0) < 1e-3);
+    const R r4 = Open({w.c, e3, w.a, w.d}, {}, joins, 3, w.c);
+    check("D shown again: D and E back where they were", SamePose(After(r4, w.d).pose, w.d.pose, 1e-3) && SamePose(After(r4, e3).pose, e.pose, 1e-3));
+    (void)d1;
+}
+
+// A tilted row above C (Tilt row, #24): U1 - U2 - U3 tilted 30 degrees on their bottom edge. U2 hidden: U3
+// slides in onto U1's edge, still tilted; shown again, it goes back as it was.
+static void hideTilted() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P u1 = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675), c, Rel::Above, Point::Left);
+    const P u2 = JoinedTo(Facing(3, -35, 2, 0.8, 1.2, 0.675), u1, Rel::Right, Point::Bottom);
+    const P u3 = JoinedTo(Facing(4, -70, 2, 0.8, 1.2, 0.675), u2, Rel::Right, Point::Bottom);
+    const std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Left}}, {3, {2, Rel::Right, Point::Bottom}}, {4, {3, Rel::Right, Point::Bottom}}};
+    const tiltrow::Plan<M> plan = tiltrow::Make(std::vector<P>{c, u1, u2, u3}, joins, 1, 2, kHead);
+    const auto poses = tiltrow::Poses(plan, tiltrow::Toward(tiltrow::Side::Above, 30));
+    const P t1 = With(u1, poses.at(2)), t2 = With(u2, poses.at(3)), t3 = With(u3, poses.at(4));
+    const double was = TurnDeg(t3, t2, joins.at(4));
+    const R r = Close({c, t1, t3}, {t2}, joins, 3, c);
+    const P a3 = After(r, t3);
+    check("a tilted row's panel hidden: the next slides in onto U1's edge", CornerGap(a3, -0.6, -0.3375, t1, 0.6, -0.3375) < 1e-3);
+    check("...still tilted as it was", std::fabs(TurnDeg(a3, t1, Join{2, Rel::Right, Point::Bottom}) - was) < 0.5);
+    const R s = Open({c, t1, a3, t2}, {}, joins, 3, c);
+    check("...shown again: it goes back as it was", SamePose(After(s, a3).pose, t3.pose, 1e-3) && !s.poses.count(3) && s.changed.empty());
+}
+
 int main() {
     growRight();
     pcPrimary();
@@ -498,6 +634,12 @@ int main() {
     millimetres();
     tilted();
     bothTilted();
+    hideInRow();
+    hideCentre();
+    hideGap();
+    hideRowsAbove();
+    hideTwo();
+    hideTilted();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

@@ -56,6 +56,7 @@ struct Cmd {
     double da = 0, db = 0;                // carryturn
     char appId[128] = {};                 // floatapp: the window's app (ft-floatd's desktop file name); `on`: "asked"
     char host[64] = {};                   // centre: the PC (ft-layout's key for it)
+    bool slide = false;                   // conceal, reveal: "slide", a user's own hide or show: joined rows slide (#23)
     const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ");
                                           // centre: the PC's display panels (screen numbers, after the centre's)
 };
@@ -179,7 +180,14 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "gesture %15s %lf", c.hand, &c.w) == 2) return Gesture;
     if (std::strcmp(cmd, "gamepadpill") == 0) return GamepadPill;
     if (std::strncmp(cmd, "concealed", 9) == 0) return Concealed;
-    if (std::sscanf(cmd, "conceal %15s", c.word) == 1 || std::sscanf(cmd, "reveal %15s", c.word) == 1) return ConcealReveal;
+    // "conceal N|all [slide]", "reveal N|all [slide]": slide, the user's own (ft-layout hide, Frametop Settings), so
+    // the joined rows close up or open out (#23); a profile's or desktopless mode's slides nothing
+    if (!std::strncmp(cmd, "conceal ", 8) || !std::strncmp(cmd, "reveal ", 7)) {
+        char extra[16] = {}, more = 0;
+        const int got = std::sscanf(cmd + (cmd[0] == 'c' ? 8 : 7), "%15s %15s %c", c.word, extra, &more);
+        c.slide = got == 2 && !std::strcmp(extra, "slide");
+        if (got == 1 || c.slide) return ConcealReveal;
+    }
     if (!std::strncmp(cmd, "hide", 4) || !std::strncmp(cmd, "show", 4) || !std::strncmp(cmd, "toggle", 6))
         return HideShowToggle;
     if (std::sscanf(cmd, "pause %15s", c.word) == 1) return Pause;
