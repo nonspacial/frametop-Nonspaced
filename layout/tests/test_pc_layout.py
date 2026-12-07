@@ -120,7 +120,8 @@ def panels_for(host, unplaced=()):
 # monitor above centred on the S90D (as kde_layout's own test of this setup has it).
 USERS = {"real_monitors": True, "monitors": {"DP-2": {"x": 0, "y": 1595}, "HDMI-A-1": {"x": 1920, "y": 1271}},
          "virtual": {"frametop-pc-3": {"x": 4992, "y": 1499}, "frametop-pc-4": {"x": 2326, "y": 0}},
-         "off": [], "seq": SEQ}
+         "off": [], "seq": SEQ, "anchor": {"id": "HDMI-A-1", "x": 1920, "y": 1271}}
+DESK_ANCHOR = {"id": "HDMI-A-1", "x": 1920, "y": 0}   # the switch off: the desk frame, on the S90D
 
 
 def unnumbered(body):
@@ -157,7 +158,7 @@ class WhatIsSent(unittest.TestCase):
         it at its centre), touching. Above the S90D at y 0 is above 0: the real monitors stay, so
         KDE moves the whole desktop down if it keeps 0,0."""
         b = self.body(pc(monitors=False))
-        self.assertEqual(b, {"real_monitors": False, "seq": SEQ,
+        self.assertEqual(b, {"real_monitors": False, "seq": SEQ, "anchor": DESK_ANCHOR,
                              "virtual": {"frametop-pc-3": {"x": 1920 + 3072, "y": (1728 - 1271) // 2},
                                          "frametop-pc-4": {"x": 1920 + (3072 - 2259) // 2, "y": -1271}}})
 
@@ -275,7 +276,7 @@ class SolRound1(unittest.TestCase):
         host = pc(monitors=False)
         host["displays"] = host["displays"][:2]   # the Samsung and the S90D, no virtual monitor
         b = ft_pclayout.body_for(host, answer(), panels_for(host), seq=SEQ)
-        self.assertEqual(b, {"real_monitors": False, "virtual": {}, "seq": SEQ})
+        self.assertEqual(b, {"real_monitors": False, "virtual": {}, "seq": SEQ, "anchor": DESK_ANCHOR})
 
     def test_s2_with_the_switch_off_against_the_desk_layout_not_where_vr_left_them(self):
         """The plan let go and the real monitors still where the VR layout put them (the GET's
@@ -338,6 +339,60 @@ class SolRound1(unittest.TestCase):
             ft_pclayout.send(pc(), lambda h: panels_for(h), said.append, busy_then_ok)
         self.assertEqual(len(request.posted), 2)
         self.assertEqual(said, [], "taken the second time")
+
+
+class SolRound2(unittest.TestCase):
+    """Sol's round 2 on #19."""
+
+    def test_frame_every_body_names_its_anchor_and_its_place_in_the_frame(self):
+        """The PC writes each place relative to where the anchor is live, so KDE moving the whole
+        desktop to keep 0,0 never mixes frames: with the switch on the S90D's VR place, off its
+        desk place."""
+        on = ft_pclayout.body_for(pc(), answer(), panels_for(pc()), seq=SEQ)
+        self.assertEqual(on["anchor"], {"id": "HDMI-A-1", **on["monitors"]["HDMI-A-1"]})
+        off = ft_pclayout.body_for(pc(monitors=False), answer(), panels_for(pc()), seq=SEQ)
+        self.assertEqual(off["anchor"], {"id": "HDMI-A-1", "x": 1920, "y": 0})
+
+    def test_s3_a_plan_not_applied_yet_sizes_by_the_plan(self):
+        """A cold connect: the Samsung still in its desk mode (1920 x 1080) while the plan waits for
+        its first stream to make it 1280 x 720: the S90D starts 1280 on, as it will be."""
+        reply = answer()
+        reply["monitors"][0]["wish"] = {"on": True, "mode": {"width": 1280, "height": 720, "refresh_mhz": 60000}, "scale": None}
+        b = ft_pclayout.body_for(pc(), reply, panels_for(pc()), seq=SEQ)
+        self.assertEqual(b["monitors"]["HDMI-A-1"]["x"] - b["monitors"]["DP-2"]["x"], 1280)
+
+    def test_s6_a_row_in_the_way_moves_as_one(self):
+        """Two 600-high virtual monitors above a 3000-wide desk monitor, a second real monitor in
+        the right half of their way: the whole row goes up past it, keeping its places, not one
+        panel at y 0 and the other at -600."""
+        host = {"name": "PC", "address": "192.0.2.7", "monitors": False, "displays": [
+            {"id": "big", "client": "frametop-pc-1", "app": "display:BIG", "size": [3000, 1500]},
+            {"id": "va", "client": "frametop-pc-a", "app": "monitor", "size": [1000, 600]},
+            {"id": "vb", "client": "frametop-pc-b", "app": "monitor", "size": [1000, 600]}]}
+        big = {"width": 3000, "height": 1500, "refresh_mhz": 60000}
+        small = {"width": 1000, "height": 600, "refresh_mhz": 60000}
+        reply = {"backend": "kscreen", "monitors": [
+                     {"id": "BIG", "on": True, "primary": True, "mode": big, "scale": 1.0, "position": {"x": 0, "y": 0}},
+                     {"id": "R2", "on": True, "mode": small, "scale": 1.0, "position": {"x": 1600, "y": -600}}],
+                 "frametop_clients": {"scale_percent": 100, "clients": {}}}
+        span = math.degrees(math.atan(0.5 / 2))
+        panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "va": flat(-span, 1.1, 1.0, 0.6), "vb": flat(span, 1.1, 1.0, 0.6)}
+        b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 500, "y": -1200}, "frametop-pc-b": {"x": 1500, "y": -1200}})
+
+    def test_s5_the_post_outwaits_the_pcs_own_wait(self):
+        """The PC waits up to 10 s for its layout's turn: the POST waits longer, so a busy 503
+        gets back and is retried, not lost to a timeout."""
+        events = []
+        request = FakePC(events)
+        timeouts = []
+
+        def record(address, method, path, body=None, timeout=2.0, port=0, **kw):
+            if method == "POST":
+                timeouts.append(timeout)
+            return request(address, method, path, body, timeout, port)
+        ft_pclayout.send(pc(), lambda h: panels_for(h), [].append, record)
+        self.assertGreater(timeouts[0], 10.0 + 5.0)
 
 
 class WhenItIsSent(unittest.TestCase):
@@ -459,7 +514,7 @@ class WhenItIsSent(unittest.TestCase):
         layout["hosts"][0]["displays"] = layout["hosts"][0]["displays"][:2]
         self.m.save_layout(layout)
         self.m.remote_command(["host", "PC", "monitors=off"])
-        self.assertEqual(self.sent(), [{"real_monitors": False, "virtual": {}}])
+        self.assertEqual(self.sent(), [{"real_monitors": False, "virtual": {}, "anchor": DESK_ANCHOR}])
 
     def test_a_pc_that_doesnt_answer_holds_up_nothing(self):
         ft_hostapi.request = lambda *a, **kw: (0, None)   # no token, or no answer
