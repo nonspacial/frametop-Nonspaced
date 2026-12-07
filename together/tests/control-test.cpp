@@ -298,8 +298,42 @@ static void gate() {
     check("with no gate an act goes as it was said", b.ask("control act 0 move 7 8") == "ok" && a.last(1, proto::kActMove, 7, 8));
 }
 
+// A touch modifier's key (proto::kActTouch) goes as one only to an owner that said it takes it (proto::Takes,
+// before each grant). An owner of an earlier build never says it, and dropped the link of a guest who sent one:
+// to it, the key goes as a plain key (a lone Alt there is a bare tap, as before). Either way its release goes as
+// its press went. And a guest of an earlier build lets the owner's Takes go by.
+static void touchacts() {
+    for (const bool older : {false, true}) {
+        Table t;
+        Hand &a = t.ha, &b = t.hb;
+        if (older) a.control.takes = 0;
+        if (!check("someone is given a panel", t.sit() && b.ask("control ask 0") == "ok" && a.ask("control here") == "ok" && a.ask("control give 0 1") == "ok")) return;
+        const uint8_t as = older ? proto::kActKey : proto::kActTouch;
+        bool ok = b.ask("control act 0 touch 56 1") == "ok" && a.last(1, as, 56, 1) && b.ask("control act 0 touch 56 0") == "ok" && a.last(1, as, 56, 0);
+        bool none5 = true;
+        for (const auto &g : a.got) none5 = none5 && g.second.what != proto::kActTouch;
+        check(older ? "an owner of an earlier build gets a touch's Alt as a key, no act 5, and the link stands"
+                    : "an owner that takes touch acts gets a touch's Alt as one, and the link stands",
+              ok && none5 == older && a.got.size() == 2 && t.a.s->room().person(1) && b.has("\"held\":[{\"panel\":0"));
+        if (!older) continue;
+        // the press went as a key; the owner says now it takes touch acts: the release still goes as a key
+        a.control.takes = proto::kTakesAll;
+        ok = b.ask("control act 0 touch 42 1") == "ok" && a.last(1, proto::kActKey, 42, 1) && a.ask("control give 0 1") == "ok";
+        check("a press that went as a key comes up as one, whatever was said since, and the next is a touch act",
+              ok && b.ask("control act 0 touch 42 0") == "ok" && a.last(1, proto::kActKey, 42, 0) && b.ask("control act 0 touch 29 1") == "ok" &&
+                  a.last(1, proto::kActTouch, 29, 1));
+    }
+    Table t;
+    Hand &a = t.ha, &b = t.hb;
+    b.control.takes = 0;   // (a guest of an earlier build)
+    check("a guest of an earlier build lets the owner's word go by, and keeps its link and grant",
+          t.sit() && b.ask("control ask 0") == "ok" && a.ask("control here") == "ok" && a.ask("control give 0 1") == "ok" && t.a.s->room().person(1) &&
+              b.has("\"held\":[{\"panel\":0") && b.ask("control act 0 key 30 1") == "ok" && a.last(1, proto::kActKey, 30, 1));
+}
+
 int main() {
     granting();
+    touchacts();
     pcs();
     rates();
     rules();

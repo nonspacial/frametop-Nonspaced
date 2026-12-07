@@ -8,6 +8,12 @@
 //                                                   isn't: refused, or taken back
 //   14 Act         u8 panel, u8 what, i32 a, i32 b  someone with a grant, to the panel's owner:
 //                                                   their input on it
+//   18 Takes       u32 bits                         the panel's owner, before each Grant: the acts
+//                                                   its Frame takes beyond the first four (kTakes*).
+//                                                   A Frame of an earlier build never says it, and
+//                                                   lets it go by unread; one that reads an Act it
+//                                                   can't drops the link, so nothing newer is sent
+//                                                   to an owner that hasn't said it takes it
 //
 // What an Act is:
 //
@@ -19,7 +25,9 @@
 //   kActTouch   a touch modifier's key a (Left Shift, Left Ctrl or Left Alt: a thumb resting on the right
 //               controller's A, B or X, screens/touchmods.h) went down or up. Its owner's side gives a lone
 //               Alt's release an F24 first (screens/peerinput.h), so the app doesn't open its menu bar: the
-//               guard isn't a key someone else may type
+//               guard isn't a key someone else may type. Sent only to an owner whose Takes has
+//               kTakesTouch; to another, the same key goes as a kActKey (no guard there: a lone Alt is
+//               a bare tap, as before)
 //
 // kActLetGo never crosses a link. It is what the owner's own ft-together tells the program that
 // gives the input to the desktop: whatever anyone held down is let go.
@@ -34,6 +42,12 @@ namespace proto {
 
 constexpr uint8_t kActLetGo = 0, kActMove = 1, kActButton = 2, kActScroll = 3, kActKey = 4, kActTouch = 5;
 constexpr int32_t kTouchKeys[] = {42, 29, 56};   // a touch modifier's keys: Left Shift, Left Ctrl, Left Alt
+constexpr uint32_t kTakesTouch = 1;              // Takes: the owner takes kActTouch
+constexpr uint32_t kTakesAll = kTakesTouch;      // what this build takes
+
+struct Takes {
+    uint32_t bits = 0;
+};
 constexpr int32_t kActFar = 65535;
 constexpr int32_t kLeft = 1, kRight = 2, kMiddle = 3;
 constexpr int32_t kMostScroll = 2400;   // twenty notches in one go
@@ -80,6 +94,19 @@ inline std::vector<uint8_t> Pack(const Act &m) {
     wire::Out out;
     out.b = Body(m);
     return Framed(kAct, out);
+}
+
+inline std::vector<uint8_t> Pack(const Takes &m) {
+    wire::Out out;
+    out.U32(m.bits);
+    return Framed(kTakes, out);
+}
+
+// A later build's may say more after its bits: what this one doesn't know is nothing to it.
+inline bool Read(const std::vector<uint8_t> &body, Takes &m) {
+    wire::In in(body.data(), body.size());
+    m.bits = in.U32();
+    return in.ok;
 }
 
 inline bool Read(const std::vector<uint8_t> &body, AskControl &m) {

@@ -70,6 +70,11 @@ public:
     bool Granted(int number, int person, double now);
     bool Holds(uint8_t panel, double now) const;
 
+    // The acts beyond the first four this Frame takes, said to whoever it gives a panel (proto::Takes). A
+    // test plays a Frame of an earlier build with 0: it says nothing, and an act it doesn't take drops the
+    // link, as that build's reader did.
+    uint32_t takes = proto::kTakesAll;
+
     // {"there":B,"left":S,"asks":[{"number":N,"person":P}],"given":[...],"holder":P,
     //  "held":[{"panel":ID,"left":S}],"asked":[ID],"passed":N,"dropped":N}
     std::string State(double now) const;
@@ -103,6 +108,8 @@ private:
     std::map<uint8_t, double> asked_;   // ...and the ones they asked for, and when
     std::map<int, Mine> mine_;          // what the wearer's own programs may still send, by the person it goes to
     std::string who_[proto::kPeople];   // who was in each place when its asks and grants were made
+    uint32_t theirs_[proto::kPeople] = {};   // what each place's Frame said it takes (proto::Takes; 0: unsaid)
+    std::map<std::pair<uint8_t, int32_t>, uint8_t> touchAs_;   // a touch's key down on a panel, and the act it went as
     double told_ = -1e9;
     size_t passed_ = 0, dropped_ = 0;
 };
