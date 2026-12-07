@@ -317,6 +317,27 @@ bool Holds(const Panel<M> &a, const Panel<M> &n, const Join &j, double touch = k
     return gap >= 0 && gap <= touch && off[IndexOf(j.point)] <= touch;
 }
 
+// The radius a curved panel is fitted to as a move ends (vr.cpp's FitCurve, which uses this): its
+// distance from the head (`distance`, at least 0.5 m), bending no farther round than `capArc` radians
+// over its `width` (CapCurve); within a centimetre of `curve`, `curve`. Flat (0) or set by hand: as it is.
+inline double FittedCurve(double curve, bool setByHand, double distance, double width, double capArc) {
+    if (curve <= 0 || setByHand) return curve;
+    double r = std::max(0.5, distance);
+    if (capArc > 0 && width / r > capArc) r = width / capArc;
+    return std::fabs(r - curve) < 0.01 ? curve : r;
+}
+
+// The moved panel as it will be once dropped: curved at `fitted` (FittedCurve at its drop pose), and,
+// snapped by `j` to `n`, placed on it again with that curve (the fit moves a curved panel's corners). The
+// drop (vredgesnap.cpp's SnapDropped) and its preview (the KDE glow's question: which joins to it hold)
+// both judge this one, so they agree (Sol, #20).
+template <class M>
+Panel<M> Dropped(Panel<M> moved, const Panel<M> *n, const Join &j, const double head[3], double fitted) {
+    moved.curve = fitted;
+    if (n && j.on() && j.to == n->id) moved.pose = Place(moved, *n, j, head);
+    return moved;
+}
+
 // A snap: the join, and the pose the moved panel takes.
 template <class M>
 struct Snap {

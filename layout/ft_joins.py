@@ -19,6 +19,8 @@ KDE's snap point between two joined screens is the one they're snapped at in VR.
 `count` is the desktop's screens (ft_layout.screen_count): the panels 1 to count are desktop
 screens, the others remote displays.
 """
+import math
+
 import ft_layout as L
 
 RELS = ("left", "right", "above", "below")
@@ -186,16 +188,16 @@ def kde_joins(layout, now, count):
 
 
 def parse_spot(args):
-    """(n, pose [12], join (to, rel, point) or None, broken [m...], gen or None) from
-    `N POSE(12) [TO REL POINT] [broken M...] [gen G]`, or RuntimeError."""
-    usage = "usage: ft-layout kde-spot N POSE(12 numbers) [TO REL POINT] [broken M...] [gen G]"
+    """(n, pose [12], join (to, rel, point) or None, broken [m...], gen or None, curve or None) from
+    `N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]`, or RuntimeError."""
+    usage = "usage: ft-layout kde-spot N POSE(12 numbers) [TO REL POINT] [broken M...] [curve R] [gen G]"
     if len(args) < 13 or not args[0].isdigit():
         raise RuntimeError(usage)
     try:
         pose = [float(v) for v in args[1:13]]
     except ValueError:
         raise RuntimeError(usage) from None
-    rest, join, broken, gen = args[13:], None, [], None
+    rest, join, broken, gen, curve = args[13:], None, [], None, None
     if rest and rest[0].isdigit():
         if len(rest) < 3 or rest[1] not in RELS or rest[2] not in POINTS[rest[1]]:
             raise RuntimeError(usage)
@@ -206,16 +208,24 @@ def parse_spot(args):
             while rest and rest[0].isdigit():
                 broken.append(int(rest[0]))
                 rest = rest[1:]
-            if rest and rest[0] not in ("gen", "broken"):
+            if rest and rest[0] not in ("gen", "broken", "curve"):
                 raise RuntimeError(usage)
         elif word == "gen" and rest and rest[0].isdigit():
             gen, rest = int(rest[0]), rest[1:]
+        elif word == "curve" and rest:
+            try:
+                curve = float(rest[0])
+            except ValueError:
+                raise RuntimeError(usage) from None
+            if not (curve >= 0 and math.isfinite(curve)):
+                raise RuntimeError(usage)
+            rest = rest[1:]
         else:
             raise RuntimeError(usage)
-    return int(args[0]), pose, join, broken, gen
+    return int(args[0]), pose, join, broken, gen, curve
 
 
-def kde_spot(sock, layout, n, pose, join, count, broken=(), gen=None):
+def kde_spot(sock, layout, n, pose, join, count, broken=(), gen=None, curve=None):
     """Where the KDE layout rule puts desktop screen n (1-based) dropped at `pose` (a 3x4's rows),
     joined by `join` or not, with the others where they are: `kdespot N TO above|below POINT` (the
     snap point on the screen its row stands on, or hangs from: kde_layout.row_spot), or `kdespot N
@@ -223,8 +233,8 @@ def kde_spot(sock, layout, n, pose, join, count, broken=(), gen=None):
     one screen snaps as one, as KDE will (Sol, #20). `broken`: the screens whose joins to n won't
     hold where it would drop (ft-screens' edgesnap::Holds, as the drop breaks them): left out, as
     they will be. `gen`: the question's, said back (`... gen G`) so ft-screens takes only the answer
-    to its latest."""
-    import math
+    to its latest. `curve`: its radius as it drops (FitCurve's there; `pose` is where it drops with it),
+    in place of the one it has now (Sol, #20 round 3)."""
     import kde_layout
     sizes = []
     for i in range(count):
@@ -239,6 +249,8 @@ def kde_spot(sock, layout, n, pose, join, count, broken=(), gen=None):
     if g is not None and 1 <= n <= count:
         g.update(center=(pose[3], pose[7], pose[11]), x=(pose[0], pose[4], pose[8]), y=(pose[1], pose[5], pose[9]),
                  z=(pose[2], pose[6], pose[10]), hand="none")
+        if curve is not None:
+            g["curve"] = curve
         got = L.kde_arranged(sizes, layout, (n - 1, g, join, broken), sock)
         spot = kde_layout.row_spot(got["snaps"], n - 1) if got else None
         if spot:
@@ -253,6 +265,6 @@ def kde_spot(sock, layout, n, pose, join, count, broken=(), gen=None):
 
 
 def kde_spot_command(args):
-    n, pose, join, broken, gen = parse_spot(args)
+    n, pose, join, broken, gen, curve = parse_spot(args)
     layout = L.load_layout()
-    kde_spot(L.screens_socket(), layout, n, pose, join, L.screen_count(layout), broken, gen)
+    kde_spot(L.screens_socket(), layout, n, pose, join, L.screen_count(layout), broken, gen, curve)

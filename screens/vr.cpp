@@ -1212,10 +1212,15 @@ void AttachDashWaits() {
 // and a screen curved up close, then thrown 3 m out at full width, wrapped round).
 double g_curveMaxArc = 100 * M_PI / 180;
 double g_wideCurveMaxArc = 150 * M_PI / 180;   // an ultrawide's (grabthat::kWideAspect): SCREEN_SPIN_MAX_WIDE_DEG, so it fits round you
+// How far round (radians) an automatic curve may bend it: CapCurve's arc.
+double CurveCapArc(const Screen &s) {
+    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
+    return pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+}
+
 void CapCurve(Screen &s) {
     if (s.curveSet > 0) return;   // (a radius set by hand is the user's, however far round it bends)
-    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
-    const double cap = pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+    const double cap = CurveCapArc(s);
     if (s.curve > 0 && s.metres / s.curve > cap) s.curve = s.metres / cap;
 }
 
@@ -1272,13 +1277,19 @@ void ToggleCurve(Screen &s) {
 // After a curved screen moved (a drag or a carry ended, grab that or a throw put it somewhere): its
 // radius becomes its distance from the head again, so it stays curved round you wherever it went. One
 // with a radius set by hand keeps it.
+// The radius FitCurve gives it at pose p, the head at `head` (edgesnap::FittedCurve: the edge snap's
+// preview judges the panel as it drops with it, vredgesnap.cpp).
+double FittedCurveAt(const Screen &s, const Mat &p, const Mat &head) {
+    const double d = std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3]);
+    return edgesnap::FittedCurve(s.curve, s.curveSet > 0, d, s.metres, CurveCapArc(s));
+}
+
 void FitCurve(Screen &s) {
     Mat head, p;
     if (s.curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return;
-    const double was = s.curve;
-    s.curve = std::max(0.5, double(std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3])));
-    CapCurve(s);
-    if (std::fabs(s.curve - was) < 0.01) return void(s.curve = was);
+    const double fitted = FittedCurveAt(s, p, head);
+    if (fitted == s.curve) return;
+    s.curve = fitted;
     ApplyCurve(s);
     PlaceChrome(s);
 }
@@ -2514,8 +2525,12 @@ void UpdateToggleCarry(Screen &s) {
     // snapped to a neighbour's edge, but not while Alt turns it about its centre (the carry's ray, plane and
     // turn stay the hand's: vredgesnap.cpp)
     const Mat raw = p;   // (the wrist's aim goes by it, not the snap)
-    if (mode != 2) SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
-    else s.snapNow = s.kdeSpot = {};
+    if (mode != 2) {
+        SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
+    } else {   // Alt turns it: no snap, no KDE glow, and a question waiting is forgotten, so letting Alt go asks
+        s.snapNow = s.kdeSpot = {};   // again wherever it is (Sol, #20 round 3)
+        KdeSpotForget();
+    }
     SetAbsolute(s, p);
     Mat d;
     if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, raw);

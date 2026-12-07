@@ -277,14 +277,27 @@ class KdeSpot(unittest.TestCase):
         a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(90.0, 0.0, 0.8, 0.45, hand="left")
         self.assertEqual(self.spot([a, b, c], 2, b, gen=7), "kdespot 2 1 above centre gen 7")
 
+    def test_judged_with_the_curve_it_drops_with(self):
+        """(Sol, #20 round 3) ft-screens sends the radius FitCurve will give the dragged screen where it
+        drops (`curve R`): the rule places it by its corners at that radius, not the one it has now."""
+        a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(90.0, 0.0, 0.8, 0.45, hand="left")
+        screens = PanelsScreens([a, b, c])
+        seen = []
+        real = self.m.kde_arranged
+        self.m.kde_arranged = lambda sizes, layout, moved, sock: seen.append(moved[1]["curve"]) or real(sizes, layout, moved, sock)
+        ft_joins.kde_spot(screens, self.layout, 2, pose_of(b), None, 3, curve=2.25)
+        ft_joins.kde_spot(screens, self.layout, 2, pose_of(b), None, 3)
+        self.assertEqual(seen, [2.25, 0.0])   # (none sent: the one it has)
+
     def test_parse(self):
-        self.assertEqual(ft_joins.parse_spot(["2"] + ["0"] * 12), (2, [0.0] * 12, None, [], None))
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["0"] * 12), (2, [0.0] * 12, None, [], None, None))
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["0"] * 12 + ["broken", "1", "curve", "2.5", "gen", "4"])[3:], ([1], 4, 2.5))
         self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["1", "above", "left"])[2], (1, "above", "left"))
         self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["1", "above", "left", "broken", "3", "4", "gen", "9"])[2:],
-                         ((1, "above", "left"), [3, 4], 9))
-        self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["gen", "9", "broken", "1"])[2:], (None, [1], 9))
+                         ((1, "above", "left"), [3, 4], 9, None))
+        self.assertEqual(ft_joins.parse_spot(["2"] + ["1"] * 12 + ["gen", "9", "broken", "1"])[2:], (None, [1], 9, None))
         for bad in (["2"], ["x"] + ["0"] * 12, ["2"] + ["0"] * 11 + ["y"], ["2"] + ["0"] * 12 + ["1", "above", "top"],
-                    ["2"] + ["0"] * 12 + ["gen"], ["2"] + ["0"] * 12 + ["gen", "x"], ["2"] + ["0"] * 12 + ["broken", "x"],
+                    ["2"] + ["0"] * 12 + ["gen"], ["2"] + ["0"] * 12 + ["gen", "x"], ["2"] + ["0"] * 12 + ["broken", "x"], ["2"] + ["0"] * 12 + ["curve", "wide"], ["2"] + ["0"] * 12 + ["curve", "-1"],
                     ["2"] + ["0"] * 12 + ["what"]):
             with self.assertRaises(RuntimeError, msg=bad):
                 ft_joins.parse_spot(bad)

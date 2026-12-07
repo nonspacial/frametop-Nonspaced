@@ -329,6 +329,7 @@ void SetAbsolute(Screen &s, const Mat &pose, uint64_t universe = 0);
 void ApplyCurve(const Screen &s);
 void CapCurve(Screen &s);
 void FitCurve(Screen &s);
+double FittedCurveAt(const Screen &s, const Mat &p, const Mat &head);   // the radius FitCurve gives it at pose p
 void SetCurveRadius(Screen &s, double radius);        // a radius set by hand, 0 = automatic (`curveset`)
 double CurveFor(const Screen &s, double automatic);   // the radius a curve of `automatic` gets: the one set by hand, if any
 void KeepCorner(Screen &s, double oldW, double oldH);

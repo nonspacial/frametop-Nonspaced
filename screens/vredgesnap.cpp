@@ -53,6 +53,17 @@ bool HeadAt(double out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
     return true;
 }
+// Panel `index` as it will be once dropped at p, snapped by `snapped` or not: curved at `fitted` (FitCurve's
+// radius there; the drop's own, once fitted) and put back on its snap (edgesnap::Dropped). The drop keeps
+// this, and its preview judges the joins to it on this, so they agree (Sol, #20 round 3).
+SnapPanel DropPanel(const Screen &s, int index, const Mat &p, const edgesnap::Join &snapped, double fitted, const double head[3]) {
+    const auto to = g_screens.find(snapped.to);
+    Mat q;
+    SnapPanel n;
+    const bool on = snapped.on() && to != g_screens.end() && Snappable(snapped.to, to->second, &q);
+    if (on) n = PanelOf(snapped.to, to->second, q);
+    return edgesnap::Dropped(PanelOf(index, s, p), on ? &n : nullptr, snapped, head, fitted);
+}
 // A panel the layout file has an entry for: a desktop screen or a whole remote display (not a PC window's).
 bool InLayout(const Screen &s) { return s.Desktop() || (s.remote && !IsWindowPanel(s)); }
 void Log(int index, const char *what, const edgesnap::Join &j) {
@@ -100,28 +111,34 @@ struct KdeAsk {
 int g_kdeGen = 0;
 constexpr int64_t kKdeAskMs = 1500;   // no answer by then: asked again
 
-void AskKdeSpot(int index, const Mat &p, const edgesnap::Join &j) {
+void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap::Join &j) {
     KdeAsk &a = g_kdeAsk;
     const int64_t now = NowMs();
     if (a.sentMs >= 0 && now - a.sentMs < kKdeAskMs) return;
+    const Mat &p = snappedAt;
     const double moved = std::hypot(p.m[0][3] - a.pose.m[0][3], p.m[1][3] - a.pose.m[1][3], p.m[2][3] - a.pose.m[2][3]);
     if (a.sentMs < 0 && a.panel == index && a.join == j && moved < 0.01) return;   // (answered for this)
+    Mat head;
+    double eye[3];
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !HeadAt(eye)) return;
+    const SnapPanel drop = DropPanel(s, index, p, j, FittedCurveAt(s, p, head), eye);   // (where and how it drops)
     char num[24];
     std::vector<std::string> args = {"kde-spot", std::to_string(index + 1)};
     for (int r = 0; r < 3; ++r)
-        for (int c = 0; c < 4; ++c) std::snprintf(num, sizeof num, "%.5f", p.m[r][c]), args.push_back(num);
+        for (int c = 0; c < 4; ++c) std::snprintf(num, sizeof num, "%.5f", drop.pose.m[r][c]), args.push_back(num);
     if (j.on()) args.insert(args.end(), {std::to_string(j.to + 1), edgesnap::Name(j.rel), edgesnap::Name(j.point)});
-    // the joins to it that won't hold where it would drop, as the drop judges them (SnapDropped): broken
-    // there, so the rule's answer is KDE's after the drop (Sol, #20 round 2)
-    const auto self = g_screens.find(index);
+    // the joins to it that won't hold where it would drop, judged on it as the drop leaves it (its curve
+    // fitted there, back on its snap: DropPanel), as the drop does (SnapDropped): broken there, so the
+    // rule's answer is KDE's after the drop (Sol, #20 rounds 2 and 3)
     std::vector<std::string> broken;
     for (auto &[i, o] : g_screens) {
         Mat q;
-        if (i == index || o.join.to != index || !o.join.on() || self == g_screens.end()) continue;
-        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), PanelOf(index, self->second, p), o.join))
-            broken.push_back(std::to_string(i + 1));
+        if (i == index || o.join.to != index || !o.join.on()) continue;
+        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join)) broken.push_back(std::to_string(i + 1));
     }
     if (!broken.empty()) args.push_back("broken"), args.insert(args.end(), broken.begin(), broken.end());
+    std::snprintf(num, sizeof num, "%.4f", drop.curve);
+    args.insert(args.end(), {"curve", num});
     args.insert(args.end(), {"gen", std::to_string(++g_kdeGen)});
     RunLayout(args);
     a.panel = index, a.sentMs = now, a.pose = p, a.join = j, a.gen = g_kdeGen;
@@ -141,7 +158,7 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
         }
         // the desktop screen under a desktop screen: where the KDE layout puts it, asked (its answer stays
         // till the next)
-        if (s.Desktop()) AskKdeSpot(index, *p, s.snapNow);
+        if (s.Desktop()) AskKdeSpot(s, index, *p, s.snapNow);
         else s.kdeSpot = {};
     } else {
         s.kdeSpot = {};
@@ -176,7 +193,8 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     if (snapped.on() && to != g_screens.end() && Snappable(snapped.to, to->second, &q) && ScreenPose(s, &p) && HeadAt(head)) {
         s.join = snapped;
         // on it again: the drop fitted its curve to the head's distance (FitCurve), which moves its corners
-        const Mat at = edgesnap::Place(PanelOf(index, s, p), PanelOf(snapped.to, to->second, q), snapped, head);
+        // (DropPanel, as the preview judged it)
+        const Mat at = DropPanel(s, index, p, snapped, s.curve, head).pose;
         SetAbsolute(s, at);
         PlaceChrome(s);
         Log(index, "let go, joined", s.join);

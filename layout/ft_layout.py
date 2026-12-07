@@ -172,12 +172,13 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      (ft-screens) panel N was let go joined to panel TO (edge
                                      snapping): REL left|right|above|below of it, at its snap point
                                      POINT; or N isn't joined any more. Kept in N's entry (ft_joins)
-  ft-layout kde-spot N POSE(12) [TO REL POINT] [broken M...] [gen G]
+  ft-layout kde-spot N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]
                                      (ft-screens) desktop screen N dragged to POSE (a 3x4's rows),
                                      snapped there or not: where the KDE layout rule would put it, told
                                      back as `kdespot N TO above|below POINT` or `kdespot N none` (its
                                      glow on the screen under it; ft_joins), with `gen G` if asked;
-                                     broken: screens whose joins to N won't hold there, left out
+                                     broken: screens whose joins to N won't hold there, left out;
+                                     curve: its radius as it drops there (FitCurve's)
   ft-layout curve-radius N RADIUS    (ft-screens) panel N's bar menu set its curve radius (metres,
                                      0: automatic): kept for that screen or remote display
                                      (ft_curveradius)

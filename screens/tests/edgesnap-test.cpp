@@ -230,6 +230,37 @@ static void holds() {
     check("...placed again: corner to corner", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) < 1e-3 && Holds(curvedNow, n, s.join));
 }
 
+// (Sol, #20 round 3) A panel curved automatically is fitted to the head's distance as it drops (vr.cpp's
+// FitCurve: FittedCurve), which moves its corners, then put back on its snap: the preview judges the
+// joins to it on that panel (Dropped), as the drop does, not on the panel before the fit.
+static void dropped() {
+    const double cap = 100 * M_PI / 180;
+    check("fitted: the head's distance", near(FittedCurve(3.0, false, 2.0, 1.6, cap), 2.0));
+    check("...at least 0.5 m", near(FittedCurve(3.0, false, 0.3, 0.4, cap), 0.5));
+    check("...bending no farther than the cap", near(FittedCurve(3.0, false, 0.6, 1.6, cap), 1.6 / cap));
+    check("...within a centimetre: as it was", near(FittedCurve(2.005, false, 2.0, 1.6, cap), 2.005));
+    check("flat, or set by hand: as it is", FittedCurve(0, false, 2.0, 1.6, cap) == 0 && FittedCurve(3.0, true, 2.0, 1.6, cap) == 3.0);
+    // B, curved at 3 m from an earlier drop, dropped 2 m out; A was joined above it at its left where
+    // B will be once fitted to 2 m. Judged on B before the fit, the join looks broken (B's top corners
+    // 5 cm off); on B as it drops, it holds
+    P b = Facing(2, 0, 2, 0, 1.6, 0.9, 3.0);
+    P fitted = b;
+    fitted.curve = 2.0;
+    const P a0 = Facing(1, 0, 2, 0.9, 1.0, 0.5625);
+    const Join j{2, Rel::Above, Point::Left};
+    const P a = With(a0, Place(a0, fitted, j, kHead));
+    check("before the fit: A's join to it looks broken", !Holds(a, b, j));
+    const P drop = Dropped<M>(b, nullptr, Join{}, kHead, FittedCurve(b.curve, false, 2.0, b.width, cap));
+    check("as it drops: fitted, and A's join holds", near(drop.curve, 2.0) && Holds(a, drop, j));
+    // snapped as it drops: put back on its neighbour with the fitted curve, corner to corner
+    const P n = Facing(3, 0, 2, -0.9, 1.6, 0.9);
+    const Join below{3, Rel::Above, Point::Centre};
+    const P on = With(b, Place(b, n, below, kHead));   // (snapped with its curve before the fit)
+    const P dn = Dropped(on, &n, below, kHead, 2.0);
+    check("snapped, as it drops: on its neighbour again with the fitted curve", near(dn.curve, 2.0) && Holds(dn, n, below) &&
+                                                                                 CornerGap(dn, -0.8, -0.45, n, -0.8, 0.45) < 0.03);
+}
+
 static void moves() {
     check("the laser's drag snaps", Snaps(Move::LaserDrag));
     check("a hand's pinch snaps", Snaps(Move::HandPinch));
@@ -274,6 +305,7 @@ int main() {
     stacked();
     curved();
     holds();
+    dropped();
     moves();
     names();
     bars();
