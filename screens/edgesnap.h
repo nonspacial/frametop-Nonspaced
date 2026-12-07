@@ -77,8 +77,11 @@ inline bool Parse(const char *s, Point *out) {
 // The ways a panel is moved, and which of them snap (decision 3 on #6): the hand's own moves. A two-hand
 // turn and Move All Windows don't (they turn the panel about itself, or carry the whole set), nor does
 // what places panels without a hand (a reset, the lazy susan's spin, a profile, a preset, a command).
-enum class Move { LaserDrag, HandPinch, Mouse3D, MetaCarry, TwoHandTurn, MoveAll, Reset, Spin, Profile, Preset, Command };
+enum class Move { LaserDrag, HandPinch, Mouse3D, MetaCarry, TwoHandTurn, TwoHandStretch, MoveAll, Reset, Spin, Profile, Preset, Command };
 inline bool Snaps(Move m) { return m == Move::LaserDrag || m == Move::HandPinch || m == Move::Mouse3D || m == Move::MetaCarry; }
+// Hand input's carry of a panel (handinput::Carry): one hand's move is a pinch; both hands on it are a
+// stretch, which turns it too, and doesn't snap.
+inline Move HandCarry(bool bothHands) { return bothHands ? Move::TwoHandStretch : Move::HandPinch; }
 
 // One panel joined to another: it sits `rel` of panel `to` at `to`'s snap point `point`. Each panel has
 // at most one (the one it was let go snapped to); a row of joined panels is a chain of them.
@@ -187,14 +190,14 @@ void EdgeAxis(const Panel<M> &n, Rel rel, double out[3]) {
     for (int i = 0; i < 3; ++i) out[i] /= k;
 }
 
-// The moved panel snapped: its point `e` (its own frame) at `anchor`, its edge along `axis` (its up,
+// The moved panel snapped: its point `e` (its own frame) at the neighbour's snap point `snapAt`, its edge along `axis` (its up,
 // side by side; its right, stacked), turned about that line to face the head from its centre, as far as
 // a turn about it can. With the edge's line fixed, facing the head is (head - centre) square to the
 // moved panel's axis across the edge, which has one answer on its own side of the line.
 template <class M>
-M Hinged(const double anchor[3], const double axis[3], bool stacked, const double e[3], const double head[3], const double fallback[3]) {
+M Hinged(const double snapAt[3], const double axis[3], bool stacked, const double e[3], const double head[3], const double fallback[3]) {
     double h[3];
-    for (int i = 0; i < 3; ++i) h[i] = head[i] - anchor[i];
+    for (int i = 0; i < 3; ++i) h[i] = head[i] - snapAt[i];
     const double along = posemath::Dot3(h, axis);
     for (int i = 0; i < 3; ++i) h[i] -= along * axis[i];
     double m = Len(h);
@@ -224,7 +227,7 @@ M Hinged(const double anchor[3], const double axis[3], bool stacked, const doubl
     M out{};
     for (int i = 0; i < 3; ++i) {
         out.m[i][0] = float(x[i]), out.m[i][1] = float(y[i]), out.m[i][2] = float(z[i]);
-        out.m[i][3] = float(anchor[i] - (e[0] * x[i] + e[1] * y[i] + e[2] * z[i]));
+        out.m[i][3] = float(snapAt[i] - (e[0] * x[i] + e[1] * y[i] + e[2] * z[i]));
     }
     return out;
 }
@@ -287,12 +290,12 @@ double Gap(const Panel<M> &moved, const Panel<M> &n, Rel rel, Point *point) {
 // changed (a later ticket's slides; the curve fitted on a drop) is this too.
 template <class M>
 M Place(const Panel<M> &moved, const Panel<M> &n, const Join &j, const double head[3]) {
-    double anchor[3], axis[3], e[3], front[3];
-    NeighbourPoint(n, j.rel, j.point, anchor);
+    double snapAt[3], axis[3], e[3], front[3];
+    NeighbourPoint(n, j.rel, j.point, snapAt);
     EdgeAxis(n, j.rel, axis);
     MovedPoint(moved, j.rel, j.point, e);
     posemath::Column(n.pose, 2, front);
-    return Hinged<M>(anchor, axis, Stacked(j.rel), e, head, front);
+    return Hinged<M>(snapAt, axis, Stacked(j.rel), e, head, front);
 }
 
 // Whether a's join `j` to n still holds where they are: its edge within `touch` of n's, its snap point
@@ -368,7 +371,7 @@ inline Rel Opposite(Rel r) {
     return r == Rel::Left ? Rel::Right : r == Rel::Right ? Rel::Left : r == Rel::Above ? Rel::Below : r == Rel::Below ? Rel::Above : Rel::None;
 }
 // Both bars of a snap: [0] on the moved panel, [1] on the neighbour, each at the snap point on the edge
-// they share. (The snap points are alignments, so the moved panel's is the same one: its top corner at
+// they share. (The moved panel's bar is at the same snap point as the neighbour's: its top corner meets
 // the neighbour's top corner, and so on.)
 inline void Bars(const Join &j, double movedW, double movedH, double toW, double toH, double inset, Bar out[2]) {
     out[0] = EdgeBar(Opposite(j.rel), j.point, movedW, movedH, inset);
@@ -430,26 +433,46 @@ inline double OverlapX(const Wall &a, const Wall &b) { return std::min(a.r, b.r)
 inline bool Counts(const Wall &a, const Wall &b) { return OverlapX(a, b) >= kDeadZone * std::min(a.r - a.l, b.r - b.l); }
 
 // The snap point the KDE layout rule takes for the moved panel above or below the others of its KDE layout
-// (`layout`: the shown panels of the same desktop, not it), centred on the panel `centre`: the panel it
+// (`layout`: the shown panels of the same desktop, not it), centred on the panel `centre` (shown, in
+// `layout`, or hidden: then the shown one nearest its centre point is, kde_layout.py's arrange): the panel it
 // goes on (`to`), above or below it (`rel`), at its left edge, centre or right edge (kde_layout.py's
 // target and over_snap; `given`, the moved panel's edge snap, is taken when it's on that panel). False
 // for a panel in the centre row (it goes beside, at the edge snap's point) or with nothing to go on.
 // This is the rule for one panel: where several rows claim the same place (kde_layout.py's CLAIMS), the
 // layout may still move it.
 template <class M>
-bool KdeSpot(const Panel<M> &moved, const std::vector<Panel<M>> &layout, int centre, const double eye[3], const Join &given, Join *out) {
-    const Panel<M> *c = nullptr;
-    for (const Panel<M> &p : layout)
-        if (p.id == centre) c = &p;
-    if (!c || moved.id == centre) return false;
-    const double cc[3] = {c->pose.m[0][3] - eye[0], c->pose.m[1][3] - eye[1], c->pose.m[2][3] - eye[2]};
-    const double origin = YawDeg(cc);
+bool KdeSpot(const Panel<M> &moved, const std::vector<Panel<M>> &layout, const Panel<M> &centrePanel, const double eye[3], const Join &given,
+             Join *out) {
+    const double cc[3] = {centrePanel.pose.m[0][3] - eye[0], centrePanel.pose.m[1][3] - eye[1], centrePanel.pose.m[2][3] - eye[2]};
+    const double origin = YawDeg(cc);   // (the centre panel's, hidden or not)
     struct Item { int id; Wall w; };
     std::vector<Item> all;
     for (const Panel<M> &p : layout)
-        if (p.id != moved.id) all.push_back({p.id, WallOf(p, eye, origin)});
+        if (p.id != moved.id && p.id != centrePanel.id) all.push_back({p.id, WallOf(p, eye, origin)});
     const Item me{moved.id, WallOf(moved, eye, origin)};
     all.push_back(me);
+    bool shown = moved.id == centrePanel.id;
+    for (const Panel<M> &p : layout) shown |= p.id == centrePanel.id;
+    if (shown && moved.id != centrePanel.id) all.push_back({centrePanel.id, WallOf(centrePanel, eye, origin)});
+    // the centre: the centre panel, or with it hidden the shown one nearest its centre point (in its row, if any)
+    int centre = centrePanel.id;
+    if (!shown) {
+        const Wall cw = WallOf(centrePanel, eye, origin);
+        bool anyInRow = false;
+        for (const Item &q : all) anyInRow |= SameRow(q.w, cw);
+        const Item *best = nullptr;
+        for (const Item &q : all) {
+            if (anyInRow && !SameRow(q.w, cw)) continue;
+            const double k[3] = {std::fabs(q.w.midX() - cw.midX()), std::fabs(q.w.midY() - cw.midY()), double(q.id)};
+            if (!best || k[0] < std::fabs(best->w.midX() - cw.midX()) ||
+                (k[0] == std::fabs(best->w.midX() - cw.midX()) &&
+                 (k[1] < std::fabs(best->w.midY() - cw.midY()) || (k[1] == std::fabs(best->w.midY() - cw.midY()) && q.id < best->id))))
+                best = &q;
+        }
+        if (!best) return false;
+        centre = best->id;
+    }
+    if (moved.id == centre) return false;
     // the centre row (kde_layout.py's row_of)
     std::vector<Item> row;
     for (const Item &i : all)

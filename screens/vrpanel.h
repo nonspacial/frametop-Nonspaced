@@ -229,6 +229,7 @@ struct Screen {
     // kept from the last time it was let go snapped (or told: `join`); and while a hand moves it, the snap
     // it has now and the KDE layout's snap point on the panel under it (the glow's).
     edgesnap::Join join, snapNow, kdeSpot;
+    Mat snapRaw{};                // ...while snapNow is on: where the hand has it (a re-grab starts there: GripPose)
     int carryMode = 0;
     double carryDist = 0, carryAt[3] = {};
     double carryEye[3] = {};      // the sphere's centre (no modifier): the eyes when the carry or this mode began
@@ -488,6 +489,19 @@ void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, 
 void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p);
 void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped);
 void UpdateSnapGlow();
+// A let-go's rewind (hand input's Settle) to `to`: the drop decided again there, snapped or not, so the
+// pose and the join agree.
+void SnapSettle(Screen &s, int index, const Mat &to);
+// Where the hand has it: snapped, the pose before the snap; else where it is. A carry taken up again
+// (Meta+A's Ctrl or Alt, hand input's Panel::grip) starts there.
+bool GripPose(const Screen &s, Mat *out);
+int SnappingNow();   // the panel a hand has snapped now (its glow and `joins`'s), or -1
+// Every panel's join now, and back to those (a cancelled carry: vrcarry.cpp). Between HoldJoinKeeping and
+// KeepHeldJoins, what changes isn't told to ft-layout until the end, once, as it is then.
+std::map<int, edgesnap::Join> JoinsNow();
+void RestoreJoins(const std::map<int, edgesnap::Join> &was);
+void HoldJoinKeeping();
+void KeepHeldJoins();
 bool SetJoin(int index, const edgesnap::Join &j);   // `join`: false, no such panel (or j's isn't)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one

@@ -2389,7 +2389,7 @@ Mat ToggleCarryPose(const Screen &s, const double at[3], const Mat &head) {
 // where the ray meets it now (or its plane, off its edge), and carryTurn keeps it turned as it is.
 void Regrab(Screen &s, const double eye[3], const double dir[3], const Mat &head) {
     Mat p;
-    if (!ScreenPose(s, &p)) return;
+    if (!GripPose(s, &p)) return;   // (snapped to an edge: where the carry has it, not the snap: vredgesnap.cpp)
     double u, v, t;
     const double n[3] = {p.m[0][2], p.m[1][2], p.m[2][2]}, w[3] = {p.m[0][3] - eye[0], p.m[1][3] - eye[1], p.m[2][3] - eye[2]};
     if (RayOnSurface(s, p, RayMat(eye, dir), &u, &v, &t)) {
@@ -2455,8 +2455,8 @@ void UpdateToggleCarry(Screen &s) {
     if (mode != s.carryMode) {
         Regrab(s, eye, dir, head);
         Mat p;
-        if ((mode == 1 || mode == 2) && ScreenPose(s, &p)) s.carryPlane = p;
-        if (mode == 2 && ScreenPose(s, &p)) {
+        if ((mode == 1 || mode == 2) && GripPose(s, &p)) s.carryPlane = p;
+        if (mode == 2 && GripPose(s, &p)) {
             for (int k = 0; k < 3; ++k) s.carryAt[k] = p.m[k][3];
             s.carryTurn = Mul(Inverse(FacingPose(s.carryAt, head)), p);
             for (int k = 0; k < 3; ++k) s.carryTurn.m[k][3] = 0;
@@ -2544,6 +2544,7 @@ void CarrySet(Screen &s, const Mat &l) {
     Mat head;
     if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     SetAbsolute(s, l);
+    s.snapNow = s.kdeSpot = {};   // (put at l: the carry goes on from there, not from an edge snap's grip)
     if (s.carryMode == 1 || s.carryMode == 2) s.carryPlane = l;
     double eye[3], dir[3];
     if (s.carryMode != 2 && CarryRay(s.dragDevice, eye, dir)) return Regrab(s, eye, dir, head);
@@ -3624,6 +3625,7 @@ bool HoldsThroughWord(int side) {
 handinput::Panel InputPanel(const Screen &s, int index, const Mat &p) {
     handinput::Panel P;
     P.index = index, P.pose = p, P.width = s.metres, P.height = s.heightMetres(), P.curve = s.curve;
+    if (s.snapNow.on()) P.grip = s.snapRaw, P.hasGrip = true;   // (an edge snap's: where the carry has it)
     P.pxW = s.width, P.pxH = s.height;
     P.floating = s.floating;
     P.cropX = s.cropX, P.cropY = s.cropY, P.cropW = s.cropW, P.cropH = s.cropH, P.titleH = s.titleH;
@@ -5704,7 +5706,8 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 break;
             case handinput::Event::Spin: break;   // (handled above)
             case handinput::Event::Settle:   // a let-go's rewind (handinput Params::rewindMs): just after its GrabEnd
-                if (s.drag == Drag::None && s.pinned == kNone) SetAbsolute(s, e.to);
+                // (the drop decided again where it settles: snapped or not, the pose and the join agree)
+                if (s.drag == Drag::None && s.pinned == kNone) SnapSettle(s, e.panel, e.to);
                 break;
             case handinput::Event::Scroll:
                 s.inputMs = s.useMs = NowMs();
@@ -5807,7 +5810,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             ApplyCurve(s);
         }
         Mat p = c.pose;   // (snapped to a neighbour's edge: the carry keeps its own pose, vredgesnap.cpp)
-        SnapMove(s, c.panel, edgesnap::Move::HandPinch, &p);
+        SnapMove(s, c.panel, edgesnap::HandCarry(c.kind == handinput::Carry::Stretch), &p);   // (both hands: no snap)
         SetAbsolute(s, p);
     }
     UpdateSteamTouches(g_handInput.carries());

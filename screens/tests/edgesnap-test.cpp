@@ -218,6 +218,9 @@ static void moves() {
     check("resets, spins, profiles, presets and commands don't",
           !Snaps(Move::Reset) && !Snaps(Move::Spin) && !Snaps(Move::Profile) && !Snaps(Move::Preset) && !Snaps(Move::Command));
     check("a two-hand turn and Move All Windows don't", !Snaps(Move::TwoHandTurn) && !Snaps(Move::MoveAll));
+    // hand input's carries (handinput::Carry): one hand's move snaps, both hands' stretch and turn don't
+    check("one hand's carry is a pinch: it snaps", HandCarry(false) == Move::HandPinch && Snaps(HandCarry(false)));
+    check("both hands on one panel: a stretch, it doesn't snap", HandCarry(true) == Move::TwoHandStretch && !Snaps(HandCarry(true)));
 }
 
 static void names() {
@@ -253,26 +256,36 @@ static void kde() {
     std::vector<P> layout = {c, r};
     Join out, none;
     const P leftish = Facing(2, 10, 2, 0.75, 0.8, 0.45);   // above it, over its left half
-    check("above the centre panel over its left: on it, left", KdeSpot(leftish, layout, 0, kHead, none, &out) && out.to == 0 &&
+    check("above the centre panel over its left: on it, left", KdeSpot(leftish, layout, c, kHead, none, &out) && out.to == 0 &&
                                                                  out.rel == Rel::Above && out.point == Point::Left);
-    check("above it, in the middle: centre", KdeSpot(Facing(2, 1, 2, 0.75, 0.8, 0.45), layout, 0, kHead, none, &out) && out.to == 0 &&
+    check("above it, in the middle: centre", KdeSpot(Facing(2, 1, 2, 0.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 0 &&
                                                    out.point == Point::Centre);
-    check("below it, over its right: below, right", KdeSpot(Facing(2, -10, 2, -0.75, 0.8, 0.45), layout, 0, kHead, none, &out) && out.to == 0 &&
+    check("below it, over its right: below, right", KdeSpot(Facing(2, -10, 2, -0.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 0 &&
                                                          out.rel == Rel::Below && out.point == Point::Right);
-    check("above the one beside it: on that one", KdeSpot(Facing(2, -45, 2, 0.75, 0.8, 0.45), layout, 0, kHead, none, &out) && out.to == 1 &&
+    check("above the one beside it: on that one", KdeSpot(Facing(2, -45, 2, 0.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 1 &&
                                                        out.point == Point::Centre);
-    check("past the row's left end: flush with its outer edge, on the end panel", KdeSpot(Facing(2, 40, 2, 0.75, 0.8, 0.45), layout, 0, kHead, none, &out) &&
+    check("past the row's left end: flush with its outer edge, on the end panel", KdeSpot(Facing(2, 40, 2, 0.75, 0.8, 0.45), layout, c, kHead, none, &out) &&
                                                                                       out.to == 0 && out.point == Point::Left);
-    check("over both, more over the centre: into their shared corner", KdeSpot(Facing(2, -17, 2, 0.75, 1.0, 0.56), layout, 0, kHead, none, &out) &&
+    check("over both, more over the centre: into their shared corner", KdeSpot(Facing(2, -17, 2, 0.75, 1.0, 0.56), layout, c, kHead, none, &out) &&
                                                                           out.to == 0 && out.point == Point::Right);
-    check("the edge snap's point when it's on that panel", KdeSpot(leftish, layout, 0, kHead, Join{0, Rel::Above, Point::Centre}, &out) &&
+    check("the edge snap's point when it's on that panel", KdeSpot(leftish, layout, c, kHead, Join{0, Rel::Above, Point::Centre}, &out) &&
                                                                out.point == Point::Centre);
-    check("...not another's", KdeSpot(leftish, layout, 0, kHead, Join{1, Rel::Above, Point::Right}, &out) && out.point == Point::Left);
-    check("in the centre row: beside, no spot", !KdeSpot(Facing(2, 45, 2, 0, 1.6, 0.9), layout, 0, kHead, none, &out));
-    check("the centre panel itself: none", !KdeSpot(c, layout, 0, kHead, none, &out));
+    check("...not another's", KdeSpot(leftish, layout, c, kHead, Join{1, Rel::Above, Point::Right}, &out) && out.point == Point::Left);
+    check("in the centre row: beside, no spot", !KdeSpot(Facing(2, 45, 2, 0, 1.6, 0.9), layout, c, kHead, none, &out));
+    check("the centre panel itself: none", !KdeSpot(c, layout, c, kHead, none, &out));
+    // Screen 1 hidden: the shown panel nearest its centre point is the centre (kde_layout.py's arrange), so
+    // the panel above Screen 2 still has its spot, and one above where Screen 1 was goes on Screen 2 too
+    {
+        const std::vector<P> shown = {r};
+        check("the centre hidden: the one beside takes its place", KdeSpot(Facing(2, -45, 2, 0.75, 0.8, 0.45), shown, c, kHead, none, &out) &&
+                                                                       out.to == 1 && out.rel == Rel::Above && out.point == Point::Centre);
+        check("...one over where it was: past that one's end, at its left", KdeSpot(leftish, shown, c, kHead, none, &out) && out.to == 1 &&
+                                                                                out.point == Point::Left);
+        check("...the replacement itself: none", !KdeSpot(r, shown, c, kHead, none, &out));
+    }
     // a second row up: on the panel under it, not the centre
     layout.push_back(Facing(2, 0, 2, 0.95, 1.6, 0.9));
-    check("two rows up: on the row under it", KdeSpot(Facing(3, 5, 2, 1.75, 0.8, 0.45), layout, 0, kHead, none, &out) && out.to == 2 &&
+    check("two rows up: on the row under it", KdeSpot(Facing(3, 5, 2, 1.75, 0.8, 0.45), layout, c, kHead, none, &out) && out.to == 2 &&
                                                    out.rel == Rel::Above);
 }
 

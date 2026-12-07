@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ using SnapPanel = edgesnap::Panel<Mat>;
 
 namespace {
 uint32_t g_glowColor = edgesnap::kCyan;
+bool g_keepHeld = false;          // HoldJoinKeeping: changes wait in g_keepWaiting
+std::vector<int> g_keepWaiting;
 
 // What a snap can go to: a panel in the room, shown, not a tile (the tiles place their own), not glued
 // to another (Steam's menu goes with its page), not on a wrist, the head or the dashboard.
@@ -59,8 +62,12 @@ void Log(int index, const char *what, const edgesnap::Join &j) {
 }
 // `ft-layout join N TO REL POINT` (or `N none`), for each panel the layout file has, one run for them all.
 void Keep(const std::vector<int> &changed) {
+    if (g_keepHeld) return g_keepWaiting.insert(g_keepWaiting.end(), changed.begin(), changed.end()), void();
     std::vector<std::string> args = {"join"};
-    for (int i : changed) {
+    std::vector<int> once;
+    for (int i : changed)
+        if (std::find(once.begin(), once.end(), i) == once.end()) once.push_back(i);
+    for (int i : once) {
         const auto it = g_screens.find(i);
         if (it == g_screens.end() || !InLayout(it->second)) continue;
         const edgesnap::Join &j = it->second.join;
@@ -78,8 +85,20 @@ void Keep(const std::vector<int> &changed) {
 }
 }  // namespace
 
+// The Frame desktop's centre panel for the KDE layout rule (ft_layout.arrangement): Screen 1, shown or
+// hidden, if it's in the room; else the first desktop screen in the room (kde_layout.py's arrange: the
+// first with a panel). Wrist-pinned and tiled ones have none.
+static bool KdeCentre(SnapPanel *out) {
+    for (auto &[i, o] : g_screens) {
+        Mat p;
+        if (o.Desktop() && o.pinned == kNone && !o.dashWait && !TileAnchored(i) && ScreenPose(o, &p)) return *out = PanelOf(i, o, p), true;
+    }
+    return false;
+}
+
 void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
     const edgesnap::Join was = s.snapNow;
+    const Mat raw = *p;
     s.snapNow = s.kdeSpot = {};
     double head[3];
     if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadAt(head)) {
@@ -90,7 +109,9 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
             s.snapNow = snap.join;
         }
         // the desktop screen under a desktop screen: where the KDE layout puts it (Screen 1 the centre panel)
-        if (s.Desktop()) edgesnap::KdeSpot(me, Others(index, true), 0, head, s.snapNow, &s.kdeSpot);
+        SnapPanel centre;
+        if (s.Desktop() && KdeCentre(&centre)) edgesnap::KdeSpot(me, Others(index, true), centre, head, s.snapNow, &s.kdeSpot);
+        if (s.snapNow.on()) s.snapRaw = raw;
     }
     if (!(s.snapNow == was)) Log(index, s.snapNow.on() ? "snap:" : "snap: let go", s.snapNow);
 }
@@ -126,6 +147,54 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     Keep(changed);
 }
 
+void SnapSettle(Screen &s, int index, const Mat &to) {
+    Mat p = to;
+    SnapMove(s, index, edgesnap::Move::HandPinch, &p);   // (the drop was a hand's: hand input's rewind)
+    const edgesnap::Join snapped = s.snapNow;
+    s.snapNow = s.kdeSpot = {};
+    SetAbsolute(s, p);
+    SnapDropped(s, index, snapped);
+}
+
+bool GripPose(const Screen &s, Mat *out) {
+    if (s.snapNow.on()) return *out = s.snapRaw, true;
+    return ScreenPose(s, out);
+}
+
+int SnappingNow() {
+    for (const auto &[i, s] : g_screens)
+        if (s.drag == Drag::Move && (s.snapNow.on() || s.kdeSpot.on())) return i;
+    return -1;
+}
+
+std::map<int, edgesnap::Join> JoinsNow() {
+    std::map<int, edgesnap::Join> out;
+    for (const auto &[i, s] : g_screens)
+        if (s.join.on()) out[i] = s.join;
+    return out;
+}
+
+void RestoreJoins(const std::map<int, edgesnap::Join> &was) {
+    std::vector<int> changed;
+    for (auto &[i, s] : g_screens) {
+        const auto it = was.find(i);
+        const edgesnap::Join j = it == was.end() ? edgesnap::Join{} : it->second;
+        if (s.join == j) continue;
+        s.join = j;
+        Log(i, j.on() ? "joined again" : "not joined again", j);
+        changed.push_back(i);
+    }
+    Keep(changed);
+}
+
+void HoldJoinKeeping() { g_keepHeld = true, g_keepWaiting.clear(); }
+void KeepHeldJoins() {
+    g_keepHeld = false;
+    std::vector<int> waiting;
+    waiting.swap(g_keepWaiting);
+    Keep(waiting);
+}
+
 bool SetJoin(int index, const edgesnap::Join &j) {
     const auto it = g_screens.find(index);
     if (it == g_screens.end() || (j.to >= 0 && (!j.on() || j.to == index))) return false;
@@ -141,9 +210,12 @@ std::string JoinsReply() {
         return std::to_string(j.to + 1) + ":" + edgesnap::Name(j.rel) + ":" + edgesnap::Name(j.point);
     };
     std::string glow = " glow -", kde = " kde -";
-    for (const auto &[i, s] : g_screens) {
+    for (const auto &[i, s] : g_screens)
         if (s.join.on()) out += " " + std::to_string(i + 1) + ":" + join(s.join);
-        if (s.snapNow.on()) glow = " glow " + std::to_string(i + 1) + ":" + join(s.snapNow);
+    const int now = SnappingNow();   // (the one the glow shows)
+    if (now >= 0) {
+        const Screen &s = g_screens.at(now);
+        if (s.snapNow.on()) glow = " glow " + std::to_string(now + 1) + ":" + join(s.snapNow);
         if (s.kdeSpot.on()) kde = " kde " + join(s.kdeSpot);
     }
     return out + glow + kde;
@@ -203,13 +275,8 @@ void Place(GlowBar &g, int k) {
 
 void UpdateSnapGlow() {
     // the panel a hand has snapped now (one at a time: the first)
-    const Screen *moved = nullptr;
-    int index = -1;
-    for (const auto &[i, s] : g_screens)
-        if (s.drag == Drag::Move && (s.snapNow.on() || s.kdeSpot.on())) {
-            moved = &s, index = i;
-            break;
-        }
+    const int index = SnappingNow();
+    const Screen *moved = index >= 0 ? &g_screens.at(index) : nullptr;
     bool lit[kBars] = {};
     if (moved) {
         auto set = [&](int k, int on, const edgesnap::Bar &b) {

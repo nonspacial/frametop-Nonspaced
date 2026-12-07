@@ -352,9 +352,11 @@ struct CarryUndo {
     Mat pose;
 };
 static std::map<int, CarryUndo> g_carryUndo;
+static std::map<int, edgesnap::Join> g_carryUndoJoins;   // every panel's join when it began (edge snapping)
 
 static void NoteCarryUndo() {
     g_carryUndo.clear();
+    g_carryUndoJoins = JoinsNow();
     for (auto &[i, s] : g_screens) {
         Mat p;
         if (s.visible && s.pinned == kNone && ScreenPose(s, &p)) g_carryUndo[i] = {p};
@@ -362,6 +364,11 @@ static void NoteCarryUndo() {
 }
 
 static void CarryUndoAll() {
+    // the joins as they were too: the let-go below would join it where it snapped, and break its
+    // neighbours' joins to it, and ft-layout hears only how they end up
+    HoldJoinKeeping();
+    for (auto &[i, s] : g_screens)
+        if (s.toggleCarry) s.snapNow = s.kdeSpot = {};
     CarryLetGo("Backspace: back as it was");
     CarryFollowEnd();
     bool screens = false;
@@ -374,8 +381,10 @@ static void CarryUndoAll() {
         SpinForget(i);
         if (s.Desktop()) screens = true;
     }
+    RestoreJoins(g_carryUndoJoins);
+    KeepHeldJoins();
     if (screens) ArrangeDesktopSoon();
-    g_carryUndo.clear();
+    g_carryUndo.clear(), g_carryUndoJoins.clear();
 }
 
 
