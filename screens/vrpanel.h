@@ -544,6 +544,7 @@ void KeepJoins(const std::vector<int> &changed);
 struct SwapDrop {
     int with = -1;      // the panel to swap with (-1: none armed)
     Mat from{};         // where the dropped panel was when the hand took it
+    double fromCurve = 0;   // ...and its curve then (EndDrag has refitted it by the drop)
 };
 bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw);
 int SwapArmed(int index);
@@ -553,6 +554,25 @@ void SwapForgetBy(vr::TrackedDeviceIndex_t dev);   // ...for the panels device `
 void SwapRestart(int index);   // a two-hand turn begun: the hover starts again (where its drag began kept)
 bool SwapDropped(Screen &s, int index, const SwapDrop &d);
 void UpdateSwapGlow();
+// vrjoins.cpp: what a swap and a resize's slide share. HeadPoint, where the head is; FreePanels, the panels
+// a snap can go to but `index` (-1: all) that no hand has; CentrePanelAt, the centre panel, its centre
+// point in out (-1: none, out the head at eye); JudgeLater, joins with an end hidden, judged once both are
+// shown (JudgeDeferred, each tick: joinslide::Judge).
+bool HeadPoint(double out[3]);
+std::vector<edgesnap::Panel<Mat>> FreePanels(int index);
+int CentrePanelAt(const double eye[3], double out[3]);
+void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
+void JudgeDeferred();
+// vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
+// resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
+// true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);
+// if its size changed, its group slides on the next tick, with any other let go with it (a grab between two). ResizeWheeled, before a wheel's step of its size: it slides once
+// that rests, if the size changed. A size still settling (an answer, a picture) is watched, and slides
+// again once it rests and differs. UpdateResizeSlide, each tick.
+void ResizeBegan(const Screen &s, int index);
+bool ResizeLetGo(Screen &s, int index);
+void ResizeWheeled(Screen &s, int index);
+void UpdateResizeSlide();
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();

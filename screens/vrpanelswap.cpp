@@ -11,7 +11,7 @@
 // keeps its size and takes the other's place, snap point and joins; their joined neighbours are placed
 // again from the centre panel outward, sliding where the sizes differ. The centre panel is the PC's primary
 // monitor's panel, or Screen 1 (GLOSSARY.md); ft-screens doesn't know a PC's primary yet, so here it's
-// Screen 1 for every panel, a PC's included (to follow with #19). The joins go to
+// Screen 1 for every panel, a PC's included (to follow with #19: CentrePanelAt, vrjoins.cpp). The joins go to
 // ft-layout in one run (KeepJoins), and the KDE layout follows (ArrangeDesktopSoon).
 
 #include "vrpanel.h"
@@ -33,36 +33,17 @@ using SnapPanel = edgesnap::Panel<Mat>;
 // A hand's move of one panel, while it lasts (SwapForget at its end, or the panel's gone): its drag's
 // generation (Screen::dragGen), where it was when the hand took it, and what it's over.
 std::map<int, panelswap::Held<Mat>> g_drags;
-// Joins a swap re-pointed with an end hidden (panelswap::Swapped::deferred): judged once both are shown
-// (JudgeDeferred, each tick while there are any).
-std::map<int, edgesnap::Join> g_deferred;
-
-bool HeadAt(double out[3]) {
-    Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
-    for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
-    return true;
-}
-// The panels a swap goes by: those a snap can go to that no other hand has.
-std::vector<SnapPanel> Swappable(int index) {
-    std::vector<SnapPanel> out;
-    for (const SnapPanel &p : SnapOthers(index)) {
-        const auto it = g_screens.find(p.id);
-        if (it != g_screens.end() && it->second.drag == Drag::None) out.push_back(p);
-    }
-    return out;
-}
 }  // namespace
 
 bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw) {
     Mat p;   // (this drag's first move: SetAbsolute hasn't moved it yet)
     if (s.drag != Drag::Move || !ScreenPose(s, &p)) return false;   // (a let-go's settle: SnapSettle, after the drop)
-    panelswap::Hover &h = panelswap::Track(g_drags, index, s.dragGen, p).hover;
+    panelswap::Hover &h = panelswap::Track(g_drags, index, s.dragGen, p, s.curve).hover;
     // not in carry-all: the panels follow the head, so where this one began is stale (review, #21)
     int over = -1;
     double head[3];
-    if (edgesnap::Snaps(how) && !CarryAllOn() && s.pinned == kNone && s.glueTo < 0 && s.dockOn < 0 && !TileAnchored(index) && HeadAt(head))
-        over = panelswap::Over(SnapPanelAt(index, s, raw), Swappable(index), head);
+    if (edgesnap::Snaps(how) && !CarryAllOn() && s.pinned == kNone && s.glueTo < 0 && s.dockOn < 0 && !TileAnchored(index) && HeadPoint(head))
+        over = panelswap::Over(SnapPanelAt(index, s, raw), FreePanels(index), head);
     const int64_t now = NowMs();
     const int was = panelswap::Armed(h, now);
     panelswap::Step(h, over, now);
@@ -84,7 +65,7 @@ SwapDrop SwapTake(int index) {
     SwapDrop d;
     const auto it = g_drags.find(index);
     if (it == g_drags.end()) return d;
-    d.with = panelswap::Armed(it->second.hover, NowMs()), d.from = it->second.from;
+    d.with = panelswap::Armed(it->second.hover, NowMs()), d.from = it->second.from, d.fromCurve = it->second.fromCurve;
     g_drags.erase(it);
     return d;
 }
@@ -106,9 +87,9 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     Mat head, bp;
     double eye[3];
     if (d.with < 0 || d.with == index || bt == g_screens.end() || s.pinned != kNone || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) ||
-        !HeadAt(eye))
+        !HeadPoint(eye))
         return false;
-    std::vector<SnapPanel> panels = Swappable(index);
+    std::vector<SnapPanel> panels = FreePanels(index);
     const auto b = std::find_if(panels.begin(), panels.end(), [&](const SnapPanel &p) { return p.id == d.with; });
     if (b == panels.end()) return false;   // (gone, hidden or taken by the other hand since)
     bp = b->pose;
@@ -118,14 +99,11 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     b->curve = FittedCurveAt(bt->second, d.from, head);
     const double bCurve = b->curve;
     panels.push_back(a);
-    // the centre panel: Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or
-    // not; a PC's panels too until ft-screens knows the PC's primary monitor (#19)
-    double centreAt[3] = {eye[0], eye[1], eye[2]};
-    const auto c = g_screens.find(0);
-    Mat cp;
-    if (c != g_screens.end() && ScreenPose(c->second, &cp))
-        for (int k = 0; k < 3; ++k) centreAt[k] = cp.m[k][3];
-    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, c != g_screens.end() ? 0 : -1, centreAt, eye);
+    double centreAt[3];
+    const int centre = CentrePanelAt(eye, centreAt);
+    // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 rounds 2 and 3;
+    // the dragged one's own was refitted by EndDrag already, so its curve where its drag began)
+    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye, {{index, d.fromCurve}, {d.with, bt->second.curve}});
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {
@@ -150,34 +128,12 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
         if (i != index && i != d.with) std::printf("screen %d: slid to stay joined (a swap)\n", i + 1);
         desktop = desktop || o.Desktop();
     }
-    for (const auto &[i, j] : r.deferred) g_deferred[i] = j;
+    JudgeLater(r.deferred);
     std::fflush(stdout);
     KeepJoins(r.changed);   // (ft-layout hears once)
     if (desktop) ArrangeDesktopSoon();
     return true;
 }
-
-namespace {
-// A panel shown again: the joins a swap left to judge with it, judged now by the drop's rule (Holds), the
-// ones that don't hold broken and told to ft-layout once (Sol, #21 round 2). Each tick while any wait.
-void JudgeDeferred() {
-    double eye[3];
-    if (g_deferred.empty() || !HeadAt(eye)) return;   // (no head pose: judged once there is one, as edgesnap::Holds needs it)
-    const std::vector<int> broken = panelswap::Judge(Swappable(-1), JoinsNow(), g_deferred, eye);
-    bool desktop = false;
-    for (int i : broken) {
-        Screen &s = g_screens.at(i);
-        s.join = {};
-        desktop = desktop || s.Desktop();
-        std::printf("screen %d: shown again off where a swap re-pointed its join: not joined\n", i + 1);
-    }
-    if (broken.empty()) return;
-    std::fflush(stdout), KeepJoins(broken);
-    // the swap's own arrangement may have run while this panel was hidden: KDE follows the broken join now,
-    // not at the next move (Sol, #21 round 3)
-    if (desktop) ArrangeDesktopSoon();
-}
-}  // namespace
 
 // ---------------------------------------------------------------- the glow
 
@@ -196,7 +152,7 @@ struct FaceGlow {
 }  // namespace
 
 void UpdateSwapGlow() {
-    JudgeDeferred();
+    JudgeDeferred();   // (joins a swap or a resize left to judge: vrjoins.cpp)
     const int64_t now = NowMs();
     int target = -1;
     for (const auto &[i, d] : g_drags)

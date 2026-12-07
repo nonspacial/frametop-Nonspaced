@@ -47,12 +47,6 @@ std::vector<SnapPanel> Others(int index) {
     }
     return out;
 }
-bool HeadAt(double out[3]) {
-    Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
-    for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
-    return true;
-}
 // Panel `index` as it will be once dropped at p, snapped by `snapped` or not: curved at `fitted` (FitCurve's
 // radius there; the drop's own, once fitted) and put back on its snap (edgesnap::Dropped). The drop keeps
 // this, and its preview judges the joins to it on this, so they agree (Sol, #20 round 3).
@@ -78,7 +72,7 @@ void Log(int index, const char *what, const edgesnap::Join &j) {
 void Loosen(const std::vector<int> &moved, bool own, const char *why, std::vector<int> *changed) {
     auto in = [&](int i) { return std::find(moved.begin(), moved.end(), i) != moved.end(); };
     double head[3];
-    if (!HeadAt(head)) return;   // (no head pose: nothing to judge folding by, so nothing's broken)
+    if (!HeadPoint(head)) return;   // (no head pose: nothing to judge folding by, so nothing's broken)
     for (auto &[i, o] : g_screens) {
         if (!o.join.on() || !(in(o.join.to) || (own && in(i))) || (!own && in(i))) continue;
         const auto to = g_screens.find(o.join.to);
@@ -141,7 +135,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     if (a.sentMs < 0 && a.panel == index && a.join == j && moved < 0.01) return;   // (answered for this)
     Mat head;
     double eye[3];
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !HeadAt(eye)) return;
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !HeadPoint(eye)) return;
     const SnapPanel drop = DropPanel(s, index, p, j, FittedCurveAt(s, p, head), eye);   // (where and how it drops)
     char num[24];
     std::vector<std::string> args = {"kde-spot", std::to_string(index + 1)};
@@ -173,7 +167,7 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
     double head[3];
     // over another panel's middle (a swap: vrpanelswap.cpp), no edge snap: it stays where the hand has it
     const bool overMiddle = SwapHover(s, index, how, raw), swapArmed = SwapArmed(index) >= 0;
-    if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadAt(head)) {
+    if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadPoint(head)) {
         edgesnap::Snap<Mat> snap;
         if (!overMiddle && edgesnap::Find(PanelOf(index, s, *p), Others(index), head, &snap)) {
             *p = snap.pose;
@@ -214,7 +208,7 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     Mat p, q;
     double head[3];
     const auto to = g_screens.find(snapped.to);
-    if (snapped.on() && to != g_screens.end() && Snappable(snapped.to, to->second, &q) && ScreenPose(s, &p) && HeadAt(head)) {
+    if (snapped.on() && to != g_screens.end() && Snappable(snapped.to, to->second, &q) && ScreenPose(s, &p) && HeadPoint(head)) {
         s.join = snapped;
         // on it again: the drop fitted its curve to the head's distance (FitCurve), which moves its corners
         // (DropPanel, as the preview judged it)

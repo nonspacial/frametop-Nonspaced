@@ -1875,8 +1875,10 @@ vr::TrackedDeviceIndex_t WristOnLaser(const Screen &s, const Mat &d, const Mat &
     return kNone;
 }
 
-// A resize starts: a floating window in the room remembers how it meets the head now (FaceAfterResize).
+// A resize starts: a floating window in the room remembers how it meets the head now (FaceAfterResize),
+// and its size is kept (a joined panel slides its neighbours only if this resize changed it: vrresizeslide.cpp).
 void BeginResizeFacing(Screen &s, const Mat &p) {
+    ResizeBegan(s, ScreenIndexOf(s));
     Mat head;
     s.resizeFacing = s.floating && s.pinned == kNone && DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head);
     if (s.resizeFacing) s.resizeTurn = FacingTurn(p, head);
@@ -2148,6 +2150,9 @@ void FinishDrag(Screen &s, int index) {
     const bool inRoom = target == kNone && dockOn < 0;
     if (moved && !all && !(inRoom && SwapDropped(s, index, swap))) SnapDropped(s, index, inRoom ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
+    // joined: never turned to face you on its own, and if its size changed, its neighbours slide to stay
+    // joined and it goes back on its join (vrresizeslide.cpp)
+    if (resized && ResizeLetGo(s, index)) s.resizeFacing = false;
     if (resized) FaceAfterResize(s, index);
     Mat p;
     if (!moved || (all && TileAnchored(index))) return;   // (Move All Windows: a tile's back in its place, the tiles' where they went)
@@ -4540,6 +4545,7 @@ void EndFarStretch(const char *why) {
             FitCurve(s);
             if (!s.remote) ArrangeDesktopSoon();
         }
+        if (!FarTile(s, g_far.panel)) ResizeLetGo(s, g_far.panel);   // (joined: its neighbours slide)
         // a tile: that size on the grid from now on, the others making room (as a corner's resize let go)
         if (FarTile(s, g_far.panel)) TileResized(s, g_far.panel);
         else ForgetIfPlacedFar(g_far.panel, s);   // (out there, that's its size now)
@@ -4611,6 +4617,7 @@ void UpdateFarStretch(int64_t t) {
         }
         fh_event("screens", "far-stretch", "done", -1, i + 1, "far stretch: screen %d, both fists", i + 1);
         g_far.panel = i, g_far.sep0 = g_far.sep = sep, g_far.w0 = s->metres;
+        ResizeBegan(*s, i);
         g_far.px0 = s->stretchW > 0 ? s->stretchW : PictureW(*s), g_far.py0 = s->stretchW > 0 ? s->stretchH : PictureH(*s);
         g_far.held.clear();
         g_grabMoves.erase(i);
@@ -7162,10 +7169,12 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && IsWindowPanel(s) && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
+                ResizeWheeled(s, index);   // (joined: its neighbours slide once it rests, if its size changed)
                 ScaleWindowPanel(s, ev.data.scroll.ydelta);
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && s.floating && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
                 s.keepX = s.cornerX, s.keepY = s.cornerY;   // (this corner stays put: the tab stays under the laser)
+                ResizeWheeled(s, index);   // (its new size comes with ft-floatd's answer)
                 SendFloat("density " + std::to_string(index + 1) + (ev.data.scroll.ydelta > 0 ? " 1" : " -1"));
             }
         }
@@ -7240,6 +7249,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateGuides();
     UpdateCarryGlow();
     UpdateSnapGlow();
+    UpdateResizeSlide();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();

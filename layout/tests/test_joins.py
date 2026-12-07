@@ -199,6 +199,20 @@ class Joins(unittest.TestCase):
         self.assertNotIn("join", self.saved()["screens"][1])
         self.assertEqual(self.saved()["hosts"][0]["displays"][0]["join"], {"to": 1, "rel": "left", "point": "centre"})
 
+    def test_a_resize_breaks_the_joins_that_no_longer_hold_in_one_run(self):
+        """Screen 2 resized (#22, screens/joinslide.h): the row above it had no room to ride along, so
+        screen 3's join to it broke; ft-screens tells ft-layout once (`join 3 none`), the joins that slid
+        and still hold are left as they are, and the Frame's KDE layout follows the ones left."""
+        lay = layout_with_remote()
+        lay["screens"][1]["join"] = {"to": 1, "rel": "right", "point": "centre"}
+        lay["screens"][2]["join"] = {"to": 2, "rel": "above", "point": "left"}
+        self.m.save_layout(lay)
+        ft_joins.command(["3", "none"])
+        saved = self.saved()
+        self.assertNotIn("join", saved["screens"][2])
+        self.assertEqual(saved["screens"][1]["join"], {"to": 1, "rel": "right", "point": "centre"})
+        self.assertEqual(ft_joins.kde_joins(self.m.load_layout(), None, 3), {1: (0, "right", "centre")})
+
     def test_live_reads_the_joins_not_the_glow(self):
         got = ft_joins.live(FakeScreens(3, "2:1:right:top 3:1:above:centre"))
         self.assertEqual(got, {2: (1, "right", "top"), 3: (1, "above", "centre")})
