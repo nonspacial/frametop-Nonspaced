@@ -54,9 +54,6 @@ DEAD_ZONE = 1 / 8   # of the shorter panel's height (rows) or the narrower one's
 # whose panels are all over gaps within the row under it, which takes what's left.
 CLAIMS = ("past, fitting", "over a monitor", "past, oversized", "over a gap")
 BESIDE = ("centre", "top", "bottom")   # side snap points, in the order a tie takes them
-# How far past the layout's right end the outputs it leaves out are parked (parked()), in logical units:
-# apart from it, so the pointer can't walk onto a screen you don't see (#23).
-PARK_GAP = 1000
 OVER = ("centre", "left", "right")     # snap points above or below
 
 
@@ -566,15 +563,15 @@ def row_spot(snaps, name):
 
 
 def parked(positions, sizes, names):
-    """`positions` with the monitors `names` added after the layout, one beside the next, PARK_GAP
-    past the right edge of the one reaching furthest right, at its top: where the Frame's desktop keeps
-    the outputs it leaves out (hidden screens, those pinned to a wrist), out of the pointer's reach
-    (#23: a hidden screen is parked, not switched off, so its windows stay on it for when it's shown).
-    `sizes`: {name: (w, h)} logical."""
+    """`positions` with the monitors `names` added after the layout, one beside the next from the
+    right edge of the one reaching furthest right, at its top: where the Frame's desktop keeps the
+    outputs it leaves out but keeps on (those pinned to a wrist or your head), touching, out of the
+    way. (A hidden screen's output is off instead: ft_layout.disabled_screens, #23.) `sizes`:
+    {name: (w, h)} logical."""
     out = dict(positions)
     if out:
         end = max(out, key=lambda n: (out[n][0] + sizes[n][0], -out[n][1]))
-        x, y = out[end][0] + sizes[end][0] + PARK_GAP, out[end][1]
+        x, y = out[end][0] + sizes[end][0], out[end][1]
     else:
         x, y = 0, 0
     for n in names:

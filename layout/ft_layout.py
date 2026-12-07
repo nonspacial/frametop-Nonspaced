@@ -2515,15 +2515,29 @@ def outputs(env):
 KSCREEN_ROTATION = {1: "normal", 2: "left", 4: "inverted", 8: "right"}  # kscreen-doctor -j "rotation"
 
 
+def disabled_screens(layout, count):
+    """The 0-based screens whose KWin outputs are off: those hidden on their own (#23, the user's
+    decision: like a PC's monitor, and KWin moves their windows to the screens left), but never
+    every one: with all of them hidden, the taskbar's screen (primary_screen) stays on."""
+    hidden = {i for i in range(count) if screen_entry(layout, i).get("hidden")}
+    if count and len(hidden) == count:
+        hidden.discard(primary_screen(layout))
+    return hidden
+
+
 def arrangement(sizes, layout=None):
     """KWin's output positions for the screens of logical `sizes` [(w, h)], by the KDE layout rule
     (kde_layout.py) from where they are around you, centred on Screen 1 (the centre panel; while
-    it's hidden, the screen joined to it nearest it, #23): {0-based index: (x, y)}. Hidden screens
-    and those pinned to a wrist or to your head (Keep in View) are left out of it and parked past
-    its right end, out of the pointer's reach (kde_layout.parked). None when there's nothing to go
-    by (gamescope, no ft-screens)."""
+    it's hidden, the screen joined to it nearest it, #23): {0-based index: (x, y)}, for each screen
+    whose output is on. A hidden screen's output is off (disabled_screens); those pinned to a wrist
+    or to your head (Keep in View) are left out of it and go after it, at its right end. None when
+    there's nothing to go by (gamescope, no ft-screens)."""
+    layout = layout or load_layout()
     got = kde_arranged(sizes, layout)
-    return None if got is None else kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(got["off"]))
+    if got is None:
+        return None
+    off = disabled_screens(layout, len(sizes))
+    return kde_layout.parked(got["positions"], dict(enumerate(sizes)), sorted(set(got["off"]) - off))
 
 
 def kde_arranged(sizes, layout=None, moved=None, sock=None):
@@ -2611,8 +2625,13 @@ def apply_scales():
     send_layout_scales(layout, count)
     args = []
     outs = outputs(env)
+    off = disabled_screens(layout, len(outs)) if backend() == "screens" else set()
     for i, o in enumerate(outs):
         s = screen_scale(layout, i)
+        if i in off:   # hidden on its own: its output off (#23)
+            if o.get("enabled", True):
+                args.append(f"output.{o['id']}.disable")
+            continue
         if not o.get("enabled", True) and backend() == "screens":   # (outputs() leaves the spares out there)
             args.append(f"output.{o['id']}.enable")
         if abs((o.get("scale") or 1.0) - s) > 0.01:
@@ -2620,7 +2639,7 @@ def apply_scales():
         rot = screen_rotation(layout, i)
         if KSCREEN_ROTATION.get(o.get("rotation"), "normal") != rot:
             args.append(f"output.{o['id']}.rotation.{rot}")
-    if outs:
+    if outs and min(primary_screen(layout), len(outs) - 1) not in off:   # (hidden: KWin hands the taskbar on)
         p = outs[min(primary_screen(layout), len(outs) - 1)]
         if p.get("priority") != 1:
             args.append(f"output.{p['id']}.priority.1")
@@ -2635,25 +2654,26 @@ def apply_scales():
     # because a configure may still be pending.
     sizes = []
     for i, o in enumerate(outs):
-        if not o.get("size"):
+        if not o.get("size") and i not in off:
             continue
         w, h = mode_size(o)
         s = screen_scale(layout, i)
         # (rounded up, as KWin does: logical_size)
-        sizes.append((math.ceil(w / s - 1e-6), math.ceil(h / s - 1e-6)) if w and h else logical_size(o))
+        sizes.append((math.ceil(w / s - 1e-6), math.ceil(h / s - 1e-6)) if w and h else
+                     logical_size(o) if o.get("size") else (1, 1))   # (an output off: no size, none needed)
     if len(sizes) == len(outs) and outs:
         want = arrangement(sizes, layout)
-        if not want or sorted(want) != list(range(len(outs))):
+        on = sorted(set(range(len(outs))) - off)
+        if not want or sorted(want) != on:
             # Nothing to go by (no head pose with the headset off, say): keep KWin's order, in
             # one row, each centred on the tallest.
             tallest, x, want = max(h for _, h in sizes), 0, {}
-            for i in sorted(range(len(outs)), key=lambda i: (outs[i].get("pos", {}).get("x", 0),
-                                                            outs[i].get("pos", {}).get("y", 0))):
+            for i in sorted(on, key=lambda i: (outs[i].get("pos", {}).get("x", 0), outs[i].get("pos", {}).get("y", 0))):
                 want[i] = (x, (tallest - sizes[i][1]) // 2)
                 x += sizes[i][0]
         moves = []
         for i, o in enumerate(outs):
-            if (o.get("pos", {}).get("x"), o.get("pos", {}).get("y")) != tuple(want[i]):
+            if i not in off and (o.get("pos", {}).get("x"), o.get("pos", {}).get("y")) != tuple(want[i]):
                 moves.append(f"output.{o['id']}.position.{want[i][0]},{want[i][1]}")
         if moves:
             subprocess.run(["kscreen-doctor", *moves], capture_output=True, env=env, timeout=20)
