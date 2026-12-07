@@ -2,7 +2,7 @@
 // for a swap (#21, panelswap.h), a resize (#22, as decided on #6 point 7) and a panel hidden or shown again
 // (#23, as decided on #5 point 9: HideSlide). Each joined group is placed
 // from its root, its centre panel (Screen 1, or a PC's primary monitor's panel: Centres, centrepanel.h; or,
-// of a group without one, its panel nearest the centre point), each panel by its join to the one placed
+// of a group without one, its shown panel nearest the centre point), each panel by its join to the one placed
 // before it (or that one's join to it, the other way round: edgesnap::Place), so where a panel changed size
 // its neighbours slide away from the centre panel to stay joined. A panel whose join still holds where it
 // is stays exactly there (nothing re-faces the head).
@@ -277,7 +277,7 @@ struct Options {
 };
 
 // The joined groups of `starts` placed again outward from their roots (above): the first of `centres` in
-// the group, else its panel nearest the centre point `c`. Moves the panels in `panels` (those in the room)
+// the group, else its panel nearest the centre point `c` (not a ghost, but the one hidden now: #23). Moves the panels in `panels` (those in the room)
 // and gives back the ones that stayed for want of room. A panel placed again keeps its turn from facing
 // about the shared edge (EdgeTurn: a tilted row stays tilted, #24), as it was on its neighbour before the
 // change; where that join didn't hold before (it's new: a swap's), it faces the head.
@@ -451,6 +451,7 @@ std::vector<edgesnap::Panel<M>> Shown(const std::vector<edgesnap::Panel<M>> &roo
         if (!Has(o.ghosts, p.id)) out.push_back(p);
     return out;
 }
+// ...and of panel ids (a re-placing's `stayed`), those not ghosts.
 template <class M>
 std::vector<int> Shown(const std::vector<int> &ids, const Options<M> &o) {
     std::vector<int> out;

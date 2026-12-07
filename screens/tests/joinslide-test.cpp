@@ -647,6 +647,10 @@ static void ghostNotRoot() {
     CentreOf(g, nearG);
     const R s = Resized(std::vector<P>{x, Resize(y2, 1.4, -1, 0)}, joins, std::vector<int>{13}, -1, nearG, kHead, {}, {g});
     check("...Y resized, the centre point by G's old place: X stays", s.ok && !s.poses.count(11));
+    // G itself nearest the centre point as it's hidden: it roots its own group, so both sides close in by half
+    const R h = HideSlide(std::vector<P>{x, y}, std::vector<P>{g}, joins, 12, false, -1, nearG, kHead);
+    check("...G hidden nearest the centre point: X and Y both close in onto its middle",
+          h.poses.count(11) && h.poses.count(13) && CornerGap(After(h, y), -0.6, 0, g, 0, 0) < 1e-3 && CornerGap(After(h, x), 0.6, 0, g, 0, 0) < 1e-3);
 }
 
 int main() {
