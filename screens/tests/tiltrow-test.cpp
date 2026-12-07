@@ -411,7 +411,8 @@ static void pcCentre() {
     centrepanel::Table told;
     told.Tell("pc", 10, {10, 11, 12, 13});
     const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
-    const int centreOfPc = CentreOf(s.ps, told.For(12, in).own, desktop), centreOfFrame = CentreOf(s.ps, told.For(1, in).own, desktop);
+    const int centreOfPc = CentreOf(s.ps, told.For(12, in).own, desktop);
+    const int centreOfFrame = CentreOf(s.ps, told.For(1, in).own, desktop);
     check("pc centre: a PC's panel goes by its primary's panel", centreOfPc == 10 && CentreOf(s.ps, told.For(13, in).own, desktop) == 10);
     check("pc centre: the Frame's desktop by Screen 1", centreOfFrame == 0);
     check("pc centre: its primary's panel never tilts", !Make(s.ps, s.joins, centreOfPc, 10, kHead).ok && !Offered(s.ps, s.joins, centreOfPc, 10, kHead));
