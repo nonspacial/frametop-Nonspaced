@@ -7677,6 +7677,11 @@ void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *r
         std::snprintf(reply, size, "ok");
         return;
     case vrcmd::Up: {
+        // "up lost": the hand or its ray went, not a drop: a swap the hand ray's drag armed isn't made (sent
+        // before the button's release, which comes the long way round, through SteamVR: vrpanelswap.cpp)
+        if (!std::strcmp(parsed.word, "lost"))
+            for (const auto &[i, s] : g_screens)
+                if (s.drag != Drag::None && OurPointer(s.dragDevice) > 0) SwapForget(i);
         if ((g_press.buttons & ButtonBit(BTN_LEFT)) && g_press.device != kNone && !IsHandController(g_press.device) &&
             !IsHandHolder(g_press.device))
             g_press.upAt = g_tick + 9;

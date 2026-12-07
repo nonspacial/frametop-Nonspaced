@@ -278,6 +278,33 @@ static void droppedPlaced() {
     check("dropped where it goes is where its drag began: placed all the same", r.ok && r.poses.count(1) && SamePose(r.poses.at(1), a.pose));
 }
 
+// A hidden neighbour's join re-pointed in a swap is judged once it's shown again (Sol, #21 round 2): N
+// joined right of A (1.6 m), hidden; B (1.0 m) swapped in for A: N's join is B's, unjudged, and shown
+// again where it was, 0.6 m off B's edge, it breaks.
+static void revealed() {
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9), b = Facing(2, 50, 2, 0.8, 1.0, 0.5625);
+    const P n = JoinedTo(Facing(3, -45, 2, 0, 1.6, 0.9), a, Rel::Right, Point::Centre);
+    std::map<int, Join> joins = {{3, {1, Rel::Right, Point::Centre}}};
+    double at[3];
+    CentreAt(a, at);
+    const Swapped<M> r = Swap(std::vector<P>{a, b}, joins, 2, 1, 1, at, kHead);   // (N hidden: not in the room)
+    check("the hidden one's join: re-pointed, left to judge", JoinAfter(r, 3) == (Join{2, Rel::Right, Point::Centre}) &&
+                                                                 r.deferred.count(3) && r.deferred.at(3) == JoinAfter(r, 3));
+    std::map<int, Join> deferred = r.deferred;
+    const P b2 = With(b, PoseAfter(r, b));
+    check("still hidden: not judged yet", Judge(std::vector<P>{b2}, r.joins, deferred).empty() && deferred.count(3));
+    check("shown again: it doesn't hold, broken", Judge(std::vector<P>{b2, n}, r.joins, deferred) == std::vector<int>{3} && deferred.empty());
+    // the same size: it holds, kept
+    const P c = Facing(4, 50, 2, 0.8, 1.6, 0.9);
+    const Swapped<M> q = Swap(std::vector<P>{a, c}, joins, 4, 1, 1, at, kHead);
+    std::map<int, Join> d2 = q.deferred;
+    check("the same size: shown again, it holds", Judge(std::vector<P>{With(c, PoseAfter(q, c)), n}, q.joins, d2).empty() && d2.empty());
+    // its join changed meanwhile (a drop, a profile): not this swap's to judge
+    std::map<int, Join> d3 = r.deferred, now = r.joins;
+    now[3] = {2, Rel::Left, Point::Top};
+    check("its join changed since: dropped from the judging, not broken", Judge(std::vector<P>{b2, n}, now, d3).empty() && d3.empty());
+}
+
 static void face() {
     const auto px = FaceTexture(32, 18, edgesnap::kCyan);
     const uint8_t *mid = &px[(9 * 32 + 16) * 4], *corner = &px[0];
@@ -297,6 +324,7 @@ int main() {
     droppedPlaced();
     equalSizes();
     turned();
+    revealed();
     face();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;

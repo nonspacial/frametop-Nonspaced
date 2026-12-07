@@ -99,6 +99,7 @@ struct Swapped {
     std::map<int, M> poses;                  // the panels that move, where to
     std::map<int, edgesnap::Join> joins;     // every join after (a panel not in it: not joined)
     std::vector<int> changed;                // the panels whose join changed
+    std::map<int, edgesnap::Join> deferred;  // joins re-pointed with an end not in the room: Judge them once shown
 };
 
 template <class M>
@@ -119,7 +120,7 @@ bool SamePose(const M &a, const M &b, double tol = 1e-5) {
 // panel's place, when it went). A panel whose join still holds where the exchange put it stays exactly
 // there (the same sizes: nothing re-faces the head); only where the sizes differ is it placed again. A join
 // of a moved panel that doesn't hold after (a loop of joins) is broken; one with an end not in `panels`
-// (hidden, say) is kept, re-pointed, as it can't be judged till both are shown.
+// (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).
 template <class M>
 Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b, int centre,
                 const double centreAt[3], const double head[3]) {
@@ -198,7 +199,9 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
         const int owner = it->first;
         const Join &j = it->second;
         const bool touched = moved[owner] || moved[j.to] || owner == a || owner == b || j.to == a || j.to == b;
-        const bool holds = !at.count(owner) || !at.count(j.to) || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
+        const bool unseen = !at.count(owner) || !at.count(j.to);
+        if (touched && unseen) out.deferred[owner] = j;
+        const bool holds = unseen || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
         it = touched && !holds ? out.joins.erase(it) : std::next(it);
     }
     // which panels' joins changed
@@ -213,6 +216,32 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     }
     out.ok = true;
     return out;
+}
+
+// The joins a swap left to judge (Swapped::deferred), judged once both their ends are in `shown` by the
+// same rule (edgesnap::Holds): those that don't hold are returned, to break; each judged leaves `deferred`.
+// One whose join in `joins` isn't the one deferred any more (a drop, a profile since) leaves it unjudged.
+template <class M>
+std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::map<int, edgesnap::Join> &joins,
+                       std::map<int, edgesnap::Join> &deferred) {
+    std::map<int, const edgesnap::Panel<M> *> by;
+    for (const auto &p : shown) by[p.id] = &p;
+    std::vector<int> broken;
+    for (auto it = deferred.begin(); it != deferred.end();) {
+        const auto j = joins.find(it->first);
+        if (j == joins.end() || !(j->second == it->second)) {
+            it = deferred.erase(it);
+            continue;
+        }
+        const auto o = by.find(it->first), t = by.find(it->second.to);
+        if (o == by.end() || t == by.end()) {
+            ++it;
+            continue;
+        }
+        if (!edgesnap::Holds(*o->second, *t->second, it->second)) broken.push_back(it->first);
+        it = deferred.erase(it);
+    }
+    return broken;
 }
 
 // The glow over the target's whole face: `w` x `h` RGBA (straight alpha) in `rgb` (0xRRGGBB, the edge

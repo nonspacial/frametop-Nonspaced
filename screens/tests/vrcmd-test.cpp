@@ -40,7 +40,7 @@ int main() {
         {"hold 5 250", Hold}, {"unfloat 5", Unfloat}, {"pose 5 1 0 0 0 0 1 0 1.6 0 0 1 -1", Pose},
         {"sub 5 1 10 20 300 200", Sub}, {"sub 5 1 off", Sub}, {"minimized 5 1", Minimized},
         {"moving 5 1", Moving}, {"torn 5 100 200", Torn}, {"carry toggle", CarryToggle}, {"carry take 5", CarryTake},
-        {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up},
+        {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up}, {"up lost", Up},
         {"windowdrag meta move resize none", WindowDrag}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
         {"shift 0.25 -1.5 30", Shift}, {"shift back", ShiftBack}, {"recentre 1 0.00", Recentre},
         {"arrangedfrom", ArrangedFrom}, {"arrangedfrom 0.5000 1.6000 -0.2000 25.00", ArrangedFrom},
@@ -107,6 +107,10 @@ int main() {
     check("curve 1 maybe: neither", V("curve 1 maybe") == Unknown);
     check("curve with a long word: %7s stops at 7, so not off", V("curve 1 offoffoff") == Unknown);
     check("pin with one word is no pin", V("pin all") == Unknown);
+    // the pointer helper's release of a hand ray's press: "up lost" when the hand or the ray went (no swap: #21)
+    check("up: not lost", Parse("up", c) == Up && c.word[0] == 0);
+    check("up lost", Parse("up lost", c) == Up && !std::strcmp(c.word, "lost"));
+    check("up with another word: unknown", V("up high") == Unknown);
     check("head is a prefix: headset is head", V("headset") == Head);
     check("reach is the whole word", V("reach") == Reach && V("reaches") == Unknown && V("reach 1") == Unknown && GroupOf(Reach) == ReadoutGroup);
     check("screens and state are prefixes", V("screens please") == Screens && V("statex") == State);

@@ -4,8 +4,9 @@
 // is armed and the target glows dim in the snap glow's colour (SNAP_GLOW_COLOR) over its whole face.
 // Leaving it, a two-hand turn or Alt's turn cancels it, and carry-all arms none. Nothing turns or moves a
 // panel while the hand has it (DEE-336): the swap happens on the drop, and only a deliberate one: a throw,
-// a push, Tab's next panel in Meta+A's carry, a game pausing the carry, a hand lost or a controller gone
-// cancel it (SwapForget before FinishDrag).
+// a push, Tab's next panel in Meta+A's carry, a game pausing the carry, a hand lost (a pinch's, or a hand
+// ray's: the pointer helper's "up lost") or a controller gone cancel it (SwapForget before FinishDrag). A
+// hidden panel's join re-pointed by a swap is judged once it's shown again (JudgeDeferred).
 //   Dropped armed (FinishDrag: in the room, not onto a wrist, the head or a screen), the two swap: each
 // keeps its size and takes the other's place, snap point and joins; their joined neighbours are placed
 // again from the centre panel outward, sliding where the sizes differ. The centre panel is the PC's primary
@@ -32,6 +33,9 @@ using SnapPanel = edgesnap::Panel<Mat>;
 // A hand's move of one panel, while it lasts (SwapForget at its end, or the panel's gone): its drag's
 // generation (Screen::dragGen), where it was when the hand took it, and what it's over.
 std::map<int, panelswap::Held<Mat>> g_drags;
+// Joins a swap re-pointed with an end hidden (panelswap::Swapped::deferred): judged once both are shown
+// (JudgeDeferred, each tick while there are any).
+std::map<int, edgesnap::Join> g_deferred;
 
 bool HeadAt(double out[3]) {
     Mat head;
@@ -146,11 +150,26 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
         if (i != index && i != d.with) std::printf("screen %d: slid to stay joined (a swap)\n", i + 1);
         desktop = desktop || o.Desktop();
     }
+    for (const auto &[i, j] : r.deferred) g_deferred[i] = j;
     std::fflush(stdout);
     KeepJoins(r.changed);   // (ft-layout hears once)
     if (desktop) ArrangeDesktopSoon();
     return true;
 }
+
+namespace {
+// A panel shown again: the joins a swap left to judge with it, judged now by the drop's rule (Holds), the
+// ones that don't hold broken and told to ft-layout once (Sol, #21 round 2). Each tick while any wait.
+void JudgeDeferred() {
+    if (g_deferred.empty()) return;
+    const std::vector<int> broken = panelswap::Judge(Swappable(-1), JoinsNow(), g_deferred);
+    for (int i : broken) {
+        g_screens.at(i).join = {};
+        std::printf("screen %d: shown again off where a swap re-pointed its join: not joined\n", i + 1);
+    }
+    if (!broken.empty()) std::fflush(stdout), KeepJoins(broken);
+}
+}  // namespace
 
 // ---------------------------------------------------------------- the glow
 
@@ -169,6 +188,7 @@ struct FaceGlow {
 }  // namespace
 
 void UpdateSwapGlow() {
+    JudgeDeferred();
     const int64_t now = NowMs();
     int target = -1;
     for (const auto &[i, d] : g_drags)
