@@ -302,9 +302,11 @@ extern Press g_press;
 
 extern bool g_vr;
 extern bool g_ctrl, g_alt, g_meta, g_shift;   // held on a keyboard (ft_vr_key)
-// ...or, for a laser action on panel `index`, by a touch on that panel's target too (touch modifiers)
+// ...or, for a laser action or a carry's key on panel `index`, by a touch on that panel's target too (touch
+// modifiers: vrmods.cpp)
 bool CtrlOn(int index);
 bool AltOn(int index);
+bool ShiftOn(int index);
 bool ModsOn(int index);
 // A laser's button on panel `index`: with Y touched, either hand's trigger on a move-all panel is
 // move-all's (Move All Windows from there) and the app gets neither it nor its release. True if used up
@@ -320,6 +322,7 @@ bool TouchTriggerUp(const vr::VREvent_t &ev);
 void MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev);
 vr::TrackedDeviceIndex_t HandAimDevice(int hand);   // ...that hand's controller, last seen there (kNone: none)
 int HandOf(uint32_t d);   // touchmods.h's FT_HAND_RIGHT or FT_HAND_LEFT for a hand's controller; -1 neither
+void ForgetHands();       // a role changed: HandOf asks SteamVR again
 bool OffersMoveAll(const Screen &s, int i);   // its bar's menu offers Move All Windows (vrbarmenu.cpp's KindOf)
 extern bool g_manual;   // the hide key's switch
 extern bool g_paused;   // Frametop paused for a VR game: everything hidden

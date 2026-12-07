@@ -310,7 +310,7 @@ check("...each controller was asked for as the second mode started, and its d-pa
 check("...and a squeeze in it leaves it", [8.0 + gp.GRIPS_HOLD <= t <= 8.0 + gp.GRIPS_HOLD + 0.1 for t in left[1:]], [True])
 
 
-# Council round 1, item 5: the right controller switched off with Y touched sends no last release, and
+# The right controller switched off with Y touched sends no last release, and
 # SteamVR keeps listing it, not connected. Its going silent has the controllers looked up soon, and Y
 # holds nothing; back on (its thumb off Y), it's asked for its whole state, and its touches count again.
 def faces(sent, after=-1.0):
@@ -337,7 +337,7 @@ check("...back on: asked for its whole state once as it talks again, and its tou
       (asks(server, R, 9.9), faces(sent, 10.0)), ([10.0], ["vrtouch right a"]))
 
 
-# Council round 1, item 11: paused or in a VR game, the face buttons hold nothing: with nothing else
+# Paused or in a VR game, the face buttons hold nothing: with nothing else
 # reading the controllers (no pause gesture, touch feed or gamepad mode), the reader doesn't read; with
 # the gesture set it reads, but not the face buttons. Back, it asks for every controller's whole state.
 holder = []

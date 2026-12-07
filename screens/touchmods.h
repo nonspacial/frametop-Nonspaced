@@ -62,7 +62,7 @@ static inline int ft_touch_target(const struct ft_touch_view *v) {
 // A laser action on panel `panel` (remote: a remote display's; gsapp: a gamescope app's; steam: Steam's
 // tile) counts the touch modifiers held on target `on` (Alt+click carrying a window, a carry's Ctrl and Alt
 // modes): only on their own target. A gamescope app's panel and Steam's tile are never one (no KWin there:
-// the gate's ft_vr_right_laser_panel gives neither, council round 3, Opus F2).
+// the gate's ft_vr_right_laser_panel gives neither).
 // The target of panel `panel`'s laser actions (FT_TOUCH_NONE for a gamescope app's and Steam's).
 static inline int ft_touch_panel_target(int panel, bool remote, bool gsapp, bool steam) {
     return gsapp || steam ? FT_TOUCH_NONE : remote ? panel : FT_TOUCH_DESKTOP;
@@ -223,7 +223,7 @@ static inline uint32_t ft_touch_colour(unsigned button) {
 // The tinted beams, one per hand (FT_HAND_RIGHT, FT_HAND_LEFT). Y's fuchsia shows on a laser exactly
 // where ft_touch_press would use its trigger up (move-all's gate open): on a move-all panel, where it moves
 // everything, and on our content that can't carry the rest (riding on a wrist, glued to another), where
-// nothing moves and the app still gets no click (council round 2, Opus F2: the beam tells the truth about
+// nothing moves and the app still gets no click (the beam tells the truth about
 // the trigger). The left's too. The modifiers' colours only on the right laser's touch panel (the
 // decision's). Where both are, they're one panel, and the beam has the modifiers' colours, then Y's.
 enum { FT_HAND_RIGHT, FT_HAND_LEFT, FT_HANDS };
@@ -312,7 +312,7 @@ static inline void ft_touch_routed(struct ft_touch *t, uint32_t code, bool route
 }
 
 // The 3D mouse's carry is over (or none runs): the keys it took as its mode, which never went down on the
-// desktop, are forgotten, so the next step presses those still wanted there (council round 3, Opus F1: one
+// desktop, are forgotten, so the next step presses those still wanted there (one
 // touched during the carry was never pressed after it, and the beam showed Ctrl that KWin didn't have).
 static inline void ft_touch_carry_over(struct ft_touch *t) {
     unsigned n = 0;
@@ -321,9 +321,15 @@ static inline void ft_touch_carry_over(struct ft_touch *t) {
     if (!(t->n = n)) t->on = FT_TOUCH_NONE;
 }
 
-// The relay's own F24 (a bound Meta tap's guard, input-relay.py) may go to `target`: no touch modifier
-// is down there. One that is already keeps the tap from being one, and a terminal would type the F24.
-static inline bool ft_touch_f24_ok(const struct ft_touch *t, int target) { return !t->n || t->on != target; }
+// The relay's own F24 (a bound Meta tap's guard, input-relay.py) may go to `target`: no touch modifier's
+// press reached it. One that did already keeps the tap from being one, and a terminal would type the F24. One
+// the 3D mouse's carry took as its mode never went down there (routed false): the tap needs its guard.
+static inline bool ft_touch_f24_ok(const struct ft_touch *t, int target) {
+    if (t->on != target) return true;
+    for (unsigned i = 0; i < t->n; ++i)
+        if (t->down[i].routed) return false;
+    return true;
+}
 
 // The touch holds `code` (a touch modifier) on `target`, whether its press reached the target or a 3D
 // mouse's carry took it as its mode (vr.cpp's CtrlOn, AltOn, ModsOn read this: ft_screens_touch_holds).
@@ -409,8 +415,8 @@ static inline struct ft_touch_step ft_touch_update(struct ft_touch *t, const str
 }
 
 // ft-screens lets go of every key ("keys release": a relay that started): what the touch has down comes up
-// first, on the target it went down on and its own way (ft_touch_up: a lone Alt's F24 first, council round
-// 2, R6: a bare Alt-up there opened an app's menu bar), then it's forgotten, and a button still touched holds
+// first, on the target it went down on and its own way (ft_touch_up: a lone Alt's F24 first: a bare
+// Alt-up there opened an app's menu bar), then it's forgotten, and a button still touched holds
 // nothing until it's let go (ft_touch_letgo).
 static inline struct ft_touch_step ft_touch_letgo_keys(struct ft_touch *t, bool others) {
     struct ft_touch_step s;
@@ -422,7 +428,7 @@ static inline struct ft_touch_step ft_touch_letgo_keys(struct ft_touch *t, bool 
 
 // Target `target` is about to let go of every key (the desktop's focused screen closing: compositor.c's
 // release_keys): what the touch has down there comes up first, its own way (ft_touch_up: a lone Alt's F24
-// first; council round 3, R5: a bare Alt-up there opened an app's menu bar), and is forgotten. The buttons
+// first: a bare Alt-up there opened an app's menu bar), and is forgotten. The buttons
 // aren't spent: one still touched goes down again with the next step, on a panel that's left.
 static inline struct ft_touch_step ft_touch_target_letgo(struct ft_touch *t, int target, bool others) {
     struct ft_touch_step s;
@@ -554,7 +560,7 @@ static inline bool ft_touch_route_key(struct ft_touch *t, struct ft_holds *h, in
 //   own  before it goes, the wearer's hand takes the target: the desktop for any press, and a remote display's
 //        host when someone of a Together room is at it (`peer`), as a keyboard's key there does (compositor.c's
 //        own_hand). What they hold there comes up first, so their later release can't let go of the touch's
-//        key the host has down with theirs (council round 2, R5).
+//        key the host has down with theirs.
 struct ft_touch_route { bool go, own; };
 static inline struct ft_touch_route ft_touch_route_of(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_key *k,
                                                       bool carry, bool peer, bool gone) {
@@ -649,7 +655,7 @@ static inline void ft_touch_aim_leave(struct ft_touch_aim *a, uint64_t overlay) 
 }
 // The panel the laser is on, if the overlay it went onto is still one of that panel's: its content
 // (`content`) or one of its n popups now (-1: none). A floating window that takes away a popup reaching past
-// its edge sends no leave: the laser on it is on nothing then, not on the window (council round 2, R3).
+// its edge sends no leave: the laser on it is on nothing then, not on the window.
 static inline int ft_touch_aim_still(const struct ft_touch_aim *a, uint64_t content, const uint64_t *popups, unsigned n) {
     if (a->panel < 0 || !a->overlay) return -1;
     if (a->overlay == content) return a->panel;
@@ -657,6 +663,25 @@ static inline int ft_touch_aim_still(const struct ft_touch_aim *a, uint64_t cont
         if (popups[i] == a->overlay) return a->panel;
     return -1;
 }
+
+// Which hand's controller each OpenVR device is (vr.cpp's HandOf: FT_HAND_RIGHT, FT_HAND_LEFT, -1 neither).
+// SteamVR is asked at most once a second a device (a role can move: a controller switched off, the 3D mouse
+// taking a hand's role), and again at once after it says a role changed (ft_hand_roles_changed, on its
+// TrackedDeviceRoleChanged): after a swap, a second of laser events was filed under the old hand, and the
+// touch modifiers followed the other laser.
+#define FT_HAND_DEVICES 64   // (OpenVR's k_unMaxTrackedDeviceCount)
+struct ft_hand_roles {
+    int hand[FT_HAND_DEVICES];
+    int64_t at_ms[FT_HAND_DEVICES];
+    bool known[FT_HAND_DEVICES];
+};
+// Device d's hand at now_ms; `ask` asks SteamVR.
+static inline int ft_hand_of(struct ft_hand_roles *r, unsigned d, int64_t now_ms, int (*ask)(unsigned)) {
+    if (d >= FT_HAND_DEVICES) return -1;
+    if (!r->known[d] || now_ms - r->at_ms[d] > 1000) r->hand[d] = ask(d), r->at_ms[d] = now_ms, r->known[d] = true;
+    return r->hand[d];
+}
+static inline void ft_hand_roles_changed(struct ft_hand_roles *r) { memset(r->known, 0, sizeof r->known); }
 
 // What the right laser's event is to the touch modifiers. A click or a scroll has them where the laser
 // is first (FT_TOUCH_SYNC); the laser's own moves (onto a panel, off it, onto its popup) wait for the end

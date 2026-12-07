@@ -1111,8 +1111,8 @@ static void keyboard_enter(struct server *s, struct wlr_surface *surface) {
 }
 
 // Every key ft-screens holds comes up, on the focused screen (or with the next focus). The touch modifiers
-// there first, their own way (touchmods.h's ft_touch_target_letgo: a lone Alt's F24 first; council round 3,
-// R5: a bare Alt-up with the rest opened an app's menu bar); still touched, they go down again.
+// there first, their own way (touchmods.h's ft_touch_target_letgo: a lone Alt's F24 first: a bare
+// Alt-up with the rest opened an app's menu bar); still touched, they go down again.
 static void touch_send(struct server *s, const struct ft_touch_key *k);
 static void release_keys(struct server *s, const char *why) {
     const struct ft_touch_step up = ft_touch_target_letgo(&s->touch, FT_TOUCH_DESKTOP,
@@ -1139,7 +1139,7 @@ static void release_all_keys(struct server *s, char *reply, int size) {
     const uint32_t stuck = s->keyboard.modifiers.depressed;
     if (spot_open(s)) spot_send(s, "keys release");
     // The touch modifiers come up first, on the target they went down on, their own way, as the touch's do
-    // (touchmods.h's ft_touch_letgo_keys: a lone Alt's F24 first; council round 2, R6: a bare Alt-up there
+    // (touchmods.h's ft_touch_letgo_keys: a lone Alt's F24 first: a bare Alt-up there
     // opened an app's menu). Still touched, they hold nothing until let go.
     const struct ft_touch_step up = ft_touch_letgo_keys(&s->touch, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
     for (unsigned i = 0; i < up.n; ++i) touch_send(s, &up.key[i]);
@@ -1401,7 +1401,7 @@ static void touch_step(struct server *s) {
         wlr_log(WLR_INFO, "touch modifiers: no touch set from the input relay for %d s", TOUCH_QUIET_MS / 1000);
     }
     // The 3D mouse's carry over: what it took as its mode, which never went down on the desktop, goes down
-    // there now if still wanted (touchmods.h's ft_touch_carry_over; council round 3, Opus F1)
+    // there now if still wanted (touchmods.h's ft_touch_carry_over)
     if (s->touch.n && !ft_vr_carry_active()) ft_touch_carry_over(&s->touch);
     // Nothing touched nor down (or Steam's PIN lock): no beam, nothing armed, and nothing to look up each
     // tick (the laser's panel and Full Keyboard over it, each hand's aim): said once as it goes so.

@@ -229,9 +229,9 @@ class TouchTracker:
         switched off with a thumb on Y, its last release never sent) has its touches and clicks dropped,
         and one that came back starts from nothing: its next message is a baseline (its clicks aren't
         presses), and the reader asks for its whole state (ControllerWatch). Returns the paths back, and the
-        datagrams for the helper: each side whose touch changed with it, as set_sides says them (council
-        round 2, R7: a touched controller that went left its side touched for the helper, while another
-        controller of that side, untouched, said nothing)."""
+        datagrams for the helper: each side whose touch changed with it, as set_sides says them (a touched
+        controller that went used to leave its side touched for the helper, while another controller of that
+        side, untouched, said nothing)."""
         gone = {p for p in self.sides if p not in online and p not in self.offline}
         back = {p for p in self.offline if p in online}
         for p in gone | back:

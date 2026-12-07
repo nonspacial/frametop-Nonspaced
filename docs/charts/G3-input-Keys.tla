@@ -46,6 +46,9 @@
               has down keeps a place for its release, and so do typing's focus there (fKept) and the
               keyboard's Right Shift (rDown). A press turned away leaves the key up there (sLost: the
               touch's or the keyboard's Left Shift), and its release goes nowhere either (R1: Reserve).
+              Council round 4 (2026-12-07): every click on r1's panel while typing's there says "focus"
+              again (Refocus), and typing's focus keeps one place however many come (R1: FocusOnce; fMore
+              counts the places it would keep beyond one, none in the code).
               The seat's focus and its owed releases are left out here: the other kinds check them.
    Restarts: the relay may die and come back (systemd restarts it). Toggles: pause and POINTER=0/1. *)
 EXTENDS Naturals
@@ -90,6 +93,7 @@ VARIABLES
   qn,          \* ...how many messages wait there (0 to Cap)
   rDown,       \* r1's host has the keyboard's Right Shift down (its press went)
   fKept,       \* typing's focus went to r1 (its "focus", or a typing key's press there): its blur keeps a place
+  fMore,       \* ...and the places it keeps beyond that one (0 with FocusOnce)
   sLost        \* the Left Shift's press to r1 was turned away (its queue full): it's up there while held
 
 Places == {"desktop", "r1", "r2"}
@@ -97,13 +101,13 @@ Keeps == {"r1"}   \* the remote displays that keep a touch's keys as typing leav
 Remotes == {"r1", "r2"}
 Sources == {"keys", "touch"}
 Cap == 3   \* the places in r1's queue (remote.c's FT_REMOTE_QUEUE, 64 there)
-Sock == <<stall, qn, rDown, fKept, sLost>>
+Sock == <<stall, qn, rDown, fKept, fMore, sLost>>
 TVars == <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying,
-           kbR, mask, aim, onPopup, clipAt, conn, stall, qn, rDown, fKept, sLost>>
+           kbR, mask, aim, onPopup, clipAt, conn, stall, qn, rDown, fKept, fMore, sLost>>
 vars == <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
           frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, seen, spent, laser, tOn, kb, kbOn,
           typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, mask, aim, onPopup, clipAt, conn,
-          stall, qn, rDown, fKept, sLost>>
+          stall, qn, rDown, fKept, fMore, sLost>>
 
 Keyboard == Kind \in {"key", "mod", "host"}
 \* the relay reads the device: a pass-through keyboard only while grabbed (else Steam reads it raw)
@@ -113,7 +117,7 @@ Active == pointerOn /\ ~paused  \* state["pointer"]
 TypeOK == /\ \A v \in {phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
                        frunner, frunnerHeld, vdev, nodeHeld, drv, drvDown, paused, pointerOn, seen, spent, kb,
                        game, relGame, bareUp, carrying, kbR, mask, onPopup, stall, rDown, fKept, sLost} : v \in BOOLEAN
-          /\ qn \in 0..Cap
+          /\ qn \in 0..Cap /\ fMore \in 0..Cap
           /\ aim \in Places \cup {"none"} /\ clipAt \subseteq Remotes /\ conn \in {"live", "down", "input"}
           /\ clicked \in {"none", "with", "without"}
           /\ laser \in Places \cup {"none"} /\ tOn \in Places \cup {"none"} /\ kbOn \in Places \cup {"none"}
@@ -131,7 +135,7 @@ Init == /\ phys = FALSE /\ relayUp = TRUE /\ typing \in BOOLEAN /\ focus \in BOO
         /\ down = [t \in Places |-> FALSE] /\ held = [t \in Places |-> {}]
         /\ game = FALSE /\ relGame = FALSE /\ clicked = "none" /\ bareUp = FALSE /\ carrying = FALSE
         /\ kbR = FALSE /\ mask = FALSE /\ aim = laser /\ onPopup = FALSE /\ clipAt = {typingTo} \cap Remotes
-        /\ conn = "live" /\ stall = FALSE /\ qn = 0 /\ rDown = FALSE /\ fKept = (typingTo = "r1") /\ sLost = FALSE
+        /\ conn = "live" /\ stall = FALSE /\ qn = 0 /\ rDown = FALSE /\ fKept = (typingTo = "r1") /\ fMore = 0 /\ sLost = FALSE
 
 \* ft-screens' handle_key for a press: Frunner, else the remote, else the desktop if it types there
 \* and a screen has focus ("ok typing goes to Steam", "ok no focus"); send_key ignores a second press
@@ -288,7 +292,7 @@ Accepts(t) == t # "r1" \/ conn # "down"
 Reserve == TRUE
 Dropping == FALSE
 Queues == stall \/ qn > 0
-Kept == (IF down["r1"] THEN 1 ELSE 0) + (IF rDown THEN 1 ELSE 0) + (IF fKept THEN 1 ELSE 0)
+Kept == (IF down["r1"] THEN 1 ELSE 0) + (IF rDown THEN 1 ELSE 0) + (IF fKept THEN 1 ELSE 0) + fMore
 \* a press to r1 is taken (`more`: places it keeps besides its release's: a typing key's, for the blur)
 PressGoes(more) == IF Dropping THEN ~stall
                    ELSE IF Reserve THEN qn + Kept + (IF Queues THEN 2 ELSE 1) + more <= Cap
@@ -369,7 +373,7 @@ TouchStep ==
   /\ \/ tOn # "none" /\ (~Wanted \/ tOn # laser) /\ Let(tOn, "touch") /\ tOn' = "none" /\ UNCHANGED clipAt
      \/ tOn = "none" /\ Wanted /\ Put(laser, "touch", 0) /\ tOn' = laser /\ clipAt' = TouchClip(laser)
   /\ UNCHANGED <<seen, spent, laser, kb, kbOn, typingTo, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup,
-                 stall, rDown, fKept>>
+                 stall, rDown, fKept, fMore>>
   /\ TouchSame
 \* the keyboard's Shift, left or right: down where typing goes, up where it went down (handle_key). Its press
 \* on a remote display is typing's: the clipboard goes there (ft-stream's g_clip.Focus); on r1 only if its
@@ -385,7 +389,7 @@ KbPress ==
           ELSE /\ Put(typingTo, "keys", more) /\ UNCHANGED rDown
                /\ fKept' = (fKept \/ (typingTo = "r1" /\ down'["r1"] /\ ~down["r1"]))
   /\ clipAt' = clipAt \cup ({typingTo} \cap (Remotes \ {"r1"})) \cup (IF typingTo = "r1" /\ fKept' THEN {"r1"} ELSE {})
-  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying, aim, onPopup, stall>>
+  /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying, aim, onPopup, stall, fMore>>
   /\ TouchSame
 KbRelease ==
   /\ Kind = "touch" /\ relayUp /\ kb /\ kb' = FALSE /\ kbOn' = "none" /\ kbR' = FALSE
@@ -394,7 +398,7 @@ KbRelease ==
        THEN LET goes == ReleaseGoes(rDown) IN /\ rDown' = (rDown /\ ~goes) /\ Waits(goes) /\ UNCHANGED <<down, held, sLost>>
        ELSE UNCHANGED <<down, held, rDown, qn, sLost>>
   /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp, carrying, aim, onPopup, clipAt,
-                 stall, fKept>>
+                 stall, fKept, fMore>>
   /\ TouchSame
 \* typing moves, the keyboard's key held or not; a remote display it leaves lets go of the keys' keys there
 \* (the keyboard's Shift comes up there), and keeps the touch's if its backend can (remote_blur: "blur keep"):
@@ -412,6 +416,7 @@ TypingMoves ==
                /\ UNCHANGED tOn
                /\ kbOn' = IF kbOn = typingTo THEN "none" ELSE kbOn
                /\ Waits(goes) /\ rDown' = (rDown /\ ~goes) /\ fKept' = (fKept /\ ~goes)
+               /\ fMore' = IF goes THEN 0 ELSE fMore
                /\ sLost' = (sLost /\ held'["r1"] # {})
                /\ clipAt' = (clipAt \ (IF goes THEN {"r1"} ELSE {})) \cup ({typingTo'} \cap Remotes)
      ELSE /\ IF typingTo # "desktop"
@@ -419,7 +424,7 @@ TypingMoves ==
                     /\ tOn' = IF tOn = typingTo THEN "none" ELSE tOn
                     /\ kbOn' = IF kbOn = typingTo THEN "none" ELSE kbOn
                ELSE UNCHANGED <<down, held, tOn, kbOn>>
-          /\ UNCHANGED <<rDown, sLost>>
+          /\ UNCHANGED <<rDown, sLost, fMore>>
           /\ IF typingTo' = "r1" /\ Accepts("r1")
                THEN LET goes == PressGoes(0)
                     IN /\ Waits(goes) /\ fKept' = goes
@@ -450,7 +455,7 @@ Forget(t) == /\ held' = [held EXCEPT ![t] = {}] /\ kbOn' = (IF kbOn = t THEN "no
 StreamEnds ==
   /\ Kind = "touch" /\ conn # "down" /\ conn' = "down"
   /\ Forget("r1") /\ down' = [down EXCEPT !["r1"] = FALSE] /\ clipAt' = clipAt \ {"r1"}
-  /\ stall' = FALSE /\ qn' = 0 /\ rDown' = FALSE /\ fKept' = FALSE /\ sLost' = FALSE
+  /\ stall' = FALSE /\ qn' = 0 /\ rDown' = FALSE /\ fKept' = FALSE /\ fMore' = 0 /\ sLost' = FALSE
   /\ UNCHANGED <<seen, spent, laser, kb, typingTo, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup>>
   /\ OthersSame
 \* The new one takes input (ft-stream's "input", Moonlight's connection up), and later shows its first picture
@@ -503,6 +508,24 @@ Click ==
   /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, bareUp, carrying, kbR, aim, onPopup, clipAt>>
   /\ UNCHANGED Sock /\ TouchSame
 
+\* A click on r1's panel while typing goes there says "focus" again (compositor.c's set_key_remote, remote.c's
+\* ft_remote_focus). With typing's focus kept there already, it keeps no other place: it goes if the socket has
+\* room now, or not at all (ft-stream's clipboard acts once), and changes nothing here; one that was turned
+\* away is tried again, as the first. Undo round 4's R1 (each "focus" kept another place, so a queue's worth of
+\* clicks left no room for any press there until typing left):
+\*   FocusOnce == FALSE
+FocusOnce == TRUE
+Refocus ==
+  /\ Kind = "touch" /\ typingTo = "r1" /\ Accepts("r1") /\ (~fKept \/ ~FocusOnce)
+  /\ LET goes == PressGoes(0)
+     IN /\ Waits(goes)
+        /\ IF fKept THEN fMore' = fMore + (IF goes THEN 1 ELSE 0) /\ UNCHANGED fKept
+                    ELSE fKept' = goes /\ UNCHANGED fMore
+        /\ clipAt' = clipAt \cup (IF goes THEN {"r1"} ELSE {})
+  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR,
+                 aim, onPopup, stall, rDown, sLost>>
+  /\ TouchSame
+
 \* R6: a new relay's "keys release" lets the touch's key up bare on a Moonlight stream (no guard: a lone Alt
 \* opens the app's menu bar)? Not with the fix: it comes up the touch's way. Undo R6 (as before, the bulk
 \* release first): RelayBare == tOn \in Keeps /\ down[tOn]
@@ -512,17 +535,17 @@ RelayBare == FALSE
 Fill ==
   /\ Kind = "touch" /\ conn # "down" /\ ~stall /\ stall' = TRUE
   /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim,
-                 onPopup, clipAt, qn, rDown, fKept, sLost>>
+                 onPopup, clipAt, qn, rDown, fKept, fMore, sLost>>
   /\ TouchSame
 Room ==
   /\ Kind = "touch" /\ stall /\ stall' = FALSE
   /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim,
-                 onPopup, clipAt, qn, rDown, fKept, sLost>>
+                 onPopup, clipAt, qn, rDown, fKept, fMore, sLost>>
   /\ TouchSame
 Flush ==
   /\ Kind = "touch" /\ ~stall /\ qn > 0 /\ qn' = qn - 1
   /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp, carrying, kbR, aim,
-                 onPopup, clipAt, stall, rDown, fKept, sLost>>
+                 onPopup, clipAt, stall, rDown, fKept, fMore, sLost>>
   /\ TouchSame
 \* A new relay's "keys release" through r1's queue: the touch's key there comes up (in its press's place),
 \* and typing's blur there lets go of the rest (in their places). Only these take places in the model
@@ -533,6 +556,7 @@ RelayR1 ==
       n == (IF tUp THEN 1 ELSE 0) + (IF bUp THEN 1 ELSE 0)
   IN /\ qn' = IF Queues /\ Accepts("r1") /\ ~Dropping THEN (IF qn + n > Cap THEN Cap ELSE qn + n) ELSE qn
      /\ rDown' = FALSE /\ sLost' = FALSE /\ fKept' = (fKept /\ typingTo # "r1") /\ UNCHANGED stall
+     /\ fMore' = IF typingTo = "r1" THEN 0 ELSE fMore
 
 Next == \/ /\ \/ Press \/ Release \/ Reconcile \/ TypingFlip \/ ApplyRoles \/ FocusLeave \/ FocusEnter \/ RemoteOn
               \/ RemoteOff \/ FrunnerOpen \/ FrunnerClose \/ Pause \/ Resume \/ PointerOff \/ PointerOn
@@ -552,7 +576,7 @@ Next == \/ /\ \/ Press \/ Release \/ Reconcile \/ TypingFlip \/ ApplyRoles \/ Fo
            /\ MaskStep
         \/ Hear \/ Lapse \/ LaserMoves \/ PopupMove \/ PopupGoes \/ TouchStep \/ KbPress \/ KbRelease \/ TypingMoves
         \/ StreamRestarts \/ StreamEnds \/ StreamInput \/ StreamLive \/ GameFlips \/ RelayLearnsGame \/ Click
-        \/ CarryFlips \/ Fill \/ Room \/ Flush
+        \/ CarryFlips \/ Fill \/ Room \/ Flush \/ Refocus
 
 Spec == Init /\ [][Next]_vars
 
@@ -573,6 +597,9 @@ HeldWhileHeld == Kind = "touch" =>
   /\ rDown => (kb /\ kbR /\ kbOn = "r1")
 \* r1's queue keeps a place for the release of each press its host has down, and for typing's blur (R1).
 RoomForReleases == qn + Kept <= Cap
+\* A press to r1 with its socket free and nothing waiting there is taken: the Left Shift is never turned away
+\* then (only a press whose release couldn't find room is, and with nothing waiting it always can).
+FreeTakesPress == [][(Kind = "touch" /\ ~Queues /\ ~sLost) => ~sLost']_vars
 \* With the relay caught up and ft-screens' step done, the touch holds the key exactly while touched,
 \* not paused nor spent, in no VR game, with the laser on a panel, and on that panel (where it really is:
 \* a popup and its window are one panel).

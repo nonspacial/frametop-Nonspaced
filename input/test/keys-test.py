@@ -2025,8 +2025,8 @@ def touch_modifiers():
     in, the touch set out to ft-screens ("touch a"), which decides what it holds and where (screens/touchmods.h),
     and a touched button's press taking its touch out before its mapping acts. One hold, one release, one press
     cancel, each waited for, not timed: the debounce, chords, resends, pauses and what waits behind a full socket
-    are input/test/touch-test.py's, at made-up times (council round 2, Opus F4: timed here, they failed now and
-    then under parallel jobs)."""
+    are input/test/touch-test.py's, at made-up times (timed here, they failed now and then under
+    parallel jobs)."""
     def until(done, timeout=3.0):
         """What ft-screens was sent, until done(it) or the timeout."""
         got, end = [], time.monotonic() + timeout

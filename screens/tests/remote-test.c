@@ -386,7 +386,7 @@ static bool focus_blur(void) {
     return true;
 }
 
-// Council round 1, items 1 and 4: a touch modifier's key goes marked ("key 42 1 touch": no clipboard
+// A touch modifier's key goes marked ("key 42 1 touch": no clipboard
 // moment, ft-stream.cpp), and ft-screens hears when nothing it sent is down on a host any more: a stream
 // going live (what came before it read went nowhere), and one ending (a stop, a drop, a restart).
 static bool touch_keys_and_resets(void) {
@@ -404,7 +404,7 @@ static bool touch_keys_and_resets(void) {
     return true;
 }
 
-// Council round 2, R1: Moonlight takes input before its first picture. ft-stream says so ("input"):
+// Moonlight takes input before its first picture. ft-stream says so ("input"):
 // ft-screens forgets what it held there then, not again as the picture comes (a touch's Shift pressed
 // between the two was forgotten, and its release never sent), and before it no key goes there (it would
 // reach the host after the reset, held by nobody).
@@ -428,8 +428,8 @@ static bool input_before_live(void) {
     return true;
 }
 
-// Council round 2, R2 (issue #36): a key's press and release its socket has no room for wait, in order,
-// and go as it has room; motion may go missing. Council round 3, R1: each press the host has down keeps a
+// Issue #36: a key's press and release its socket has no room for wait, in order,
+// and go as it has room; motion may go missing. Each press the host has down keeps a
 // place for its release, one from before the socket filled too, so a new press goes missing once its
 // release wouldn't find room, and so does the release of one that went missing (it took the place of the
 // touch's Shift-up, and Shift stayed down on the host). FT_REMOTE_QUEUE is 8 here: Shift keeps one, and
@@ -449,7 +449,7 @@ static bool full_socket(void) {
     return true;
 }
 
-// Council round 3, R2: a button pressed on a live panel and released over one still connecting comes up
+// A button pressed on a live panel and released over one still connecting comes up
 // through the stream it went down on, and nothing holds it after.
 static bool release_where_pressed(void) {
     start(101, "192.0.2.7", "display:X", 60);
@@ -469,7 +469,7 @@ static bool release_where_pressed(void) {
     return true;
 }
 
-// Council round 3, R3: a ring buffer taken off the panel while an ordered message waits goes back once the
+// A ring buffer taken off the panel while an ordered message waits goes back once the
 // socket has room, after it (a KWin window's stream had three, and its picture stopped).
 static bool owed_buffers(void) {
     start(101, "192.0.2.7", "ring", 60);
@@ -480,6 +480,41 @@ static bool owed_buffers(void) {
     run(1500);                                             // its three pictures: 0 and 1 come off the panel
     read_log();
     EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d30 R0 R1 "));
+    return true;
+}
+
+// Every click on the panel typing has says "focus" again, and its blur keeps one place in the queue however
+// many come: each used to keep another, and after a queue's worth of clicks (64; 8 here) every key's press
+// there went nowhere until typing left.
+static bool refocus(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    for (int i = 0; i < 100; ++i) ft_remote_focus(100);
+    ft_remote_key(100, 30, true);
+    ft_remote_key(100, 30, false);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d30 u30 "));
+    return true;
+}
+
+// A lone Alt's release goes with its F24 guard before it (F24 down, F24 up, Alt up) once its press went, the
+// queue nearly full: its press keeps the places the guard takes. The guard's press used to find no room
+// while Alt's release went in its own place, and the host opened its menu bar on the bare Alt.
+static bool guarded_alt(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) ft_remote_event(&e);              // (the socket fills)
+    ft_remote_touch_key(100, KEY_LEFTALT, true);                       // waits
+    for (uint32_t k = 30; k < 36; ++k) ft_remote_key(100, k, true);    // the queue fills: one waits
+    ft_remote_touch_key(100, KEY_F24, true);                           // the lone Alt's guard...
+    ft_remote_touch_key(100, KEY_F24, false);
+    ft_remote_touch_key(100, KEY_LEFTALT, false);                      // ...and its release
+    for (uint32_t k = 36; k-- > 30;) ft_remote_key(100, k, false);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d56 d30 d194 u194 u56 u30 "));
     return true;
 }
 
@@ -732,6 +767,7 @@ int main(int argc, char **argv) {
         {"apple backend", apple_backend},   {"touch keys and resets", touch_keys_and_resets},
         {"input before live", input_before_live}, {"full socket", full_socket},
         {"release where pressed", release_where_pressed}, {"owed buffers", owed_buffers},
+        {"refocus", refocus}, {"guarded alt", guarded_alt},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

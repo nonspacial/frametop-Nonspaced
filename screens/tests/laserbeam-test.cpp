@@ -222,7 +222,7 @@ int main() {
         check("a chord: its colours take turns, segment by segment, in the order given", alternate);
         check("...the first at the controller's end (the top row)", rgbAt(b, 0, 3) == two[0] && rgbAt(c, laserbeam::kSegPx, 3) == three[1]);
         // opaque across SteamVR's beam (kSteamVrBeam, assumed) and kCoreMargin more each side, so none of its
-        // white or cyan shows beside it, nor beside one a little wider (council round 1); at most its
+        // white or cyan shows beside it, nor beside one a little wider; at most its
         // outermost texel each side soft, and that one more than half opaque
         int opaque = 0;
         bool edges = true;
