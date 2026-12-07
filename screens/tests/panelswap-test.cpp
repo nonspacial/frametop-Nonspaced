@@ -1,0 +1,239 @@
+// Swapping two panels (screens/panelswap.h): over the inner half and not the edges, arming after half a
+// second and cancelling on leaving, the swap keeping each panel's size, its neighbours sliding away from
+// the centre panel, the centre point going with the centre panel, and the joins re-pointed.
+#include "../panelswap.h"
+
+#include <cmath>
+#include <cstdio>
+
+static int failed = 0;
+static void check(const char *what, bool ok) {
+    failed += !ok;
+    std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+}
+static bool near(double a, double b, double tol = 1e-3) { return std::fabs(a - b) < tol; }
+
+struct M {  // as vr::HmdMatrix34_t
+    float m[3][4];
+};
+using namespace panelswap;
+using edgesnap::Join;
+using edgesnap::Point;
+using edgesnap::Rel;
+using P = edgesnap::Panel<M>;
+
+static const double kHead[3] = {0, 1.6, 0};
+
+// A panel facing the head, its centre `dist` out at `yawDeg` round it (positive: to the left), `up` above
+// the eyes, w x h metres.
+static P Facing(int id, double yawDeg, double dist, double up, double w, double h, double curve = 0) {
+    const double a = yawDeg * M_PI / 180;
+    const double at[3] = {kHead[0] - std::sin(a) * dist, kHead[1] + up, kHead[2] - std::cos(a) * dist};
+    M head = posemath::Translation<M>(kHead[0], kHead[1], kHead[2]);
+    P p;
+    p.id = id, p.pose = posemath::FacingPose(at, head), p.width = w, p.height = h, p.curve = curve;
+    return p;
+}
+// p moved along its own axes by (dx, dy, dz).
+static P Along(P p, double dx, double dy, double dz) {
+    for (int i = 0; i < 3; ++i) p.pose.m[i][3] += float(p.pose.m[i][0] * dx + p.pose.m[i][1] * dy + p.pose.m[i][2] * dz);
+    return p;
+}
+static P With(P p, const M &pose) { return p.pose = pose, p; }
+// p joined to n by j: placed there (as a let-go snapped puts it).
+static P JoinedTo(P p, const P &n, Rel rel, Point point) { return With(p, edgesnap::Place(p, n, Join{n.id, rel, point}, kHead)); }
+static double Apart(const M &a, const M &b) { return std::hypot(a.m[0][3] - b.m[0][3], a.m[1][3] - b.m[1][3], a.m[2][3] - b.m[2][3]); }
+static double CornerGap(const P &a, double au, double av, const P &b, double bu, double bv) {
+    double x[3], y[3];
+    edgesnap::At(a, au, av, x), edgesnap::At(b, bu, bv, y);
+    return std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+static M PoseAfter(const Swapped<M> &r, const P &p) {
+    const auto it = r.poses.find(p.id);
+    return it == r.poses.end() ? p.pose : it->second;
+}
+static bool Changed(const Swapped<M> &r, int id) {
+    for (int c : r.changed)
+        if (c == id) return true;
+    return false;
+}
+static Join JoinAfter(const Swapped<M> &r, int id) {
+    const auto it = r.joins.find(id);
+    return it == r.joins.end() ? Join{} : it->second;
+}
+static bool Holding(const Swapped<M> &r, const P &owner, const P &to) {
+    return edgesnap::Holds(With(owner, PoseAfter(r, owner)), With(to, PoseAfter(r, to)), JoinAfter(r, owner.id));
+}
+
+static void over() {
+    const P n = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const std::vector<P> others = {n};
+    const P m = Facing(2, 0, 2, 0, 0.8, 0.45);
+    check("its centre on the other's centre: over it", Over(m, others, kHead) == 1);
+    check("in its inner half across (0.39 of 0.4 m off)", Over(Along(m, 0.39, 0, 0), others, kHead) == 1);
+    check("...but not at its edge (0.41 off): that's the edge snap's", Over(Along(m, 0.41, 0, 0), others, kHead) == -1);
+    check("in its inner half up and down (0.22 of 0.225 m)", Over(Along(m, 0, -0.22, 0), others, kHead) == 1);
+    check("...not past it (0.23)", Over(Along(m, 0, 0.23, 0), others, kHead) == -1);
+    check("seen from the head: nearer, its line from the head still meets the inner half", Over(Along(m, 0.3, 0, 0.4), others, kHead) == 1);
+    check("...and off it, though straight out from the inner half", Over(Along(m, 0.36, 0, 0.45), others, kHead) == -1);
+    check("half a metre or more in front of it: not over it", Over(Along(m, 0, 0, 0.55), others, kHead) == -1);
+    check("just behind it: over it", Over(Along(m, 0, 0, -0.3), others, kHead) == 1);
+    P away = n;
+    for (int i = 0; i < 3; ++i) away.pose.m[i][0] = -away.pose.m[i][0], away.pose.m[i][2] = -away.pose.m[i][2];   // its back to the head
+    check("seen from behind: not over it", Over(m, std::vector<P>{away}, kHead) == -1);
+    const P behind = Along(Facing(3, 0, 2, 0, 1.6, 0.9), 0, 0, -0.3);
+    check("two behind each other: the nearer the head", Over(Along(m, 0, 0, 0.1), std::vector<P>{behind, n}, kHead) == 1);
+    check("itself: never", Over(m, std::vector<P>{With(Facing(2, 0, 2, 0, 1.6, 0.9), m.pose)}, kHead) == -1);
+    const P curved = Facing(4, 0, 2, 0, 1.6, 0.9, 2.0);
+    check("a curved panel's inner half", Over(Along(m, 0.35, 0, 0.02), std::vector<P>{curved}, kHead) == 4);
+}
+
+static void arming() {
+    Hover h;
+    Step(h, 1, 1000);
+    check("over it: not armed at once", Armed(h, 1000) == -1);
+    for (int64_t t = 1010; t < 1500; t += 10) Step(h, 1, t);
+    Step(h, 1, 1499);
+    check("...nor at 499 ms", Armed(h, 1499) == -1 && !h.armed);
+    Step(h, 1, 1500);
+    check("armed at half a second", Armed(h, 1500) == 1);
+    Step(h, -1, 1510);
+    check("leaving it cancels", Armed(h, 1510) == -1 && !h.armed);
+    Step(h, 1, 1520);
+    Step(h, 1, 1700);
+    check("back over it: from the start again", Armed(h, 1700) == -1);
+    Step(h, 1, 1900);
+    Step(h, 1, 2020);
+    check("...armed half a second after coming back", Armed(h, 2020) == 1);
+    Step(h, 2, 2030);
+    check("onto another: that one, from the start", h.target == 2 && Armed(h, 2030) == -1);
+    Hover g;
+    for (int64_t t = 0; t <= 600; t += 100) Step(g, 3, t);
+    check("armed", Armed(g, 600) == 3);
+    check("no hand move for over a quarter second (a two-hand turn): not armed to drop", Armed(g, 900) == -1);
+    Step(g, 3, 900);
+    check("...and the hover starts again when the hand moves it", Armed(g, 900) == -1 && g.since == 900);
+}
+
+// A row: the centre panel C (1.6 m), A joined right of it at its centre (1.6 m), D right of A (1.2 m);
+// B (1.0 m) on its own up and to the left.
+struct Row {
+    P c = Facing(1, 0, 2, 0, 1.6, 0.9), a, d, b;
+    std::map<int, Join> joins;
+    Row() {
+        a = JoinedTo(Facing(2, -45, 2, 0, 1.6, 0.9), c, Rel::Right, Point::Centre);
+        d = JoinedTo(Facing(3, -80, 2, 0, 1.2, 0.675), a, Rel::Right, Point::Centre);
+        b = Facing(4, 40, 2, 0.8, 1.0, 0.5625);
+        joins = {{2, {1, Rel::Right, Point::Centre}}, {3, {2, Rel::Right, Point::Centre}}};
+    }
+    std::vector<P> all() const { return {c, a, d, b}; }
+};
+static double CentreAt(const P &p, double out[3]) {
+    for (int i = 0; i < 3; ++i) out[i] = p.pose.m[i][3];
+    return 0;
+}
+
+static void unjoined() {
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9), b = Facing(2, 50, 2.5, 0.3, 1.0, 0.5625);
+    double c[3];
+    CentreAt(a, c);
+    const Swapped<M> r = Swap(std::vector<P>{a, b}, {}, 1, 2, 1, c, kHead);
+    check("two on their own swap", r.ok);
+    check("...each where the other was, turned as it was", SamePose(r.poses.at(1), b.pose) && SamePose(r.poses.at(2), a.pose));
+    check("...each its own size (the corners of the bigger out past the smaller's)",
+          CornerGap(With(a, r.poses.at(1)), 0.8, 0.45, b, 0.5, 0.28125) > 0.2);
+    check("...no joins", r.joins.empty() && r.changed.empty());
+    check("itself, or a panel not there: no swap", !Swap(std::vector<P>{a, b}, {}, 1, 1, 1, c, kHead).ok &&
+                                                       !Swap(std::vector<P>{a, b}, {}, 1, 7, 1, c, kHead).ok);
+}
+
+static void inARow() {
+    const Row w;
+    double c[3];
+    CentreAt(w.c, c);
+    // B (1.0 m) dropped on A: B joins C where A was, D slides 0.6 m in to stay joined, A goes up where B was
+    const Swapped<M> r = Swap(w.all(), w.joins, 4, 2, 1, c, kHead);
+    check("swapped", r.ok);
+    check("the centre panel doesn't move", !r.poses.count(1));
+    check("B takes A's join: right of C at its centre", JoinAfter(r, 4) == (Join{1, Rel::Right, Point::Centre}) && Holding(r, w.b, w.c));
+    check("...corner to corner with C, at its own size", CornerGap(With(w.b, PoseAfter(r, w.b)), -0.5, 0, w.c, 0.8, 0) < 1e-3);
+    check("D's join to A is B's now, and holds", JoinAfter(r, 3) == (Join{4, Rel::Right, Point::Centre}) && Holding(r, w.d, w.b));
+    check("...D slid in toward the centre panel, onto B's edge", CornerGap(With(w.d, PoseAfter(r, w.d)), -0.6, 0, With(w.b, PoseAfter(r, w.b)), 0.5, 0) < 1e-3);
+    double was[3], now[3];
+    edgesnap::At(w.d, -0.6, 0, was), edgesnap::At(With(w.d, PoseAfter(r, w.d)), -0.6, 0, now);
+    check("...by about the 0.6 m B is narrower", near(std::hypot(was[0] - now[0], was[2] - now[2]), 0.6, 0.05));
+    check("A where B was, not joined (B wasn't)", SamePose(r.poses.at(2), w.b.pose) && !JoinAfter(r, 2).on());
+    check("the joins that changed: A, B and D", r.changed.size() == 3 && Changed(r, 2) && Changed(r, 3) && Changed(r, 4));
+
+    // A and D swapped within the row: D right of C, A right of D
+    const Swapped<M> s = Swap(w.all(), w.joins, 2, 3, 1, c, kHead);
+    check("two in one row: D next to C, A past it", JoinAfter(s, 3) == (Join{1, Rel::Right, Point::Centre}) &&
+                                                     JoinAfter(s, 2) == (Join{3, Rel::Right, Point::Centre}) && Holding(s, w.d, w.c) &&
+                                                     Holding(s, w.a, w.d));
+    check("...each at its own size, edge to edge", CornerGap(With(w.d, PoseAfter(s, w.d)), -0.6, 0.3375, w.c, 0.8, 0.3375) < 1e-3 &&
+                                                       CornerGap(With(w.a, PoseAfter(s, w.a)), -0.8, 0, With(w.d, PoseAfter(s, w.d)), 0.6, 0) < 1e-3);
+    check("...C and B stay", !s.poses.count(1) && !s.poses.count(4));
+}
+
+static void centrePanel() {
+    // L - C - R, the centre panel C (1.6 m) between two 1.2 m panels; B (1.0 m) on its own above
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P l = JoinedTo(Facing(2, 40, 2, 0, 1.2, 0.675), c, Rel::Left, Point::Centre);
+    const P r = JoinedTo(Facing(3, -40, 2, 0, 1.2, 0.675), c, Rel::Right, Point::Centre);
+    const P b = Facing(4, 0, 2, 1.0, 1.0, 0.5625);
+    const std::map<int, Join> joins = {{2, {1, Rel::Left, Point::Centre}}, {3, {1, Rel::Right, Point::Centre}}};
+    double at[3];
+    CentreAt(c, at);
+    const Swapped<M> s = Swap(std::vector<P>{c, l, r, b}, joins, 1, 4, 1, at, kHead);
+    check("the centre panel swapped: it goes where B was, and the centre point with it", SamePose(s.poses.at(1), b.pose));
+    check("...B takes its place, centred where it was", near(Apart(s.poses.at(4), c.pose), 0));
+    check("...L and R joined to B now, holding", JoinAfter(s, 2) == (Join{4, Rel::Left, Point::Centre}) &&
+                                                     JoinAfter(s, 3) == (Join{4, Rel::Right, Point::Centre}) && Holding(s, l, b) && Holding(s, r, b));
+    check("...they slid in 0.3 m each side, onto B's narrower edges",
+          CornerGap(With(l, PoseAfter(s, l)), 0.6, 0, With(b, PoseAfter(s, b)), -0.5, 0) < 1e-3 &&
+              CornerGap(With(r, PoseAfter(s, r)), -0.6, 0, With(b, PoseAfter(s, b)), 0.5, 0) < 1e-3 &&
+              CornerGap(With(l, PoseAfter(s, l)), 0.6, 0, l, 0.6, 0) > 0.299 && CornerGap(With(l, PoseAfter(s, l)), 0.6, 0, l, 0.6, 0) < 0.301);
+
+    // C swapped with R in its own row: C goes where R was and the row goes by it
+    const Swapped<M> t = Swap(std::vector<P>{c, l, r, b}, joins, 1, 3, 1, at, kHead);
+    check("swapped with its neighbour: the centre panel centred where R was", near(Apart(t.poses.at(1), r.pose), 0));
+    check("...R's join is C's now, turned round: C right of R", JoinAfter(t, 1) == (Join{3, Rel::Right, Point::Centre}) &&
+                                                                      !JoinAfter(t, 3).on() && Holding(t, c, r));
+    check("...L left of R, holding", JoinAfter(t, 2) == (Join{3, Rel::Left, Point::Centre}) && Holding(t, l, r));
+    check("...R's right edge on C's left: R placed from C, the other way round its join",
+          CornerGap(With(r, PoseAfter(t, r)), 0.6, 0, With(c, PoseAfter(t, c)), -0.8, 0) < 1e-3);
+}
+
+static void stackedAndBroken() {
+    // P above A at its left edge; swapping A (1.6 m) with B (1.0 m): P above B at its left edge
+    const P a = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P p = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675), a, Rel::Above, Point::Left);
+    const P b = Facing(3, -60, 2, 0, 1.0, 0.5625);
+    std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Left}}, {9, {1, Rel::Right, Point::Top}}};   // (9: hidden, not in the room)
+    double at[3];
+    CentreAt(a, at);
+    const Swapped<M> s = Swap(std::vector<P>{a, p, b}, joins, 1, 3, 1, at, kHead);
+    check("the panel above A is above B now, at its left edge", JoinAfter(s, 2) == (Join{3, Rel::Above, Point::Left}) && Holding(s, p, b));
+    check("...its left corner on B's", CornerGap(With(p, PoseAfter(s, p)), -0.6, -0.3375, With(b, PoseAfter(s, b)), -0.5, 0.28125) < 1e-3);
+    check("a join of a panel not in the room to one swapped breaks", !JoinAfter(s, 9).on() && Changed(s, 9));
+}
+
+static void face() {
+    const auto px = FaceTexture(32, 18, edgesnap::kCyan);
+    const uint8_t *mid = &px[(9 * 32 + 16) * 4], *corner = &px[0];
+    check("the face glow: cyan all over, solid in the middle, soft at its corners",
+          mid[0] == 0x00 && mid[1] == 0xe5 && mid[2] == 0xff && mid[3] == 255 && corner[3] < 100 && corner[3] > 0);
+    check("...shown dim", kFaceAlpha > 0.1f && kFaceAlpha < 0.5f);
+}
+
+int main() {
+    over();
+    arming();
+    unjoined();
+    inARow();
+    centrePanel();
+    stackedAndBroken();
+    face();
+    std::printf("%s\n", failed ? "FAILED" : "all passed");
+    return failed != 0;
+}

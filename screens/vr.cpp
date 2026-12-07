@@ -2049,6 +2049,7 @@ void EndDrag(Screen &s) {
     s.dockOn = -1;
     s.pinTarget = s.onWrist = kNone;
     s.snapNow = s.kdeSpot = {};   // (its glow fades: UpdateSnapGlow)
+    SwapForget(ScreenIndexOf(s));   // (a swap it was over: FinishDrag took it first)
     LightBar(s, false);
     ApplyAlpha(s);
     if (moved) FitCurve(s);
@@ -2146,9 +2147,12 @@ void FinishDrag(Screen &s, int index) {
     const vr::TrackedDeviceIndex_t target = s.pinTarget;
     const int dockOn = s.dockOn;
     const edgesnap::Join snapped = s.snapNow;
+    const SwapDrop swap = SwapTake(index);   // (armed over another's middle: vrpanelswap.cpp)
     EndDrag(s);
-    // a move by hand let go: joined where it snapped, or not joined (onto a wrist, the head or a screen: not)
-    if (moved && !all) SnapDropped(s, index, target == kNone && dockOn < 0 ? snapped : edgesnap::Join{});
+    // a move by hand let go: swapped with the panel it was dropped on the middle of, else joined where it
+    // snapped, or not joined (onto a wrist, the head or a screen: neither)
+    const bool inRoom = target == kNone && dockOn < 0;
+    if (moved && !all && !(inRoom && SwapDropped(s, index, swap))) SnapDropped(s, index, inRoom ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
     if (resized) FaceAfterResize(s, index);
     Mat p;

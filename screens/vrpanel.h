@@ -510,6 +510,28 @@ bool SetKdeSpot(int index, const edgesnap::Join &j, int gen);   // `kdespot`, ft
 void KdeSpotForget();   // a question waiting for it is forgotten: its answer is late (a drop, a two-hand turn)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
+uint32_t SnapGlowColor();
+// ...for a swap: the panels a snap can go to but panel `index`, how a snap sees panel `index` at p, and
+// the joins of `changed` to ft-layout, in one run.
+std::vector<edgesnap::Panel<Mat>> SnapOthers(int index);
+edgesnap::Panel<Mat> SnapPanelAt(int index, const Screen &s, const Mat &p);
+void KeepJoins(const std::vector<int> &changed);
+// vrpanelswap.cpp: swapping two panels (panelswap.h). SwapHover, from SnapMove on each hand's move: true
+// while the panel is over another's inner half (no edge snap then), arming a swap after half a second;
+// SwapArmed, the panel it would swap with now (-1: none). SwapTake as a move is let go (before EndDrag,
+// whose SwapForget forgets the drag's hover), and SwapDropped after it: the two swapped and their joined
+// neighbours placed again (false: no swap, dropped as it is). UpdateSwapGlow (from UpdateSnapGlow): the
+// target's dim glow.
+struct SwapDrop {
+    int with = -1;      // the panel to swap with (-1: none armed)
+    Mat from{};         // where the dropped panel was when the hand took it
+};
+bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw);
+int SwapArmed(int index);
+SwapDrop SwapTake(int index);
+void SwapForget(int index);
+bool SwapDropped(Screen &s, int index, const SwapDrop &d);
+void UpdateSwapGlow();
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();

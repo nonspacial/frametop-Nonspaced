@@ -368,7 +368,7 @@ static void CarryUndoAll() {
     // neighbours' joins to it, and ft-layout hears only how they end up
     HoldJoinKeeping();
     for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) s.snapNow = s.kdeSpot = {};
+        if (s.toggleCarry) s.snapNow = s.kdeSpot = {}, SwapForget(i);   // (nor a swap)
     CarryLetGo("Backspace: back as it was");
     CarryFollowEnd();
     bool screens = false;
