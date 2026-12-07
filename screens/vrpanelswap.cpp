@@ -101,6 +101,21 @@ void SwapForgetBy(vr::TrackedDeviceIndex_t dev) {
         if (s.drag != Drag::None && s.dragDevice == dev) SwapForget(i);
 }
 
+// The centre panel: Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or
+// not; a PC's panels too until ft-screens knows the PC's primary monitor (#19).
+int CentrePanelAt(const double eye[3], double out[3]) {
+    for (int k = 0; k < 3; ++k) out[k] = eye[k];
+    const auto c = g_screens.find(0);
+    Mat cp;
+    if (c != g_screens.end() && ScreenPose(c->second, &cp))
+        for (int k = 0; k < 3; ++k) out[k] = cp.m[k][3];
+    return c != g_screens.end() ? 0 : -1;
+}
+
+void JudgeLater(const std::map<int, edgesnap::Join> &deferred) {
+    for (const auto &[i, j] : deferred) g_deferred[i] = j;
+}
+
 bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     const auto bt = g_screens.find(d.with);
     Mat head, bp;
@@ -118,14 +133,9 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     b->curve = FittedCurveAt(bt->second, d.from, head);
     const double bCurve = b->curve;
     panels.push_back(a);
-    // the centre panel: Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1), hidden or
-    // not; a PC's panels too until ft-screens knows the PC's primary monitor (#19)
-    double centreAt[3] = {eye[0], eye[1], eye[2]};
-    const auto c = g_screens.find(0);
-    Mat cp;
-    if (c != g_screens.end() && ScreenPose(c->second, &cp))
-        for (int k = 0; k < 3; ++k) centreAt[k] = cp.m[k][3];
-    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, c != g_screens.end() ? 0 : -1, centreAt, eye);
+    double centreAt[3];
+    const int centre = CentrePanelAt(eye, centreAt);
+    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye);
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {
@@ -150,7 +160,7 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
         if (i != index && i != d.with) std::printf("screen %d: slid to stay joined (a swap)\n", i + 1);
         desktop = desktop || o.Desktop();
     }
-    for (const auto &[i, j] : r.deferred) g_deferred[i] = j;
+    JudgeLater(r.deferred);
     std::fflush(stdout);
     KeepJoins(r.changed);   // (ft-layout hears once)
     if (desktop) ArrangeDesktopSoon();

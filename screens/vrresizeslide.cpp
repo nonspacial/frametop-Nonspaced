@@ -1,0 +1,139 @@
+// Resizing a joined panel slides its neighbours (#22, as decided on #6 point 7; joinslide.h has the rule):
+// its joined group is placed again from the centre panel outward, so its neighbours slide away from the
+// centre panel to stay joined, the resized panel goes back on its own join (facing you again), and rows
+// above and below ride along where their own row has room, or stay with their joins judged.
+//   A user's resize of a panel counts: a laser's corner or edge (vr.cpp's UpdateDrag; both panels of a
+// grab between two, vrresizeboth.cpp), a hand's pinch at a corner or tab (the hand carry's Resize), the
+// fists' stretch (EndFarStretch), and the wheel on a PC window's panel's corner (ScaleWindowPanel). Not a
+// two-hand stretch (a move: its drop judges its joins, SnapDropped), `width` (ft-layout placing a layout
+// or profile), a tile's (the tiles place their own), "grab that" or a throw's width, nor a panel sized by
+// what it shows.
+//   Nothing slides while the resize goes on: the laser's point on the panel sets its size, and a panel
+// moving under it feeds back (DEE-336). Let go (ResizeLetGo), the slide runs on the next tick; the wheel's
+// once it has rested a moment (ResizeWheeled). A size that settles later (a floating window's answer, a PC
+// window's picture at its new size, a desktop screen's stretch given up) is watched until then, and slides
+// again if it changed. ft-layout hears the changed joins once a tick (KeepJoins), and the KDE layout follows
+// (ArrangeDesktopSoon). The centre panel is Screen 1 for now, as a swap's (vrpanelswap.cpp, until #19).
+
+#include "vrpanel.h"
+#include "joinslide.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <vector>
+
+namespace ftvr {
+
+namespace {
+using SnapPanel = edgesnap::Panel<Mat>;
+
+constexpr int64_t kQuietMs = 300;       // the wheel, or a size settling: no change this long, it slides
+constexpr int64_t kTailMs = 1500;       // after a slide, its size watched this long (a floating window's answer)
+constexpr int64_t kWatchMs = 35000;     // ...and never past this (a PC window's picture: up to 30 s)
+
+struct Watch {
+    double w = 0, h = 0;      // its size when last slid (or told)
+    int64_t dueMs = -1;       // slide at (-1: not due)
+    int64_t lastMs = 0, startMs = 0;
+};
+std::map<int, Watch> g_watch;
+
+bool HeadAt(double out[3]) {
+    Mat head;
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
+    for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
+    return true;
+}
+// The panels a slide goes by: those a snap can go to that no hand has.
+std::vector<SnapPanel> InRoom() {
+    std::vector<SnapPanel> out;
+    for (const SnapPanel &p : SnapOthers(-1)) {
+        const auto it = g_screens.find(p.id);
+        if (it != g_screens.end() && it->second.drag == Drag::None) out.push_back(p);
+    }
+    return out;
+}
+// Joined to a panel in the room (one a hand has too: both of a grab between two are let go together).
+bool JoinedInRoom(int index) {
+    const std::vector<SnapPanel> room = SnapOthers(-1);
+    const auto in = [&](int id) { return std::any_of(room.begin(), room.end(), [&](const SnapPanel &p) { return p.id == id; }); };
+    if (!in(index)) return false;
+    for (const auto &[owner, j] : JoinsNow())
+        if ((owner == index && in(j.to)) || (j.to == index && in(owner))) return true;
+    return false;
+}
+
+// Panel `index`'s group placed again: the panels moved, their joins set; the changed ones added to `changed`.
+void Slide(int index, std::vector<int> *changed, bool *desktop) {
+    const auto it = g_screens.find(index);
+    double eye[3], centreAt[3];
+    if (it == g_screens.end() || it->second.drag != Drag::None || !HeadAt(eye)) return;
+    const int centre = CentrePanelAt(eye, centreAt);
+    const auto r = joinslide::Resized(InRoom(), JoinsNow(), index, centre, centreAt, eye);
+    if (!r.ok) return;
+    for (int i : r.changed) {
+        const auto o = g_screens.find(i);
+        if (o == g_screens.end()) continue;
+        const auto j = r.joins.find(i);
+        o->second.join = j == r.joins.end() ? edgesnap::Join{} : j->second;
+        if (!o->second.join.on()) std::printf("screen %d: not joined (screen %d resized%s)\n", i + 1, index + 1,
+                                              std::count(r.stayed.begin(), r.stayed.end(), i) ? ": no room in its row to ride along" : "");
+        changed->push_back(i);
+    }
+    for (const auto &[i, pose] : r.poses) {
+        Screen &o = g_screens.at(i);
+        SetAbsolute(o, pose);
+        PlaceChrome(o);
+        if (i == index) std::printf("screen %d: resized, back on its join\n", i + 1);
+        else std::printf("screen %d: slid to stay joined (screen %d resized)\n", i + 1, index + 1);
+        *desktop = *desktop || o.Desktop();
+    }
+    for (int i : r.stayed) std::printf("screen %d: stays: no room in its row to ride along\n", i + 1);
+    if (!r.poses.empty() || !r.changed.empty()) *desktop = *desktop || it->second.Desktop();
+    JudgeLater(r.deferred);
+    std::fflush(stdout);
+}
+}  // namespace
+
+bool ResizeLetGo(Screen &s, int index) {
+    if (!JoinedInRoom(index)) return false;
+    const int64_t now = NowMs();
+    g_watch[index] = {s.metres, s.heightMetres(), now, now, now};   // (the next tick: its drag's over everywhere then)
+    return true;
+}
+
+void ResizeWheeled(Screen &s, int index) {
+    if (!g_watch.count(index) && !JoinedInRoom(index)) return;
+    const int64_t now = NowMs();
+    g_watch[index] = {s.metres, s.heightMetres(), now + kQuietMs, now, now};
+}
+
+void UpdateResizeSlide() {
+    if (g_watch.empty()) return;
+    const int64_t now = NowMs();
+    std::vector<int> changed;
+    bool desktop = false;
+    for (auto it = g_watch.begin(); it != g_watch.end();) {
+        const auto sit = g_screens.find(it->first);
+        if (sit == g_screens.end() || sit->second.drag != Drag::None || FarStretching(sit->second)) {   // gone, or a hand has it again
+            it = g_watch.erase(it);
+            continue;
+        }
+        Screen &s = sit->second;
+        Watch &w = it->second;
+        const double W = s.metres, H = s.heightMetres();
+        if (std::fabs(W - w.w) > 1e-3 || std::fabs(H - w.h) > 1e-3) w.w = W, w.h = H, w.dueMs = now + kQuietMs;   // settling: once it rests
+        if (w.dueMs >= 0 && now >= w.dueMs) {
+            w.dueMs = -1, w.lastMs = now;
+            Slide(it->first, &changed, &desktop);
+        }
+        const bool settling = s.stretchW > 0 || w.dueMs >= 0 || now - w.lastMs < kTailMs;
+        it = settling && now - w.startMs < kWatchMs ? std::next(it) : g_watch.erase(it);
+    }
+    if (!changed.empty()) KeepJoins(changed);   // (ft-layout hears once)
+    if (desktop) ArrangeDesktopSoon();
+}
+
+}  // namespace ftvr

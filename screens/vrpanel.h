@@ -537,6 +537,18 @@ void SwapForgetBy(vr::TrackedDeviceIndex_t dev);   // ...for the panels device `
 void SwapRestart(int index);   // a two-hand turn begun: the hover starts again (where its drag began kept)
 bool SwapDropped(Screen &s, int index, const SwapDrop &d);
 void UpdateSwapGlow();
+// ...and for a resize's slide: the centre panel, its centre point in out (-1: none, out the head at eye), and
+// joins with an end hidden, to judge once both are shown (panelswap::Judge).
+int CentrePanelAt(const double eye[3], double out[3]);
+void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
+// vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeLetGo, a user's
+// resize let go (FinishDrag, the fists' stretch): true when it's joined to a panel in the room, and its
+// group slides on the next tick (so the caller doesn't turn it to face you: the slide does). ResizeWheeled,
+// a wheel's step of its size: it slides once that rests. A size still settling (an answer, a picture) is
+// watched, and slides again once it rests. UpdateResizeSlide, each tick.
+bool ResizeLetGo(Screen &s, int index);
+void ResizeWheeled(Screen &s, int index);
+void UpdateResizeSlide();
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();

@@ -2156,6 +2156,8 @@ void FinishDrag(Screen &s, int index) {
     const bool inRoom = target == kNone && dockOn < 0;
     if (moved && !all && !(inRoom && SwapDropped(s, index, swap))) SnapDropped(s, index, inRoom ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
+    // joined: its neighbours slide to stay joined, and it goes back on its join facing you (vrresizeslide.cpp)
+    if (resized && ResizeLetGo(s, index)) s.resizeFacing = false;
     if (resized) FaceAfterResize(s, index);
     Mat p;
     if (!moved || (all && TileAnchored(index))) return;   // (Move All Windows: a tile's back in its place, the tiles' where they went)
@@ -4547,6 +4549,7 @@ void EndFarStretch(const char *why) {
             FitCurve(s);
             if (!s.remote) ArrangeDesktopSoon();
         }
+        if (!FarTile(s, g_far.panel)) ResizeLetGo(s, g_far.panel);   // (joined: its neighbours slide)
         // a tile: that size on the grid from now on, the others making room (as a corner's resize let go)
         if (FarTile(s, g_far.panel)) TileResized(s, g_far.panel);
         else ForgetIfPlacedFar(g_far.panel, s);   // (out there, that's its size now)
@@ -7170,10 +7173,12 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && IsWindowPanel(s) && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
                 ScaleWindowPanel(s, ev.data.scroll.ydelta);
+                ResizeWheeled(s, index);   // (joined: its neighbours slide once it rests)
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && s.floating && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
                 s.keepX = s.cornerX, s.keepY = s.cornerY;   // (this corner stays put: the tab stays under the laser)
                 SendFloat("density " + std::to_string(index + 1) + (ev.data.scroll.ydelta > 0 ? " 1" : " -1"));
+                ResizeWheeled(s, index);   // (its new size comes with ft-floatd's answer)
             }
         }
         BarHold(s);
@@ -7247,6 +7252,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateGuides();
     UpdateCarryGlow();
     UpdateSnapGlow();
+    UpdateResizeSlide();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();
