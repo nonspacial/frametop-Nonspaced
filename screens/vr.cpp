@@ -6288,9 +6288,10 @@ static int HandPanel(int h) {
     const HandAim &a = g_handAim[h];
     const auto it = g_screens.find(a.aim.panel);
     if (it == g_screens.end() || !it->second.visible || HandOf(a.device) != h) return -1;
-    std::vector<uint64_t> popups;
-    for (const auto &[k, sub] : it->second.subs) popups.push_back(sub.overlay);
-    if (ft_touch_aim_still(&a.aim, it->second.overlay, popups.data(), unsigned(popups.size())) < 0) return -1;
+    uint64_t popup = 0;   // (the popup the laser went onto, if it's still one of the panel's: no list each tick)
+    for (const auto &[k, sub] : it->second.subs)
+        if (sub.overlay == a.aim.overlay) popup = sub.overlay;
+    if (ft_touch_aim_still(&a.aim, it->second.overlay, &popup, popup ? 1 : 0) < 0) return -1;
     return HandOnKeyboard(h, a.device, a.aim.overlay) ? -1 : a.aim.panel;   // (typing on the keyboard over it)
 }
 
@@ -6607,12 +6608,12 @@ bool ftvr::g_shift = false;   // (vrpanel.h)
 // The touch modifiers on panel `index`, as compositor.c's touch holds them (touchmods.h): not in g_ctrl
 // and the rest, which are a keyboard's and go to a gamescope app with its keys. A laser action counts
 // them only on their own target (CtrlOn, AltOn, ModsOn): the desktop's for a desktop screen, a remote
-// display's for its own panel, never a gamescope app's.
+// display's for its own panel, never a gamescope app's nor Steam's tile.
 extern "C++" {
 static bool TouchHolds(int index, uint32_t code) {
     const auto it = g_screens.find(index);
     return it != g_screens.end() &&
-           ft_screens_touch_holds(ft_touch_panel_target(index, it->second.remote, it->second.gsapp), code);
+           ft_screens_touch_holds(ft_touch_panel_target(index, it->second.remote, it->second.gsapp, it->second.steamDash), code);
 }
 bool ftvr::CtrlOn(int index) { return g_ctrl || TouchHolds(index, KEY_LEFTCTRL); }
 bool ftvr::AltOn(int index) { return g_alt || TouchHolds(index, KEY_LEFTALT); }

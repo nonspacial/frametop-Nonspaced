@@ -22,6 +22,25 @@ static bool keys(struct ft_touch_step s, unsigned n, const int *want) {
             return false;
     return true;
 }
+// What reaches the targets of a step's keys, as compositor.c's touch_send sends them (ft_touch_route_of: the
+// holds, the 3D mouse's carry, a stream gone): (code, value, target) triples, in order.
+struct wire {
+    unsigned n;
+    int k[3 * 32];
+};
+static void deliver(struct wire *w, struct ft_touch *t, struct ft_holds *h, struct ft_touch_step s, bool carry, bool gone) {
+    for (unsigned i = 0; i < s.n; ++i) {
+        if (!ft_touch_route_of(t, h, &s.key[i], carry, false, gone).go) continue;
+        w->k[3 * w->n] = (int)s.key[i].code, w->k[3 * w->n + 1] = s.key[i].value, w->k[3 * w->n + 2] = s.key[i].target;
+        ++w->n;
+    }
+}
+// What reached them since the last look is `want` (n triples); the wire is empty after.
+static bool sent(struct wire *w, unsigned n, const int *want) {
+    const bool same = w->n == n && (!n || !memcmp(w->k, want, sizeof(int) * 3 * n));
+    w->n = 0;
+    return same;
+}
 // The beam's colour for a button, from the table (0: none).
 static uint32_t beam_colour(unsigned button) {
     for (unsigned i = 0; i < FT_TOUCH_BEAMS; ++i)
@@ -73,10 +92,13 @@ int main(void) {
     // A laser action on a panel (Alt+click carrying a window, a carry's modes) counts the touch's
     // modifiers only on the touch's own target: never on a gamescope app's panel, the desktop's for any
     // desktop screen, a remote display's for that one alone.
-    assert(ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, false) && !ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, true));
-    assert(!ft_touch_on_panel(FT_TOUCH_DESKTOP, 101, true, false) && ft_touch_on_panel(101, 101, true, false));
-    assert(!ft_touch_on_panel(101, 102, true, false) && !ft_touch_on_panel(101, 3, false, false));
-    assert(!ft_touch_on_panel(FT_TOUCH_NONE, 3, false, false));
+    assert(ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, false, false) && !ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, true, false));
+    assert(!ft_touch_on_panel(FT_TOUCH_DESKTOP, 101, true, false, false) && ft_touch_on_panel(101, 101, true, false, false));
+    assert(!ft_touch_on_panel(101, 102, true, false, false) && !ft_touch_on_panel(101, 3, false, false, false));
+    assert(!ft_touch_on_panel(FT_TOUCH_NONE, 3, false, false, false));
+    // Steam's tile is no target either, as the gate's ft_vr_right_laser_panel says (council round 3, Opus F2)
+    assert(!ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, false, true));
+    assert(ft_touch_panel_target(3, false, false, true) == FT_TOUCH_NONE && ft_touch_panel_target(3, false, false, false) == D);
 
     // The relay's touch set ("touch a x"): the face buttons named, nothing else.
     assert(ft_touch_buttons("") == 0 && ft_touch_buttons("a x") == (FT_TOUCH_A | FT_TOUCH_X));
@@ -352,26 +374,26 @@ int main(void) {
         struct ft_holds g = {0};
         ft_touch_init(&u);
         struct ft_touch_key k = {SH, 1, 101, true};
-        struct ft_touch_route rt = ft_touch_route_of(&u, &g, &k, false, true);
+        struct ft_touch_route rt = ft_touch_route_of(&u, &g, &k, false, true, false);
         assert(rt.go && rt.own);
         k.value = 0;
-        rt = ft_touch_route_of(&u, &g, &k, false, true);
+        rt = ft_touch_route_of(&u, &g, &k, false, true, false);
         assert(rt.go && !rt.own);
         k = (struct ft_touch_key){SH, 1, 102, true};
-        rt = ft_touch_route_of(&u, &g, &k, false, false);
+        rt = ft_touch_route_of(&u, &g, &k, false, false, false);
         assert(rt.go && !rt.own);
         ft_holds_press(&g, 102, CT, FT_BY_KEYS);                  // a keyboard's Ctrl down there: the touch's adds nothing
         k = (struct ft_touch_key){CT, 1, 102, true};
-        rt = ft_touch_route_of(&u, &g, &k, false, true);
+        rt = ft_touch_route_of(&u, &g, &k, false, true, false);
         assert(!rt.go && !rt.own);
         k = (struct ft_touch_key){CT, 1, D, true};
-        rt = ft_touch_route_of(&u, &g, &k, false, false);
+        rt = ft_touch_route_of(&u, &g, &k, false, false, false);
         assert(rt.go && rt.own);
         k = (struct ft_touch_key){AL, 1, D, true};
-        rt = ft_touch_route_of(&u, &g, &k, true, false);
+        rt = ft_touch_route_of(&u, &g, &k, true, false, false);
         assert(!rt.go && !rt.own);
         k = (struct ft_touch_key){F24, 1, 101, true};             // a lone Alt's guard: goes as it is
-        rt = ft_touch_route_of(&u, &g, &k, false, true);
+        rt = ft_touch_route_of(&u, &g, &k, false, true, false);
         assert(rt.go && rt.own);
     }
 
@@ -393,6 +415,109 @@ int main(void) {
         assert(keys(ft_touch_update(&u, &r, false), 2, (int[]){SH, 1, 101, AL, 1, 101}));
         assert(keys(ft_touch_letgo_keys(&u, false), 2, (int[]){AL, 0, 101, SH, 0, 101}));
         assert(ft_touch_letgo_keys(&u, false).n == 0);            // nothing down: nothing
+    }
+
+    // Council round 3, R5 and Opus F3: X alone holds Alt on the desktop, and its focused screen closes. The
+    // touch's Alt comes up its own way first, F24 first (it was a bare Alt-up, with the rest of the keys); still
+    // touched, it goes down again on a screen that's left. With a keyboard's Alt there too: no F24 (not alone),
+    // and nothing of the touch's (the keyboard's Alt-up is the rest's)
+    {
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        struct wire w = {0};
+        ft_touch_init(&u);
+        const struct ft_touch_view d = on(D);
+        ft_touch_heard(&u, FT_TOUCH_X);
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), false, false);
+        assert(sent(&w, 1, (int[]){AL, 1, D}));
+        deliver(&w, &u, &g, ft_touch_target_letgo(&u, D, ft_holds_other_mods(&g, D, FT_BY_TOUCH)), false, false);
+        ft_holds_drop(&g, D);   // (release_keys: the rest come up)
+        assert(sent(&w, 3, (int[]){F24, 1, D, F24, 0, D, AL, 0, D}));
+        assert(ft_touch_target_letgo(&u, D, false).n == 0);         // (nothing down there now)
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), false, false);
+        assert(sent(&w, 1, (int[]){AL, 1, D}));                    // not spent: down again
+        assert(ft_touch_target_letgo(&u, 101, false).n == 0);       // (another target's: nothing of the desktop's)
+        assert(ft_touch_route_key(&u, &g, D, AL, 1) == false);      // a keyboard's Alt there too
+        deliver(&w, &u, &g, ft_touch_target_letgo(&u, D, ft_holds_other_mods(&g, D, FT_BY_TOUCH)), false, false);
+        assert(sent(&w, 0, NULL));
+    }
+
+    // Council round 3, Opus F1: B touched during the 3D mouse's carry: the carry takes Ctrl as its mode and
+    // nothing goes down on the desktop. The carry over, B still touched: Ctrl goes down there (it never did,
+    // and the beam showed Ctrl); then up as B is lifted. A key that went down stays as it is
+    {
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        struct wire w = {0};
+        ft_touch_init(&u);
+        const struct ft_touch_view d = on(D);
+        ft_touch_heard(&u, FT_TOUCH_B);
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), true, false);
+        assert(sent(&w, 0, NULL) && ft_touch_holding(&u, D, CT));   // (the carry reads it: CtrlOn)
+        ft_touch_carry_over(&u);
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), false, false);
+        assert(sent(&w, 1, (int[]){CT, 1, D}));
+        ft_touch_carry_over(&u);                                    // (none runs: what went down stays)
+        assert(ft_touch_update(&u, &d, false).n == 0 && ft_touch_holding(&u, D, CT));
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), false, false);
+        assert(sent(&w, 1, (int[]){CT, 0, D}) && ft_touch_idle(&u));
+    }
+
+    // Council round 3, Opus F4: handle_key's touch routing.
+    {
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        struct wire w = {0};
+        ft_touch_init(&u);
+        const struct ft_touch_view d = on(D), r = on(101);
+        // The relay's guard F24 where a touch modifier is down goes nowhere, and so does its release, though
+        // typing went to 101 meanwhile; a real F24 goes; the guard where none is down goes, with its release
+        ft_touch_heard(&u, FT_TOUCH_A);
+        ft_touch_update(&u, &d, false);
+        assert(ft_touch_guard_drops(&u, F24, 1, true, D) && ft_touch_guard_drops(&u, F24, 0, true, 101));
+        assert(!ft_touch_guard_drops(&u, F24, 1, false, D) && !ft_touch_guard_drops(&u, F24, 0, false, D));
+        assert(!ft_touch_guard_drops(&u, F24, 1, true, 101) && !ft_touch_guard_drops(&u, F24, 0, true, 101));
+        assert(!ft_touch_guard_drops(&u, SH, 1, true, D));          // (only F24 is a guard)
+        ft_touch_guard_drops(&u, F24, 1, true, D);
+        ft_touch_letgo_keys(&u, false);                              // "keys release": nothing to pair after
+        assert(!ft_touch_guard_drops(&u, F24, 0, true, D));
+        ft_touch_heard(&u, 0);
+        ft_touch_update(&u, &d, false);
+        // The desktop's key is the relay's keys' there (its release goes there, wherever typing went) unless a
+        // touch alone holds it there
+        assert(ft_holds_press(&g, D, SH, FT_BY_TOUCH));
+        assert(!ft_touch_desk_has(&g, SH, true) && !ft_touch_desk_has(&g, CT, false));
+        ft_holds_press(&g, D, SH, FT_BY_KEYS);
+        assert(ft_touch_desk_has(&g, SH, true) && ft_touch_desk_has(&g, CT, true));
+        ft_holds_clear(&g);
+        // Typing leaves 101: a Moonlight stream keeps the touch's Shift ("blur keep 42") and lets go of the
+        // keyboard's Ctrl; the touch lets go of its Shift there later, its own way. A Mac lets go of both, and the
+        // touch presses its Shift again
+        uint32_t keep[FT_HOLDS_MAX];
+        unsigned n = 9;
+        ft_touch_heard(&u, FT_TOUCH_A);
+        deliver(&w, &u, &g, ft_touch_update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 1, 101}) && ft_touch_route_key(&u, &g, 101, CT, 1));
+        assert(ft_touch_blur_at(&u, &g, 101, "display:X", keep, &n) == FT_BLUR_KEEP && n == 1 && keep[0] == SH);
+        assert(!ft_holds_by(&g, 101, CT, FT_BY_KEYS) && ft_touch_holding(&u, 101, SH));
+        assert(ft_touch_update(&u, &r, false).n == 0);
+        assert(ft_touch_route_key(&u, &g, 101, CT, 1));
+        assert(ft_touch_blur_at(&u, &g, 101, "apple:mac", keep, &n) == FT_BLUR_PLAIN && n == 0 && g.n == 0);
+        deliver(&w, &u, &g, ft_touch_update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 1, 101}));
+        // A blur where the touch holds nothing is plain
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, ft_touch_update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 0, 101}));
+        assert(ft_touch_blur_at(&u, &g, 101, "display:X", keep, &n) == FT_BLUR_PLAIN && n == 0);
+        // 101's stream went with the touch's Shift down there: its release goes nowhere, and the holds there go
+        ft_touch_heard(&u, FT_TOUCH_A);
+        deliver(&w, &u, &g, ft_touch_update(&u, &r, false), false, false);
+        assert(sent(&w, 1, (int[]){SH, 1, 101}) && ft_holds_by(&g, 101, SH, FT_BY_TOUCH));
+        ft_touch_heard(&u, 0);
+        deliver(&w, &u, &g, ft_touch_update(&u, &r, false), false, true);
+        assert(sent(&w, 0, NULL) && g.n == 0);
     }
 
     // The relay's own F24 (a bound Meta tap's guard) has no place where a touch modifier is down: it
