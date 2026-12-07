@@ -6600,6 +6600,49 @@ int ftvr::ScreenIndex(const Screen &s) {
 }
 }
 
+// Move-all on Y's touch (#29, touchmods.h): the touch set in force and the touch gate's view, from
+// compositor.c's touch_step (each tick, and before a click on a panel), and the triggers it used up.
+static unsigned g_touchSet;
+static ft_touch_view g_touchGate = {-1, false, false, false, false, false, false};
+static ft_touch_clicks g_touchClicks;
+
+void ft_vr_touch_set(unsigned touched, const struct ft_touch_view *gate) {
+    g_touchSet = gate ? touched : 0;
+    if (gate) g_touchGate = *gate;
+}
+bool ft_vr_layout_carrying(void) { return g_vr && LayoutCarrying(); }
+
+extern "C++" {
+// A laser's button on panel `index` (its content or a popup), before anything else has it but a
+// carry_toggle carry's click: with Y touched, either hand's trigger there starts Move All Windows, held
+// by that controller (ft_touch_press), and neither the press nor its release reaches the app. The
+// carry's release is the bar's catcher's (BarClaims), its wheel pushes and pulls the set (CarryWheel).
+// True if this event was used up.
+bool ftvr::TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev) {
+    if (ev.eventType != vr::VREvent_MouseButtonDown && ev.eventType != vr::VREvent_MouseButtonUp) return false;
+    const vr::TrackedDeviceIndex_t dev = ev.trackedDeviceIndex;
+    const bool trigger = ev.data.mouse.button == vr::VRMouseButton_Left;
+    if (ev.eventType == vr::VREvent_MouseButtonUp) return ft_touch_release(&g_touchClicks, dev, trigger);
+    ft_touch_view aim = g_touchGate;
+    aim.panel = index, aim.remote = s.remote;
+    // (as the bar menu offers the row: not from one riding on the head, a wrist or the dashboard on its
+    // own, nor one glued to another or moving already)
+    const bool holdable = s.drag == Drag::None && s.glueTo < 0 && (s.pinned == kNone || TileAnchored(index));
+    switch (ft_touch_press(&g_touchClicks, g_touchSet, &aim, dev, IsHandController(dev), trigger, holdable)) {
+        case FT_PRESS_APP: return false;
+        case FT_PRESS_EATEN:
+            std::printf("screen %d: move-all (Y): not from this one (pinned, glued or moving); the click is used up\n", index + 1);
+            return true;
+        case FT_PRESS_MOVEALL:
+            std::printf("screen %d: move-all (Y): the trigger of the %s\n", index + 1, DeviceLabel(dev).c_str());
+            LayoutGrabStart(s, index, dev);
+            if (!s.layoutHeld) std::printf("screen %d: move-all (Y) didn't start; the click is used up\n", index + 1);
+            return true;
+    }
+    return false;
+}
+}
+
 void ft_vr_key(uint32_t code, int value) {
     if (value) g_keyMs = NowMs();
     static bool ctrl[2], alt[2], shift[2];  // left, right
@@ -7054,7 +7097,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                     break;
                 case vr::VREvent_MouseButtonDown:
                 case vr::VREvent_MouseButtonUp:
-                    if (CarryClick(ev)) return;
+                    if (CarryClick(ev) || TouchMoveAll(s, index, ev)) return;
                     if (ev.eventType == vr::VREvent_MouseButtonUp) EndDragsBy(ev.trackedDeviceIndex);
                     if (ev.eventType == vr::VREvent_MouseButtonUp && g_press.torn && ev.trackedDeviceIndex == g_press.device) {
                         // a torn-off window let go: KWin had its release at the tear

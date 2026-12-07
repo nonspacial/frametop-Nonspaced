@@ -96,7 +96,7 @@ int main(void) {
 
     // The tinted beam's colours (#28): Shift yellow, Ctrl green, Alt orange, each alone; a chord's in one
     // order along the beam from the controller (Shift, Ctrl, Alt), however it was touched; none with the
-    // gate shut, nothing touched, or a spent button; Y's fuchsia waits for move-all (#29).
+    // gate shut, nothing touched, or a spent button; Y's move-all fuchsia, last along it (#29).
     v = on(D);
     d = ft_touch_decide(FT_TOUCH_A, &v);
     assert(d.beams == 1 && d.beam[0] == YELLOW);
@@ -111,9 +111,10 @@ int main(void) {
     d = ft_touch_decide(FT_TOUCH_X | FT_TOUCH_B | FT_TOUCH_A, &v);
     assert(d.beams == 3 && d.beam[0] == YELLOW && d.beam[1] == GREEN && d.beam[2] == ORANGE);
     assert(ft_touch_decide(0, &v).beams == 0);
-    assert(ft_touch_decide(FT_TOUCH_Y, &v).beams == 0);
+    d = ft_touch_decide(FT_TOUCH_Y, &v);
+    assert(d.beams == 1 && d.beam[0] == FUCHSIA);
     d = ft_touch_decide(FT_TOUCH_A | FT_TOUCH_Y, &v);
-    assert(d.beams == 1 && d.beam[0] == YELLOW);
+    assert(d.beams == 2 && d.beam[0] == YELLOW && d.beam[1] == FUCHSIA);
     assert(beam_colour(FT_TOUCH_Y) == FUCHSIA);   // (carry-all's border: vrbeam.cpp checks it against softglow.h)
     {   // on a remote display's stream too; with the gate shut, none
         struct ft_touch_view g = on(101);
@@ -350,6 +351,93 @@ int main(void) {
         assert(!ft_holds_other_mods(&g, 101, FT_BY_TOUCH));   // (a letter held there is no modifier)
         // ...a desktop letter isn't tracked (KWin's seat keeps its own)
         assert(ft_touch_route_key(&u, &g, D, KEY_B, 1) && !ft_holds_by(&g, D, KEY_B, FT_BY_KEYS));
+    }
+
+    // Move-all (#29): Y armed tints the beam fuchsia; either hand's trigger on one of our panels starts
+    // Move All Windows and is used up, press and release; on no panel, or the gate shut, nothing.
+    {
+        struct ft_touch_view r = on(D);
+        d = ft_touch_decide(FT_TOUCH_Y, &r);
+        assert(d.armed && d.n == 0 && d.beams == 1 && d.beam[0] == FUCHSIA);
+        assert(!ft_touch_decide(FT_TOUCH_A, &r).armed && !ft_touch_decide(0, &r).armed);
+        r = on(101);
+        assert(ft_touch_decide(FT_TOUCH_Y, &r).armed);   // (a remote display's stream is a panel too)
+        r = on(FT_TOUCH_NONE);
+        d = ft_touch_decide(FT_TOUCH_Y, &r);
+        assert(!d.armed && d.beams == 0);   // the right laser off our panels: no beam to tint
+
+        enum { RIGHT = 3, LEFT = 4, MOUSE = 7 };
+        struct ft_touch_clicks c = {0};
+        const struct ft_touch_view aim = on(D), remote = on(101), none = on(FT_TOUCH_NONE);
+        // the trigger of either hand on a panel, Y touched: move-all, and the click is used up
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, RIGHT, true, true, true) == FT_PRESS_MOVEALL);
+        assert(ft_touch_release(&c, RIGHT, true));    // its release too (the catcher may take it first)
+        assert(!ft_touch_release(&c, RIGHT, true));   // once
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, LEFT, true, true, true) == FT_PRESS_MOVEALL);
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &remote, LEFT, true, true, true) == FT_PRESS_MOVEALL);
+        assert(ft_touch_release(&c, LEFT, true));
+        // pointing at no panel, or the gate shut: nothing, the press is whatever's there's
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &none, RIGHT, true, true, true) == FT_PRESS_APP);
+        assert(!ft_touch_release(&c, RIGHT, true));
+        const struct ft_touch_view shut[] = {
+            {.panel = 2, .shown = false},
+            {.panel = 2, .shown = true, .paused = true},
+            {.panel = 2, .shown = true, .gamepad = true},
+            {.panel = 2, .shown = true, .game = true},
+        };
+        for (unsigned i = 0; i < sizeof shut / sizeof *shut; ++i) {
+            assert(ft_touch_press(&c, FT_TOUCH_Y, &shut[i], LEFT, true, true, true) == FT_PRESS_APP);
+            assert(!ft_touch_release(&c, LEFT, true));
+        }
+        // Y not touched (or spent: ft_touch_set), another button, the 3D mouse or a hand's ray: the app's
+        assert(ft_touch_press(&c, FT_TOUCH_A | FT_TOUCH_X, &aim, RIGHT, true, true, true) == FT_PRESS_APP);
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, RIGHT, true, false, true) == FT_PRESS_APP);
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, MOUSE, false, true, true) == FT_PRESS_APP);
+        assert(!ft_touch_release(&c, RIGHT, true) && !ft_touch_release(&c, MOUSE, true));
+        {
+            struct ft_touch u;
+            ft_touch_init(&u);
+            ft_touch_heard(&u, FT_TOUCH_Y);
+            assert(ft_touch_set(&u) == FT_TOUCH_Y);
+            ft_touch_letgo(&u);   // (a "keys release": Y arms nothing until it's let go)
+            assert(ft_touch_press(&c, ft_touch_set(&u), &aim, RIGHT, true, true, true) == FT_PRESS_APP);
+            assert(!ft_touch_now(&u, &aim).armed);
+        }
+        // a panel that can't be held for it (on the head or a wrist, glued, moving): nothing moves, but
+        // the click is still used up, press and release
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, RIGHT, true, true, false) == FT_PRESS_EATEN);
+        assert(!ft_touch_release(&c, RIGHT, false));   // (another button's release is its own)
+        assert(ft_touch_release(&c, RIGHT, true));
+        // a mark the catcher left (it took the carry's release) goes with that hand's next press
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, RIGHT, true, true, true) == FT_PRESS_MOVEALL);
+        assert(ft_touch_press(&c, 0, &aim, RIGHT, true, true, true) == FT_PRESS_APP);
+        assert(!ft_touch_release(&c, RIGHT, true));
+        // ...one hand's mark is its own
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &aim, LEFT, true, true, true) == FT_PRESS_MOVEALL);
+        assert(!ft_touch_release(&c, RIGHT, true) && ft_touch_release(&c, LEFT, true));
+        // Y with a modifier: move-all wins the trigger (no modified click reaches the app)...
+        assert(ft_touch_press(&c, FT_TOUCH_Y | FT_TOUCH_A | FT_TOUCH_B, &aim, RIGHT, true, true, true) == FT_PRESS_MOVEALL);
+        assert(ft_touch_release(&c, RIGHT, true));
+        // ...and while it carries, the touch holds no modifier (the thumb on its way to the stick brushes
+        // them): they come up where they went down, and go down again after if still touched. The beam
+        // is Y's alone then, or none with Y lifted (lifting Y doesn't end the carry: the release does).
+        struct ft_touch u;
+        ft_touch_init(&u);
+        r = on(D);
+        ft_touch_heard(&u, FT_TOUCH_Y | FT_TOUCH_A | FT_TOUCH_X);
+        d = ft_touch_now(&u, &r);
+        assert(d.armed && d.n == 2 && d.beams == 3 && d.beam[0] == YELLOW && d.beam[1] == ORANGE && d.beam[2] == FUCHSIA);
+        assert(keys(ft_touch_update(&u, &r, false), 2, (int[]){SH, 1, D, AL, 1, D}));
+        r.carrying = true;
+        d = ft_touch_now(&u, &r);
+        assert(d.armed && d.n == 0 && d.beams == 1 && d.beam[0] == FUCHSIA);
+        assert(keys(ft_touch_update(&u, &r, false), 2, (int[]){AL, 0, D, SH, 0, D}));
+        ft_touch_heard(&u, FT_TOUCH_A);   // (Y lifted for the stick, the thumb across A)
+        d = ft_touch_now(&u, &r);
+        assert(!d.armed && d.n == 0 && d.beams == 0);
+        assert(ft_touch_update(&u, &r, false).n == 0);
+        r.carrying = false;   // let go: Shift, still touched, goes down again
+        assert(keys(ft_touch_update(&u, &r, false), 1, (int[]){SH, 1, D}));
     }
 
     // The laser's own moves (onto a panel, off it, onto its popup) wait for the poll's end, so a leave

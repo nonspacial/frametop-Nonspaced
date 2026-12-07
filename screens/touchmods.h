@@ -7,16 +7,19 @@
 #include <linux/input-event-codes.h>
 // Touch modifiers (issue #14's spec, #27): a thumb resting on the right controller's A holds Shift,
 // on B Ctrl and on X Alt, as a keyboard's would, on the Frametop panel the right laser is on. Y's
-// touch is move-all's. The input relay reads the touches (game_pause.ControllerWatch, vrserver's web
+// touch arms move-all (#29): either hand's trigger on a panel moves every panel as one. The input relay reads the touches (game_pause.ControllerWatch, vrserver's web
 // socket) and waits out the buttons' chatter (input/touchmods.py); it says the touch set here as
 // "touch a x" on each change and every second, an empty one while paused or in a VR game, and takes
 // a face button out of it while it's pressed. Everything after that is ft-screens', and this header
 // is its pure part, so its test runs anywhere (screens/tests/touchmods-test.c):
 //   - where they go (ft_touch_target): the right laser's target: a desktop screen, a remote display's
 //     stream, or nowhere (off our panels, paused, a VR game, the screens hidden, gamepad mode);
-//   - what a touch set holds there (ft_touch_decide): the modifiers, in the order they go down, and the
-//     tinted beam's colours (#28: screens/vrbeam.cpp draws it). Move-all (#29) and the group resize (#30)
-//     add their answers to the decision;
+//   - what a touch set holds there (ft_touch_decide): the modifiers, in the order they go down, the
+//     tinted beam's colours (#28: screens/vrbeam.cpp draws it), and whether move-all is armed. The group
+//     resize (#30) adds its answer to the decision;
+//   - what a laser's trigger is with Y touched (ft_touch_press, ft_touch_release; #29): either hand's
+//     press on one of our panels starts Move All Windows there (vrlayoutgrab.cpp) and never reaches the
+//     app, and nor does its release;
 //   - the keys that takes (struct ft_touch, ft_touch_update): down on the target, up on the target
 //     they went down on when it changes or the touch ends, then down on the new one; F24 before a
 //     lone Alt's release so the app doesn't open its menu bar (as the relay does for a bound Meta
@@ -41,6 +44,7 @@ struct ft_touch_view {
     bool paused;   // Frametop is paused for a VR game
     bool gamepad;  // gamepad mode: the thumbs rest on the face buttons to play
     bool game;     // a VR game runs (g_gameRunning), paused or not: the relay's word may be late or gone
+    bool carrying; // Move All Windows carries the room (Y's or the bar menu's): the touch holds no modifier
 };
 
 static inline int ft_touch_target(const struct ft_touch_view *v) {
@@ -84,7 +88,7 @@ static inline bool ft_touch_is_mod(uint32_t code) {
     return false;
 }
 
-// The tinted beam (#28): while a touch holds something, ft-screens draws a thin beam over SteamVR's laser,
+// The tinted beam (#28): while a touch holds something or arms move-all, ft-screens draws a thin beam over SteamVR's laser,
 // from the right controller's tip to where it hits the panel (screens/vrbeam.cpp, laserbeam.h), in the
 // touched buttons' colours: one colour, or a chord's alternating along it in this order from the
 // controller. With nothing touched, or the gate shut, there's none and SteamVR's laser is as it was.
@@ -95,8 +99,6 @@ static const struct { unsigned button; uint32_t rgb; } ft_touch_beam_colours[] =
     {FT_TOUCH_X, 0xFF8214u},   // Alt: orange
     {FT_TOUCH_Y, 0xFF28C8u}};  // move-all: fuchsia, carry-all's border (softglow.h's kFuchsia)
 #define FT_TOUCH_BEAMS (sizeof ft_touch_beam_colours / sizeof *ft_touch_beam_colours)
-// The buttons that tint the beam now: Y's move-all tints it once it's built (#29).
-#define FT_TOUCH_TINTS (FT_TOUCH_A | FT_TOUCH_B | FT_TOUCH_X)
 
 struct ft_touch_decision {
     int target;                      // where they go (FT_TOUCH_NONE: nowhere, and nothing is held)
@@ -104,18 +106,65 @@ struct ft_touch_decision {
     unsigned n;
     uint32_t beam[FT_TOUCH_BEAMS];   // the beam's colours (0xRRGGBB), in order from the controller
     unsigned beams;                  // ...how many (0: no beam)
+    bool armed;                      // Y is touched there: a trigger on a panel moves everything (ft_touch_press)
 };
 
+// Y with a modifier (a thumb across Y and X) holds both, and the trigger is move-all's (ft_touch_press):
+// no modified click reaches the app. While Move All Windows carries, the touch holds no modifier at all
+// (what was down comes up on its target, and goes down again after if still touched): the thumb on its
+// way from Y to the stick, to push or pull the set, brushes A, B and X. The beam then shows Y's colour
+// alone, what's in force.
 static inline struct ft_touch_decision ft_touch_decide(unsigned touched, const struct ft_touch_view *v) {
     struct ft_touch_decision d;
     memset(&d, 0, sizeof d);
     d.target = ft_touch_target(v);
     if (d.target == FT_TOUCH_NONE) return d;
+    d.armed = (touched & FT_TOUCH_Y) != 0;
+    if (v->carrying) touched &= FT_TOUCH_Y;
     for (unsigned i = 0; i < FT_TOUCH_MODS; ++i)
         if (touched & ft_touch_mods[i].button) d.hold[d.n++] = ft_touch_mods[i].code;
     for (unsigned i = 0; i < FT_TOUCH_BEAMS; ++i)
-        if (touched & FT_TOUCH_TINTS & ft_touch_beam_colours[i].button) d.beam[d.beams++] = ft_touch_beam_colours[i].rgb;
+        if (touched & ft_touch_beam_colours[i].button) d.beam[d.beams++] = ft_touch_beam_colours[i].rgb;
     return d;
+}
+
+// ---------------------------------------------------------------- move-all (#29)
+
+// Y touched arms move-all. A laser's press is its trigger's (OpenVR's left mouse button) by either hand's
+// controller (the touch is always the right's, the aim either: decision #8), on one of our panels, judged
+// by where that laser is (`aim`: its panel, with the touch gate's view), not the right laser's. Then:
+//   FT_PRESS_MOVEALL  Move All Windows starts there, held by that controller (vrlayoutgrab.cpp). Its
+//                     release is the carry's (the bar's release catcher, vrbarhold.cpp's BarClaims), and
+//                     the thumbstick pushes and pulls the set (CarryWheel);
+//   FT_PRESS_EATEN    the panel can't be held for it (pinned to the head, a wrist or the dashboard on its
+//                     own, glued to another, or already moved): nothing moves;
+//   FT_PRESS_APP      anything else: the press is the app's, as without the touch.
+// MOVEALL and EATEN use the press up: the app never gets it, and its release comes back to
+// ft_touch_release to be used up too. Off our panels (no `aim` target: nothing, Steam's dashboard, a
+// bar), or with the gate shut (paused, hidden, gamepad mode, a VR game), it does nothing. Lifting Y
+// mid-carry doesn't end it: the thumb leaves Y for the stick. Only the trigger's release does.
+enum ft_touch_press_is { FT_PRESS_APP, FT_PRESS_MOVEALL, FT_PRESS_EATEN };
+
+// The devices whose trigger press was used up: their release is too (one bit per OpenVR device index).
+struct ft_touch_clicks { uint64_t eaten; };
+
+static inline uint64_t ft_touch_device_bit(unsigned dev) { return dev < 64 ? 1ull << dev : 0; }
+
+static inline enum ft_touch_press_is ft_touch_press(struct ft_touch_clicks *c, unsigned touched, const struct ft_touch_view *aim,
+                                                    unsigned dev, bool controller, bool trigger, bool holdable) {
+    if (!trigger) return FT_PRESS_APP;
+    c->eaten &= ~ft_touch_device_bit(dev);   // (a mark left by a carry whose release the catcher took)
+    if (!controller || !(touched & FT_TOUCH_Y) || ft_touch_target(aim) == FT_TOUCH_NONE) return FT_PRESS_APP;
+    c->eaten |= ft_touch_device_bit(dev);
+    return holdable ? FT_PRESS_MOVEALL : FT_PRESS_EATEN;
+}
+
+// A laser's release on one of our panels: true if its press was used up (ft_touch_press), so it is too.
+static inline bool ft_touch_release(struct ft_touch_clicks *c, unsigned dev, bool trigger) {
+    const uint64_t bit = ft_touch_device_bit(dev);
+    if (!trigger || !(c->eaten & bit)) return false;
+    c->eaten &= ~bit;
+    return true;
 }
 
 // ---------------------------------------------------------------- the keys a touch set takes
@@ -193,10 +242,12 @@ static inline void ft_touch_key_add(struct ft_touch_step *s, uint32_t code, int 
     k->code = code, k->value = value, k->target = target, k->routed = routed;
 }
 
-// What the touch set wants now (a spent button holds nothing and tints nothing): the keys ft_touch_update
-// brings down, and the beam.
+// The touch set in force: a spent button holds nothing, tints nothing and arms nothing.
+static inline unsigned ft_touch_set(const struct ft_touch *t) { return t->touched & ~t->spent; }
+
+// What the touch set wants now: the keys ft_touch_update brings down, the beam, and move-all.
 static inline struct ft_touch_decision ft_touch_now(const struct ft_touch *t, const struct ft_touch_view *v) {
-    return ft_touch_decide(t->touched & ~t->spent, v);
+    return ft_touch_decide(ft_touch_set(t), v);
 }
 
 // The keys that bring what's down in line with the touch set and the view, in order. `others`: another

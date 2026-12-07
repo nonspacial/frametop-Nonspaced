@@ -142,6 +142,13 @@ void ft_vr_touch_key(uint32_t code, int value, int target);
 // n 0: none), touchmods.h's decision for the touch set and the right laser on `panel`, from compositor.c's
 // touch_step. Drawn by ft_vr_draw_touch_beam, over SteamVR's laser while that is still on that panel.
 void ft_vr_touch_beam(const uint32_t *rgb, unsigned n, int panel);
+// The touch set in force (touchmods.h's ft_touch_set) and the touch gate's view (its panel aside), from
+// compositor.c's touch_step each tick and before each click: a laser's trigger on a panel with Y touched
+// is move-all's (ft_touch_press). gate NULL: nothing is touched (Steam's PIN lock).
+struct ft_touch_view;
+void ft_vr_touch_set(unsigned touched, const struct ft_touch_view *gate);
+// Move All Windows carries the room (Y's touch or the bar menu's row): the touch holds no modifier.
+bool ft_vr_layout_carrying(void);
 // Draw the beam, each tick after ft_vr_poll and the tick's touch_step, so its colours and panel are this
 // tick's. Nothing unless ft_vr_poll ran whole this tick.
 void ft_vr_draw_touch_beam(void);

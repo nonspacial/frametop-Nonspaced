@@ -153,6 +153,7 @@ struct server {
     struct ft_waiting_keys waiting;  // modifiers held that nothing has down yet (waiting-keys.h)
     struct ft_touch touch;   // the touch modifiers: the relay's touch set, and what it holds where (touchmods.h)
     uint32_t touch_heard_ms; // ...when that set came
+    bool touch_armed;        // ...Y touched with the right laser on a panel: move-all armed (logged as it changes)
     struct ft_holds holds;   // who holds each modifier where: the relay's keys, a touch (touchmods.h)
     bool f24_dropped;        // the relay's F24 went nowhere (a touch modifier was down there): so does its release
     struct wlr_xdg_shell *xdg_shell;
@@ -1400,6 +1401,7 @@ static struct ft_touch_view touch_view(struct server *s) {
         .paused = ft_vr_paused(),
         .gamepad = ft_vr_gamepad_screen() >= 0,
         .game = ft_vr_game_running(),
+        .carrying = ft_vr_layout_carrying(),
     };
     return v;
 }
@@ -1414,10 +1416,14 @@ static void touch_step(struct server *s) {
     }
     if (s->vr && !ft_pin_allowed()) {
         ft_vr_touch_beam(NULL, 0, -1);
+        ft_vr_touch_set(0, NULL);
         return;
     }
     const struct ft_touch_view v = touch_view(s);
+    ft_vr_touch_set(ft_touch_set(&s->touch), &v);   // (either laser's trigger with Y touched: move-all, vr.cpp)
     const struct ft_touch_decision d = ft_touch_now(&s->touch, &v);
+    if (d.armed != s->touch_armed)
+        wlr_log(WLR_INFO, "touch: move-all %s", (s->touch_armed = d.armed) ? "armed (Y, the right laser on a panel)" : "disarmed");
     ft_vr_touch_beam(d.beam, d.beams, v.panel);   // (the tinted beam over the right laser: vrbeam.cpp)
     const struct ft_touch_step st = ft_touch_update(&s->touch, &v, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
     for (unsigned i = 0; i < st.n; ++i) touch_send(s, &st.key[i]);

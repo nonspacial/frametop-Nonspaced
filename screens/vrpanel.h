@@ -307,6 +307,9 @@ bool CtrlOn(int index);
 bool AltOn(int index);
 bool ModsOn(int index);
 int ScreenIndex(const Screen &s);   // its g_screens key (-1: not there)
+// A laser's button on panel `index`: with Y touched, either hand's trigger is move-all's (Move All Windows
+// from there) and the app gets neither it nor its release. True if used up (touchmods.h, #29).
+bool TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev);
 extern bool g_manual;   // the hide key's switch
 extern bool g_paused;   // Frametop paused for a VR game: everything hidden
 extern bool g_quickOnly;   // Quick Access alone, the desktop closed (--quick-only)
