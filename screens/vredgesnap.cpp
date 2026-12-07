@@ -150,16 +150,19 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
     const Mat raw = *p;
     s.snapNow = {};
     double head[3];
+    // over another panel's middle (a swap: vrpanelswap.cpp), no edge snap: it stays where the hand has it
+    const bool overMiddle = SwapHover(s, index, how, raw), swapArmed = SwapArmed(index) >= 0;
     if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadAt(head)) {
         edgesnap::Snap<Mat> snap;
-        if (edgesnap::Find(PanelOf(index, s, *p), Others(index), head, &snap)) {
+        if (!overMiddle && edgesnap::Find(PanelOf(index, s, *p), Others(index), head, &snap)) {
             *p = snap.pose;
             s.snapNow = snap.join, s.snapRaw = raw;
         }
         // the desktop screen under a desktop screen: where the KDE layout puts it, asked (its answer stays
-        // till the next)
-        if (s.Desktop()) AskKdeSpot(s, index, *p, s.snapNow);
+        // till the next); a swap armed: none (and an answer on its way is late)
+        if (s.Desktop() && !swapArmed) AskKdeSpot(s, index, *p, s.snapNow);
         else s.kdeSpot = {};
+        if (swapArmed) KdeSpotForget();
     } else {
         s.kdeSpot = {};
     }
@@ -294,6 +297,13 @@ std::string JoinsReply() {
 
 bool SetSnapGlowColor(const char *hex) { return barhit::Color(hex, &g_glowColor); }
 
+// What a swap goes by (vrpanelswap.cpp): the panels a snap can go to, and how a snap sees one; the glow's colour
+// (a swap's target glows in it too), and the joins kept as one snap's are.
+std::vector<SnapPanel> SnapOthers(int index) { return Others(index); }
+SnapPanel SnapPanelAt(int index, const Screen &s, const Mat &p) { return PanelOf(index, s, p); }
+uint32_t SnapGlowColor() { return g_glowColor; }
+void KeepJoins(const std::vector<int> &changed) { Keep(changed); }
+
 // ---------------------------------------------------------------- the glow
 
 namespace {
@@ -371,6 +381,7 @@ void UpdateSnapGlow() {
         if (g.on >= 0) Place(g, k);
         if (g.alpha <= 0) g.on = -1;
     }
+    UpdateSwapGlow();   // (a swap's target: vrpanelswap.cpp)
 }
 
 }  // namespace ftvr

@@ -230,6 +230,7 @@ struct Screen {
     // it has now and the KDE layout's snap point on the panel under it (the glow's).
     edgesnap::Join join, snapNow, kdeSpot;
     Mat snapRaw{};                // ...while snapNow is on: where the hand has it (a re-grab starts there: GripPose)
+    uint64_t dragGen = 0;         // each drag's own number (StartDrag, StartHandDrag): a swap's hover is one drag's (vrpanelswap.cpp)
     int carryMode = 0;
     double carryDist = 0, carryAt[3] = {};
     double carryEye[3] = {};      // the sphere's centre (no modifier): the eyes when the carry or this mode began
@@ -510,6 +511,32 @@ bool SetKdeSpot(int index, const edgesnap::Join &j, int gen);   // `kdespot`, ft
 void KdeSpotForget();   // a question waiting for it is forgotten: its answer is late (a drop, a two-hand turn)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
+uint32_t SnapGlowColor();
+// ...for a swap: the panels a snap can go to but panel `index`, how a snap sees panel `index` at p, and
+// the joins of `changed` to ft-layout, in one run.
+std::vector<edgesnap::Panel<Mat>> SnapOthers(int index);
+edgesnap::Panel<Mat> SnapPanelAt(int index, const Screen &s, const Mat &p);
+void KeepJoins(const std::vector<int> &changed);
+// vrpanelswap.cpp: swapping two panels (panelswap.h). SwapHover, from SnapMove on each hand's move: true
+// while the panel is over another's inner half (no edge snap then), arming a swap after half a second;
+// SwapArmed, the panel it would swap with now (-1: none). SwapTake as a move is let go (before EndDrag,
+// whose SwapForget forgets the drag's hover; a release that isn't a deliberate drop calls it first: no
+// swap), and
+// SwapDropped after it: the two swapped and their joined
+// neighbours placed again (false: no swap, dropped as it is). UpdateSwapGlow (from UpdateSnapGlow): the
+// target's dim glow.
+struct SwapDrop {
+    int with = -1;      // the panel to swap with (-1: none armed)
+    Mat from{};         // where the dropped panel was when the hand took it
+};
+bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw);
+int SwapArmed(int index);
+SwapDrop SwapTake(int index);
+void SwapForget(int index);
+void SwapForgetBy(vr::TrackedDeviceIndex_t dev);   // ...for the panels device `dev` drags (it went away)
+void SwapRestart(int index);   // a two-hand turn begun: the hover starts again (where its drag began kept)
+bool SwapDropped(Screen &s, int index, const SwapDrop &d);
+void UpdateSwapGlow();
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();
