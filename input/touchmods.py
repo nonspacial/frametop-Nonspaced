@@ -17,12 +17,12 @@ unpaused), so a thumb resting on a button never holds a modifier in a game. A fa
 while touched is out of the set until it's let go, and goes out before its press does anything, so
 pressing A keeps doing what A's mapping does, without Shift. One held down stays out, whatever its
 touch sensor says meanwhile: its chatter (touch off and on again with the button still down) mustn't
-count it again (council round 1: an offline replay sent "touch a" 80 ms in, A's click down).
+count it again (an offline replay sent "touch a" 80 ms in, A's click down).
 
 A mapped right-hand button waits behind a set ft-screens' socket had no room for (AfterTouch), and a
 touched button's press needs ft-screens to hear its cancel before its mapping acts, even if the touches
 go back to what ft-screens has meanwhile (owe): the cancel, then the mapping, then the newer set, in that
-order (tell, council round 3, R4)."""
+order (tell)."""
 
 DEBOUNCE = 0.08  # a touch counts once it has lasted this long (s)
 QUEUE = 32  # mapped right-hand buttons that may wait behind a touch set (AfterTouch): presses wait while there's room
@@ -72,7 +72,7 @@ class TouchSet:
         out), however the touches change before it goes: it's due before anything newer, and what waits
         behind it waits for it (the number to give AfterTouch.hold). Without it, a press whose cancel didn't
         go, then its button let go and touched again, found the set back where ft-screens had it, and its
-        mapping went with the modifier still held there (council round 3, R4)."""
+        mapping went with the modifier still held there."""
         cur = self.current()
         if not self.owed or self.owed[-1] != cur:
             self.owed.append(cur)
@@ -150,8 +150,8 @@ class AfterTouch:
     """Mapped controller buttons waiting behind a touch set ft-screens' socket had no room for (the relay's
     vr_button). A right face button pressed while touched must find its touch modifier gone first, so its
     mapping waits for that set, and the right hand's other buttons wait behind it to keep their order. The
-    left hand's go at once: no touch of theirs is in the set (council round 2, R4: its d-pad's dictate_hold
-    or a keys: mapping waited too, and a full queue could keep a press and drop its release). A full queue
+    left hand's go at once: no touch of theirs is in the set (its d-pad's dictate_hold or a keys:
+    mapping used to wait too, and a full queue could keep a press and drop its release). A full queue
     (QUEUE) takes no new press, but always the release of every press it took or let go now: a press that
     went is never left without its release, and one that found no room goes with its release."""
 
@@ -219,4 +219,3 @@ def button(touch, after, name, value, now, send, act):
             touch.owe()
     if not after.hold(name, value, touch.waiting(), touch.owed_n):
         act(name, value)
-

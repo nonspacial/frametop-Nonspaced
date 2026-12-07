@@ -35,6 +35,13 @@ static void deliver(struct wire *w, struct ft_touch *t, struct ft_holds *h, stru
         ++w->n;
     }
 }
+// A relay key on its way to `target`, as compositor.c's handle_key sends it (`guard`: the relay's F24 guard of a
+// bound Meta tap): what reaches the target goes on the wire.
+static void relay(struct wire *w, struct ft_touch *t, struct ft_holds *h, uint32_t code, int value, bool guard, int target) {
+    if (ft_touch_guard_drops(t, code, value, guard, target) || !ft_touch_route_key(t, h, target, code, value)) return;
+    w->k[3 * w->n] = (int)code, w->k[3 * w->n + 1] = value, w->k[3 * w->n + 2] = target;
+    ++w->n;
+}
 // What reached them since the last look is `want` (n triples); the wire is empty after.
 static bool sent(struct wire *w, unsigned n, const int *want) {
     const bool same = w->n == n && (!n || !memcmp(w->k, want, sizeof(int) * 3 * n));
@@ -60,11 +67,18 @@ static bool white_or_cyan(uint32_t rgb) {
 #define GREEN 0x2EE04Bu
 #define ORANGE 0xFF8214u
 #define FUCHSIA 0xFF28C8u
+// SteamVR's roles for ft_hand_of: device g_right is the right hand's controller, the other of 3 and 4 the left's.
+static unsigned g_right = 3, g_asked;
+static int role(unsigned d) {
+    ++g_asked;
+    return d == g_right ? FT_HAND_RIGHT : d == 3 || d == 4 ? FT_HAND_LEFT : -1;
+}
 #define D FT_TOUCH_DESKTOP
 #define SH KEY_LEFTSHIFT
 #define CT KEY_LEFTCTRL
 #define AL KEY_LEFTALT
 #define F24 KEY_F24
+#define META KEY_LEFTMETA
 
 int main(void) {
     // The target: the right laser's panel, if it's ours and shows, with no PIN lock, nothing paused, no
@@ -96,7 +110,7 @@ int main(void) {
     assert(!ft_touch_on_panel(FT_TOUCH_DESKTOP, 101, true, false, false) && ft_touch_on_panel(101, 101, true, false, false));
     assert(!ft_touch_on_panel(101, 102, true, false, false) && !ft_touch_on_panel(101, 3, false, false, false));
     assert(!ft_touch_on_panel(FT_TOUCH_NONE, 3, false, false, false));
-    // Steam's tile is no target either, as the gate's ft_vr_right_laser_panel says (council round 3, Opus F2)
+    // Steam's tile is no target either, as the gate's ft_vr_right_laser_panel says
     assert(!ft_touch_on_panel(FT_TOUCH_DESKTOP, 3, false, false, true));
     assert(ft_touch_panel_target(3, false, false, true) == FT_TOUCH_NONE && ft_touch_panel_target(3, false, false, false) == D);
 
@@ -282,7 +296,7 @@ int main(void) {
     ft_touch_heard(&t, 0);
     s = ft_touch_update(&t, &v, false);
     assert(s.n == 1 && s.key[0].routed);  // a new press is routed again
-    // Council round 1, item 7: X touched and lifted during a 3D mouse's carry: the carry took Alt as its
+    // X touched and lifted during a 3D mouse's carry: the carry took Alt as its
     // mode, so no Alt went down in the app, and no F24 guard goes there either, only Alt's (unrouted) release
     ft_touch_heard(&t, FT_TOUCH_X);
     s = ft_touch_update(&t, &v, false);
@@ -309,7 +323,7 @@ int main(void) {
     assert(ft_touch_idle(&t));    // (touched through a "keys release": spent, nothing in force)
     ft_touch_heard(&t, 0);
 
-    // Council round 1, item 4: a remote display's stream drops, restarts, or a new display takes its
+    // A remote display's stream drops, restarts, or a new display takes its
     // index. (a) what the keys held there is forgotten: a new display's keyboard Shift goes down; (b) the
     // touch forgets its Shift there, and its next step presses it again on the new connection.
     {
@@ -331,7 +345,7 @@ int main(void) {
         assert(keys(ft_touch_update(&u, &r, false), 1, (int[]){SH, 1, 101}));   // (without it: nothing, "already down")
     }
 
-    // Council round 1, item 9: the laser from a popup back onto its window, both events in one poll: the
+    // The laser from a popup back onto its window, both events in one poll: the
     // window's enter (polled first), then the popup's leave, which lets go only of the popup
     {
         struct ft_touch_aim a;
@@ -351,7 +365,7 @@ int main(void) {
         assert(a.panel == 4);
     }
 
-    // Council round 2, R3: a floating window takes away the popup the laser is on (one that reached past its
+    // A floating window takes away the popup the laser is on (one that reached past its
     // edge). No leave comes: the laser is on nothing now, not on the window, and the panel isn't the laser's
     {
         struct ft_touch_aim a;
@@ -365,7 +379,7 @@ int main(void) {
         assert(ft_touch_aim_still(&a, 0x30, NULL, 0) == 3);
     }
 
-    // Council round 2, R5: a touch's press on a PC someone of a Together room is at takes the wearer's hand
+    // A touch's press on a PC someone of a Together room is at takes the wearer's hand
     // there first (what they hold there comes up, so their later release can't let go of the touch's key);
     // its release takes nothing, nor does a press where nobody else is. On the desktop every press does, as
     // a key's; during the 3D mouse's carry there it goes nowhere (the carry's mode)
@@ -397,7 +411,7 @@ int main(void) {
         assert(rt.go && rt.own);
     }
 
-    // Council round 2, R6: a "keys release" (a relay that started) with a lone touch Alt down on a remote
+    // A "keys release" (a relay that started) with a lone touch Alt down on a remote
     // display: it comes up there its own way, F24 first, before the rest; then the touch holds nothing until
     // let go. Not alone (a keyboard's modifier there, or a chord), no F24
     {
@@ -417,7 +431,7 @@ int main(void) {
         assert(ft_touch_letgo_keys(&u, false).n == 0);            // nothing down: nothing
     }
 
-    // Council round 3, R5 and Opus F3: X alone holds Alt on the desktop, and its focused screen closes. The
+    // X alone holds Alt on the desktop, and its focused screen closes. The
     // touch's Alt comes up its own way first, F24 first (it was a bare Alt-up, with the rest of the keys); still
     // touched, it goes down again on a screen that's left. With a keyboard's Alt there too: no F24 (not alone),
     // and nothing of the touch's (the keyboard's Alt-up is the rest's)
@@ -442,7 +456,7 @@ int main(void) {
         assert(sent(&w, 0, NULL));
     }
 
-    // Council round 3, Opus F1: B touched during the 3D mouse's carry: the carry takes Ctrl as its mode and
+    // B touched during the 3D mouse's carry: the carry takes Ctrl as its mode and
     // nothing goes down on the desktop. The carry over, B still touched: Ctrl goes down there (it never did,
     // and the beam showed Ctrl); then up as B is lifted. A key that went down stays as it is
     {
@@ -464,7 +478,7 @@ int main(void) {
         assert(sent(&w, 1, (int[]){CT, 0, D}) && ft_touch_idle(&u));
     }
 
-    // Council round 3, Opus F4: handle_key's touch routing.
+    // handle_key's touch routing.
     {
         struct ft_touch u;
         struct ft_holds g = {0};
@@ -518,6 +532,45 @@ int main(void) {
         ft_touch_heard(&u, 0);
         deliver(&w, &u, &g, ft_touch_update(&u, &r, false), false, true);
         assert(sent(&w, 0, NULL) && g.n == 0);
+    }
+
+    // Which hand a controller is: asked of SteamVR once a second at most, and at once after it says a role
+    // changed. The controllers swap hands: the one that's the right hand now is the right's from the next event.
+    {
+        struct ft_hand_roles r;
+        memset(&r, 0, sizeof r);
+        assert(ft_hand_of(&r, 3, 1000, role) == FT_HAND_RIGHT && ft_hand_of(&r, 4, 1000, role) == FT_HAND_LEFT);
+        g_asked = 0;
+        assert(ft_hand_of(&r, 3, 1900, role) == FT_HAND_RIGHT && g_asked == 0);   // (not asked again within a second)
+        g_right = 4;                                                              // swapped
+        ft_hand_roles_changed(&r);
+        assert(ft_hand_of(&r, 4, 1950, role) == FT_HAND_RIGHT && ft_hand_of(&r, 3, 1950, role) == FT_HAND_LEFT);
+        assert(ft_hand_of(&r, 64, 1950, role) == -1 && ft_hand_of(&r, 7, 1950, role) == -1);
+    }
+
+    // A bound Meta tap on the desktop while the 3D mouse's carry has the touch's Ctrl as its mode: no Ctrl went
+    // down there, so the relay's F24 guard goes, and KWin gets Meta, F24 down and up, Meta up. The guard used to
+    // be dropped as if Ctrl were down there, and KWin got a bare Meta tap (its launcher opened).
+    {
+        struct ft_touch u;
+        struct ft_holds g = {0};
+        struct wire w = {0};
+        ft_touch_init(&u);
+        const struct ft_touch_view d = on(D);
+        ft_touch_heard(&u, FT_TOUCH_B);
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), true, false);   // (the carry takes it)
+        assert(sent(&w, 0, NULL) && ft_touch_holding(&u, D, CT));
+        relay(&w, &u, &g, META, 1, false, D), relay(&w, &u, &g, F24, 1, true, D);
+        relay(&w, &u, &g, F24, 0, true, D), relay(&w, &u, &g, META, 0, false, D);
+        assert(sent(&w, 4, (int[]){META, 1, D, F24, 1, D, F24, 0, D, META, 0, D}));
+        // The carry over, the touch's Ctrl goes down there: now the guard has no place (it's no tap, and a
+        // terminal would type Ctrl+F24)
+        ft_touch_carry_over(&u);
+        deliver(&w, &u, &g, ft_touch_update(&u, &d, false), false, false);
+        assert(sent(&w, 1, (int[]){CT, 1, D}));
+        relay(&w, &u, &g, META, 1, false, D), relay(&w, &u, &g, F24, 1, true, D);
+        relay(&w, &u, &g, F24, 0, true, D), relay(&w, &u, &g, META, 0, false, D);
+        assert(sent(&w, 2, (int[]){META, 1, D, META, 0, D}));
     }
 
     // The relay's own F24 (a bound Meta tap's guard) has no place where a touch modifier is down: it
@@ -589,7 +642,7 @@ int main(void) {
 
     // Leaving typing on a remote display that a touch holds keys on: "blur keep", which lets go of the
     // rest and does what else a blur does there (a Moonlight stream's clipboard and pad, a KWin window's
-    // held mouse buttons: council round 1, item 12); a Mac (ft-appless) gets plain "blur" (a bare Option
+    // held mouse buttons); a Mac (ft-appless) gets plain "blur" (a bare Option
     // tap opens nothing there). Holding nothing: "blur".
     assert(ft_touch_blur("display:X", 2) == FT_BLUR_KEEP && ft_touch_blur("window:0x1", 1) == FT_BLUR_KEEP);
     assert(ft_touch_blur("kwin:{1}", 1) == FT_BLUR_KEEP && ft_touch_blur("peer:x", 2) == FT_BLUR_KEEP);
@@ -650,7 +703,7 @@ int main(void) {
         assert(DOWN(FT_TOUCH_Y, &off, RIGHT, 5, false) == FT_PRESS_MOVEALL && UP(RIGHT));
         // pointing at none of our panels' content (nothing, a bar, a control): nothing, the press is whatever's there's
         assert(DOWN(FT_TOUCH_Y, &gate, RIGHT, -1, false) == FT_PRESS_APP && !UP(RIGHT));
-        // Council round 1, item 2: our content that can't carry everything (one riding on a wrist, glued to
+        // Our content that can't carry everything (one riding on a wrist, glued to
         // another): nothing moves, but the trigger never reaches the app (decision #8), press nor release
         assert(PRESS(FT_TOUCH_Y, &gate, RIGHT, -1, false, true) == FT_PRESS_EATEN && UP(RIGHT) && !UP(RIGHT));
         assert(DOWN(FT_TOUCH_Y, &gate, LEFT, -1, false) == FT_PRESS_APP && !UP(LEFT));   // (not content: the app's, as before)
@@ -750,7 +803,7 @@ int main(void) {
             assert(b.n[FT_HAND_LEFT] == 0 && b.panel[FT_HAND_LEFT] == -1);
             // the right laser's touch panel no move-all panel (pinned to a wrist, glued to another), the left
             // laser on another such: the trigger there is used up all the same (nothing moves, the app gets no
-            // click), so fuchsia shows there too, after the modifiers' colours (council round 2, Opus F2)
+            // click), so fuchsia shows there too, after the modifiers' colours
             e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &g);
             b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &g, &e, (int[]){-1, -1}, (int[]){2, 8});
             assert(b.n[FT_HAND_RIGHT] == 2 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.rgb[FT_HAND_RIGHT][1] == FUCHSIA &&
@@ -772,7 +825,7 @@ int main(void) {
                 b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &shut[i], &e, (int[]){2, 7}, (int[]){2, 7});
                 assert(b.n[FT_HAND_RIGHT] == 0 && b.n[FT_HAND_LEFT] == 0);
             }
-            // S1, and the council's round 1 (item 3): Toggle mode with the desktop hidden, the dashboard's
+            // S1: Toggle mode with the desktop hidden, the dashboard's
             // tiles shown: the right laser's tile that shows takes the modifiers too (the gate goes by the
             // aimed panel's showing, as move-all's does), and fuchsia on either laser on a tile
             {

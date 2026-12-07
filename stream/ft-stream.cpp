@@ -986,7 +986,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
         return viewer.Send("state lost can't connect"), g_clip.Close(), 1;
     std::printf("stream: connected, %d kbit/s asked\n", bitrate);
     std::fflush(stdout);
-    viewer.Send("input");   // (what it's told from here on reaches the host: council round 2, R1)
+    viewer.Send("input");   // (what it's told from here on reaches the host)
 
     Keys keys = StreamKeys();
     Pad pad;

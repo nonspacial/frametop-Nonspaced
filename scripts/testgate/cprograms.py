@@ -267,6 +267,14 @@ def items(root, env=os.environ):
     else:
         out.append(Skip("power/ft-powerd.cpp (compiles): SKIPPED: no power/build/include/openvr.h "
                         "(power/build.sh fetches it)"))
+    # carry_toggle's Tab and Shift+Tab (vrcarry.cpp, vrmods.cpp), against the pinned OpenVR header screens/build.sh
+    # fetches (no download in a test); the rest of vr.cpp is stubbed
+    if has("screens/build/include/openvr.h"):
+        out.append(P("carrytab-test", "screens/tests/carrytab-test.cpp", "screens/vrcarry.cpp", "screens/vrmods.cpp",
+                     flags=f"{CXX2_NUP} -Wno-missing-field-initializers", cflags="-Iscreens -Iscreens/build/include"))
+    else:
+        out.append(Skip("screens/tests/carrytab-test.cpp: SKIPPED: no screens/build/include/openvr.h "
+                        "(screens/build.sh fetches it)"))
     if has("hands/build/ncnn/install/lib/libncnn.a"):
         make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test")
         out += [Check(f"hands/tests/{n}_test.cpp", (f"hands/build/{n}-test",), prep=make, watch=("hands",))

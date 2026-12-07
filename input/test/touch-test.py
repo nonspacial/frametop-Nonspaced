@@ -71,7 +71,7 @@ check("the left hand's touches are its own", (t.faces("left"), t.faces("right"))
 t.set_sides({LEFT: "left"})
 check("the right controller goes: its touches go with it", t.faces("right"), frozenset())
 
-# Council round 1, item 5: a right controller switched off with Y touched sends no last release, and
+# A right controller switched off with Y touched sends no last release, and
 # SteamVR keeps listing it, not connected: its touches and clicks count for nothing, and when it's back,
 # its next message is a baseline (a click down in it isn't a press), its stale state gone.
 t = gp.TouchTracker()
@@ -96,7 +96,7 @@ check("faces' clicks: A down", t.faces("right", clicks=True), frozenset({"a"}))
 t.feed(RIGHT, {"/input/a/click": False})
 check("...and up", t.faces("right", clicks=True), frozenset())
 
-# Council round 2, R7: two right controllers (the testbench's beside the real one), the touched one goes but
+# Two right controllers (the testbench's beside the real one), the touched one goes but
 # stays listed: the helper hears the side isn't touched now, though the other said nothing. Not while
 # another of the side is touched.
 t = gp.TouchTracker()
@@ -209,7 +209,7 @@ check("let go and touched again: back", said(8.9), "touch a x y")
 s.press("b")
 check("a press of one that isn't touched: nothing", said(9.0), None)
 
-# Council round 1, item 6: A held down, its touch sensor chatters (off, and on again for longer than
+# A held down, its touch sensor chatters (off, and on again for longer than
 # DEBOUNCE): it stays out while it's down; up, and let go and touched again, it counts again.
 s.touch(set(), 10.0)
 said(10.0)
@@ -232,7 +232,7 @@ check("up and let go: nothing", said(11.2), None)
 s.touch({"a"}, 11.3)
 check("...and touched again, it counts again", said(11.3 + tm.DEBOUNCE), "touch a")
 
-# Council round 2, R4: mapped buttons behind a touch set ft-screens hasn't had yet (AfterTouch). The left
+# Mapped buttons behind a touch set ft-screens hasn't had yet (AfterTouch). The left
 # hand's go at once; the right's wait, in order, and go once the set has gone. A full queue takes no new
 # press, but the release of every press it took, or let go at once, is kept; a press it had no room for goes
 # with its release.
@@ -256,7 +256,7 @@ check("the set went: every press it took, each with its release, and nothing of 
 check("...the last ones in order", got[-3:], [("right/x", 1), ("right/b", 0), ("right/x", 0)])
 check("Y pressed again later: it goes", q.hold("right/y", 1, False), False)
 
-# Council round 3, R4: what ft-screens hears, and when a mapping acts (the relay's keys of A's mapping go to
+# What ft-screens hears, and when a mapping acts (the relay's keys of A's mapping go to
 # ft-screens too), through touchmods.button and tell as the relay calls them. A touched A pressed while
 # ft-screens' socket is full: its cancel ("touch") is owed. A let go and touched again, past DEBOUNCE, the set
 # is back to what ft-screens had ("touch a"), but the cancel still goes first, then A's mapping, then the
@@ -294,7 +294,7 @@ reader("a", "", 0.5)                              # ...and touched again
 tm.tell(ts, aq, 0.5 + tm.DEBOUNCE, send, act)
 room[0] = True                                    # room again
 tm.tell(ts, aq, 0.5 + tm.DEBOUNCE + tm.RETRY, send, act)
-check("R4: the owed cancel, then A's mapping, then the newer set",
+check("the owed cancel, then A's mapping, then the newer set",
       wire, ["touch a", "touch", "right/a 1", "right/a 0", "touch a"])
 check("...and nothing waits after", (ts.due(1.0), ts.waiting(), aq.queue), (None, False, []))
 

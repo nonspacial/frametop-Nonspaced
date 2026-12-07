@@ -76,7 +76,7 @@ int main() {
     k.Blur({});
     assert(sent.size() == 3);   // (then they go too, with a blur that keeps nothing)
 
-    // Council round 1, item 8: the keyboard's Right Shift held, a touch's Left Shift down and up: Shift
+    // The keyboard's Right Shift held, a touch's Left Shift down and up: Shift
     // stays on for the next letter (the bit is either side's), through a blur that keeps the touch's too.
     k = make();
     k.Send(KEY_RIGHTSHIFT, true);
@@ -96,7 +96,7 @@ int main() {
     k.Send(KEY_LEFTSHIFT, false);
     assert((sent.back() == Sent{0xA0, false, 0}));
 
-    // Council round 1, item 1: a touch's key word is marked, and isn't the shared clipboard's moment
+    // A touch's key word is marked, and isn't the shared clipboard's moment
     // (ft-stream sends the desktop's clipboard to the host on typing's press only)
     KeyWord w;
     assert(ParseKey("key 42 1", &w) && w.code == 42 && w.down && !w.touch && w.Clips());
@@ -109,7 +109,7 @@ int main() {
     assert(ParseBlur("blur keep 42 56", &keep) && (keep == std::set<unsigned>{42, 56}));
     assert(!ParseBlur("blurred", &keep) && !ParseBlur("focus", &keep));
 
-    // Council round 1, item 12: KWin Window Stream's host knows plain words alone (one it doesn't know ends
+    // KWin Window Stream's host knows plain words alone (one it doesn't know ends
     // the connection), and its blur lets go of every key and mouse button: a touch's key goes plain, and
     // "blur keep" is that blur's releases but the kept keys'
     Forwarded f;

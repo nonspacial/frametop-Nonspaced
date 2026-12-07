@@ -4869,20 +4869,20 @@ int OurPointer(uint32_t d) {
     return int(ours[d]);
 }
 // Which hand's controller `d` is (touchmods.h's FT_HAND_RIGHT, the touch modifiers' laser, or
-// FT_HAND_LEFT; -1 neither). Looked up every second: a role can move (a controller switched off, the 3D
-// mouse taking a hand's role).
+// FT_HAND_LEFT; -1 neither): touchmods.h's ft_hand_of, looked up every second (a role can move: a
+// controller switched off, the 3D mouse taking a hand's role) and at once after a role change (ft_vr_poll's
+// VREvent_TrackedDeviceRoleChanged: ForgetHands).
+static ft_hand_roles g_handRoles;
 int HandOf(uint32_t d) {
-    if (d >= vr::k_unMaxTrackedDeviceCount) return -1;
-    static int hand[vr::k_unMaxTrackedDeviceCount];
-    static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
-    if (!lookedMs[d] || NowMs() - lookedMs[d] > 1000) {
-        const auto role = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(d);
-        hand[d] = role == vr::TrackedControllerRole_RightHand ? FT_HAND_RIGHT
-                  : role == vr::TrackedControllerRole_LeftHand ? FT_HAND_LEFT : -1;
-        lookedMs[d] = NowMs();
-    }
-    return hand[d];
+    static_assert(FT_HAND_DEVICES == vr::k_unMaxTrackedDeviceCount, "one place per OpenVR device");
+    return ft_hand_of(&g_handRoles, d, NowMs(), [](unsigned dev) {
+        const auto role = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(dev);
+        return role == vr::TrackedControllerRole_RightHand  ? int(FT_HAND_RIGHT)
+               : role == vr::TrackedControllerRole_LeftHand ? int(FT_HAND_LEFT)
+                                                            : -1;
+    });
 }
+void ForgetHands() { ft_hand_roles_changed(&g_handRoles); }
 // ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
 bool HandRay(uint32_t d) {
     return OurPointer(d) > 0 && NowMs() - g_rayWord.atMs < 3000 && (g_rayWord.side[0] || g_rayWord.side[1]);
@@ -6281,7 +6281,7 @@ static bool HandOnKeyboard(int h, vr::TrackedDeviceIndex_t dev, vr::VROverlayHan
 // The panel hand `h`'s laser is on, showing, that hand's controller still, Full Keyboard not over it there
 // (-1 none). The overlay it went onto must still be the panel's: its content or one of its popups now. A
 // floating window that takes away a popup reaching past its edge sends no leave, and the laser on it is on
-// nothing (council round 2, R3: the window kept the touch's modifier). Full Keyboard is over it if it's
+// nothing (the window used to keep the touch's modifier). Full Keyboard is over it if it's
 // nearer than that overlay, the one the laser is on.
 static int HandPanel(int h) {
     if (!g_vr || g_paused || h < 0 || h >= FT_HANDS || g_handAim[h].aim.panel < 0) return -1;
@@ -6605,23 +6605,7 @@ extern "C++" {
 bool ftvr::g_shift = false;   // (vrpanel.h)
 }
 
-// The touch modifiers on panel `index`, as compositor.c's touch holds them (touchmods.h): not in g_ctrl
-// and the rest, which are a keyboard's and go to a gamescope app with its keys. A laser action counts
-// them only on their own target (CtrlOn, AltOn, ModsOn): the desktop's for a desktop screen, a remote
-// display's for its own panel, never a gamescope app's nor Steam's tile.
-extern "C++" {
-static bool TouchHolds(int index, uint32_t code) {
-    const auto it = g_screens.find(index);
-    return it != g_screens.end() &&
-           ft_screens_touch_holds(ft_touch_panel_target(index, it->second.remote, it->second.gsapp, it->second.steamDash), code);
-}
-bool ftvr::CtrlOn(int index) { return g_ctrl || TouchHolds(index, KEY_LEFTCTRL); }
-bool ftvr::AltOn(int index) { return g_alt || TouchHolds(index, KEY_LEFTALT); }
-bool ftvr::ModsOn(int index) {
-    return g_meta || g_alt || g_ctrl || g_shift || TouchHolds(index, KEY_LEFTCTRL) || TouchHolds(index, KEY_LEFTALT) ||
-           TouchHolds(index, KEY_LEFTSHIFT);
-}
-}
+// (CtrlOn, AltOn, ShiftOn, ModsOn: vrmods.cpp)
 
 // Move-all on Y's touch (#29, touchmods.h): the touch set in force and the touch gate's view, from
 // compositor.c's touch_step (each tick, and before a click on a panel), the triggers it used up, and the
@@ -6665,12 +6649,13 @@ vr::TrackedDeviceIndex_t ftvr::HandAimDevice(int hand) {
 bool ftvr::TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *),
                         void *data) {
     if (ev.eventType != vr::VREvent_MouseButtonDown) return false;   // (its release: TouchTriggerUp's)
+    // Y untouched or another button: the app's, as ft_touch_press would say, before any panel or device lookup
+    if (ev.data.mouse.button != vr::VRMouseButton_Left || !(g_moveAllTouch & FT_TOUCH_Y)) return false;
     const vr::TrackedDeviceIndex_t dev = ev.trackedDeviceIndex;
-    const bool trigger = ev.data.mouse.button == vr::VRMouseButton_Left;
     const ft_touch_trigger press = {.dev = dev,
                                     .panel = s.visible && MoveAllPanel(s, index) ? index : -1,
                                     .controller = IsHandController(dev),
-                                    .trigger = trigger,
+                                    .trigger = true,
                                     .moving = s.drag != Drag::None,
                                     .content = s.visible};
     switch (ft_touch_press(&g_touchClicks, g_moveAllTouch, &g_moveAllGate, &press)) {
@@ -7063,6 +7048,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 if (ev.eventType == vr::VREvent_Quit) {
                     ft_event e{}; e.type = FT_QUIT; handle(&e, data);
                 }
+                if (ev.eventType == vr::VREvent_TrackedDeviceRoleChanged) ForgetHands();
             }
             return;
         }
@@ -7364,6 +7350,8 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         }
         // A carrying controller that goes away drops its screen.
         if (ev.eventType == vr::VREvent_TrackedDeviceDeactivated) EndDragsBy(ev.trackedDeviceIndex);
+        // The hands' controllers swapped (or one took a role): which hand each is, asked again (HandOf)
+        if (ev.eventType == vr::VREvent_TrackedDeviceRoleChanged) ForgetHands();
         g_roomView.Event(ev.eventType);
     }
     // Once a second (raw->standing) and every 5 seconds (the universe): two cheap reads.

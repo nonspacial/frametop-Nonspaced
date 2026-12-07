@@ -37,7 +37,8 @@ def run(model, name, kind, rule, work):
                          cwd=work, capture_output=True, text=True, timeout=900).stdout
     states = re.search(r'([\d,]+) distinct states found', out)
     states = states.group(1) if states else '?'
-    broke = f'Invariant {rule} is violated' in out or 'Temporal properties were violated' in out
+    broke = (f'Invariant {rule} is violated' in out or f'Action property {rule} is violated' in out
+             or 'Temporal properties were violated' in out)
     if broke:
         steps = [s for s in re.findall(r'^State \d+: <(\w+)', out, re.M) if s != 'Initial']
         stutter = 'Stuttering' in out
