@@ -1345,16 +1345,46 @@ def send_pc_layouts(hosts):
 
 def _send_pc_layouts(hosts, ft_pclayout, lock, room):
 
+    def connect():   # (under the lock)
+        if not room:
+            try:
+                room["sock"] = screens_socket()
+                room["anchor"] = remote_anchor(room["sock"], load_layout())
+            except RuntimeError:
+                room["sock"] = room["anchor"] = None
+
     def panels(host):
         with lock:   # (one conversation with ft-screens at a time; the head once)
-            if not room:
-                try:
-                    room["sock"] = screens_socket()
-                    room["anchor"] = remote_anchor(room["sock"], load_layout())
-                except RuntimeError:
-                    room["sock"] = room["anchor"] = None
+            connect()
             return {d["id"]: pc_panel(room["sock"], room["anchor"], d) for d in host.get("displays", []) if not d.get("off")}
-    ft_pclayout.send_all(hosts, panels, log)
+
+    def centre(host, answer):
+        word = pc_centre_word(host, answer)
+        if word is None:
+            return
+        with lock:
+            connect()
+            if room["sock"] is None:
+                return
+            try:
+                room["sock"].ask(word)
+            except RuntimeError as e:
+                log(f"{host.get('name') or host.get('address')}: centre panel not told: {e}")   # (an ft-screens before #50)
+    ft_pclayout.send_all(hosts, panels, log, centre=centre)
+
+
+def pc_centre_word(host, answer):
+    """ft-screens' `centre C M...` for the host (ft_pclayout.centre_panel): the screen number of its
+    primary monitor's panel (none: Screen 1 is their centre) and of each of its display panels, so a swap
+    or a resize's slide among them goes out from its primary monitor's panel (#50). None: no panel on
+    a screen yet."""
+    import ft_pclayout
+    centre, ids = ft_pclayout.centre_panel(host, answer)
+    screen = {d["id"]: d.get("screen") for d in host.get("displays", []) if isinstance(d.get("screen"), int)}
+    members = [screen[i] for i in ids if i in screen]
+    if not members:
+        return None
+    return f"centre {screen.get(centre) or 'none'} " + " ".join(map(str, members))
 
 
 def pc_panel(sock, anchor, d):

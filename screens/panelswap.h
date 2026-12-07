@@ -10,7 +10,7 @@
 // away from the centre panel to stay joined; the centre panel goes where the other was, and the centre
 // point with it. A joined group without the centre panel goes by its panel nearest the centre point. The
 // centre panel is the PC's primary monitor's panel, or Screen 1 (GLOSSARY.md): the caller says which
-// (vrpanelswap.cpp: Screen 1 for now, a PC's panels included, until ft-screens knows a PC's primary: #19).
+// (vrpanelswap.cpp, from centrepanel.h's table, which ft-layout fills: #50).
 //   Over, Step and Swap are the rules; vrpanelswap.cpp hooks them into the hand's moves (vredgesnap.cpp's
 // SnapMove) and the drop (vr.cpp's FinishDrag), and draws the glow. Header only, no OpenVR, so its test
 // runs anywhere (screens/tests/panelswap-test.cpp).
@@ -103,20 +103,20 @@ using Swapped = joinslide::Placed<M>;
 using joinslide::SamePose;
 
 // Panels a and b swapped. `panels`: the panels in the room (a at its pose from before the hand moved it;
-// each at the curve it's to have); `joins`: every panel's join now; `centre`: the centre panel (-1: none),
-// `centreAt` its centre point when it isn't in `panels` (hidden); `curvesBefore`, a's and b's curves as
+// each at the curve it's to have); `joins`: every panel's join now; `centres`: the centre panels
+// (joinslide::Centres: own, a's), `centreAt` own's centre point when it isn't in `panels` (hidden); `curvesBefore`, a's and b's curves as
 // they were, where refitted (what their turns from facing are measured on). Every join to or from a becomes b's and
 // the other way round; a goes where b is and b where a was (its centre and its turn); then each joined
 // group of theirs is placed again from its root outward (joinslide::Outward), each panel by its join to the
-// one placed before it (or that one's join to it, the other way round): the root is the centre panel, or of
-// a group without it, its panel nearest the centre point as it was before the swap (so the one that took
+// one placed before it (or that one's join to it, the other way round): the root is its centre panel (the
+// first of `centres` it holds: a PC's row goes from its primary monitor's panel, #50), or of a group without one, its panel nearest the centre point as it was before the swap (so the one that took
 // the centre panel's place, when it went). A panel whose join still holds where the exchange put it stays
 // exactly there (the same sizes: nothing re-faces the head); only where the sizes differ is it placed again.
 // A join of a moved panel that doesn't hold after (a loop of joins) is broken; one with an end not in
 // `panels` (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).
 template <class M>
-Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b, int centre,
-                const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {}) {
+Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b,
+                const joinslide::Centres &centres, const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {}) {
     using edgesnap::Join;
     std::map<int, size_t> at = joinslide::IndexOf(panels);
     if (a == b || !at.count(a) || !at.count(b)) return {};
@@ -135,8 +135,8 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     // the centre point as it was (a group the centre panel isn't in goes by its panel nearest it: the one
     // that took the centre panel's place, when it was swapped away)
     double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
-    if (was.count(centre))
-        for (int i = 0; i < 3; ++i) c[i] = was[centre].m[i][3];
+    if (was.count(centres.own))
+        for (int i = 0; i < 3; ++i) c[i] = was[centres.own].m[i][3];
     // where a join holds as it is (the same sizes: the poses exchanged exactly), it stays; only where the
     // sizes differ is it placed again, facing the head now (Sol, #21)
     // each keeps the turn from facing the other had there (a tilted row stays tilted: #24), measured on the
@@ -147,7 +147,7 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     o.before[a].id = a, o.before[b].id = b;
     for (const int x : {a, b})
         if (const auto k = curvesBefore.find(x == a ? b : a); k != curvesBefore.end()) o.before[x].curve = k->second;
-    joinslide::Outward(panels, after, {a, b}, centre, c, head, o);
+    joinslide::Outward(panels, after, {a, b}, centres, c, head, o);
     // (the dropped one always moves: it's where the hand let it go, not at was[a]); joins that don't hold
     // where they are now break, one with an end not in the room (hidden) is kept re-pointed, to be judged
     // once both are shown (Sol, #21)

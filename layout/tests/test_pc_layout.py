@@ -67,7 +67,7 @@ class Screens:
     """ft-screens: the head at EYE facing ahead, and each remote panel where PLACES has it once
     it's placed (`placed`: screen numbers; None, all of them)."""
     def __init__(self, events, gets=True):
-        self.events, self.gets, self.placed = events, gets, None
+        self.events, self.gets, self.placed, self.told = events, gets, None, []
 
     def ask(self, text, timeout=10.0):
         words = text.split()
@@ -82,6 +82,8 @@ class Screens:
             return get_reply(ids[int(words[1])])
         if words[0] == "remote" and words[2] == "start":
             self.events.append(f"start {words[1]}")
+        if words[0] == "centre":
+            self.told.append(text)
         return "ok"
 
 
@@ -420,6 +422,38 @@ class SolRound3(unittest.TestCase):
         self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 1000, "y": -1200}})
 
 
+class CentrePanel(unittest.TestCase):
+    """Which of a PC's panels is its centre panel (GLOSSARY.md), for ft-screens' swaps and slides (#50)."""
+
+    def test_the_panel_of_the_pcs_primary_monitor(self):
+        self.assertEqual(ft_pclayout.centre_panel(pc(), answer()), ("pc-s90d", ["pc-dp2", "pc-s90d", "pc-v1", "pc-v2"]))
+
+    def test_no_primary_monitors_panel_here_goes_by_screen_1(self):
+        host = pc()
+        host["displays"][1]["off"] = True   # the S90D's panel disconnected
+        self.assertEqual(ft_pclayout.centre_panel(host, answer()), (None, ["pc-dp2", "pc-v1", "pc-v2"]))
+        reply = answer()
+        for m in reply["monitors"]:
+            m["primary"] = False
+        self.assertEqual(ft_pclayout.centre_panel(pc(), reply)[0], None, "no primary on the PC")
+        only_virtual = pc()
+        only_virtual["displays"] = only_virtual["displays"][2:]
+        self.assertEqual(ft_pclayout.centre_panel(only_virtual, answer()), (None, ["pc-v1", "pc-v2"]), "only virtual monitors")
+
+    def test_a_hidden_primary_panel_is_still_the_centre(self):
+        """Hiding the centre panel hands KDE's primary on (#23); the centre panel stays its own."""
+        host = pc()
+        host["displays"][1]["hidden"] = True
+        self.assertEqual(ft_pclayout.centre_panel(host, answer())[0], "pc-s90d")
+
+    def test_of_two_panels_of_the_primary_the_shown_one(self):
+        host = pc()
+        host["displays"][1]["hidden"] = True
+        host["displays"].append({"id": "pc-s90d-b", "client": "frametop-pc-5", "app": "display:HDMI-A-1", "size": [1920, 1080],
+                                 "screen": 105})
+        self.assertEqual(ft_pclayout.centre_panel(host, answer())[0], "pc-s90d-b")
+
+
 class WhenItIsSent(unittest.TestCase):
     """ft-layout's senders, with ft-screens and the PCs as stand-ins."""
 
@@ -461,6 +495,36 @@ class WhenItIsSent(unittest.TestCase):
         self.m.remote_command(["pc-layout", "104"])
         self.assertEqual(self.sent(), [unnumbered(USERS)])
         self.assertEqual(self.events, ["layout"], "the layout alone: no plan, no stream")
+
+    def test_ft_screens_is_told_the_pcs_centre_panel(self):
+        """With the layout, ft-screens hears which panel is the PC's centre panel (the S90D's, 102) and
+        which panels go by it, before a swap or a slide needs it (#50)."""
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.screens.told, ["centre 102 101 102 103 104"])
+        self.assertEqual(self.sent(), [unnumbered(USERS)])
+
+    def test_a_pc_without_its_primarys_panel_is_told_screen_1(self):
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"][1]["off"] = True
+        self.m.save_layout(layout)
+        self.m.remote_command(["pc-layout"])
+        self.assertEqual(self.screens.told, ["centre none 101 103 104"])
+
+    def test_an_older_ft_screens_holds_up_nothing(self):
+        ask = self.screens.ask
+        self.screens.ask = lambda text, timeout=10.0: (_ for _ in ()).throw(RuntimeError("error unknown command")) \
+            if text.startswith("centre") else ask(text, timeout)
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.sent(), [unnumbered(USERS)])
+        self.assertTrue(any("centre" in x for x in self.said), self.said)
+
+    def test_not_a_kde_pc_still_tells_its_centre(self):
+        """The centre panel is the panel of the PC's primary whatever its desktop: swaps and slides on a
+        Hyprland PC's panels go from it too, though it gets no KDE layout."""
+        self.pc.reply = dict(answer(), backend="hyprland")
+        self.m.remote_command(["pc-layout", "104"])
+        self.assertEqual(self.screens.told, ["centre 102 101 102 103 104"])
+        self.assertEqual(self.sent(), [])
 
     def test_a_drop_goes_only_to_that_panels_pc(self):
         other = pc()

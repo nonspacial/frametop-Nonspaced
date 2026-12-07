@@ -6622,6 +6622,7 @@ void ft_vr_screen_destroy(int index) {
     if (it == g_screens.end()) return;
     if (g_cutterState == 1) g_cutter.DropPanel(index);
     SwapForget(index);   // (a swap it was over: one made again at this index starts afresh)
+    CentreGone(index);   // (a PC's centre panel: told again when its PC's layout is next sent)
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,

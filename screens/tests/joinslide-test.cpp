@@ -99,6 +99,42 @@ struct Row {
     }
 };
 
+// A PC's row (#50): DP-2's panel Q (1.2 m) - the primary's P (1.6 m) - a virtual monitor's V (1.2 m), each
+// joined to P at its centre; Screen 1 off to the left, nearer Q than P. Q resized: the row goes by the PC's
+// primary monitor's panel, which stays, and Q goes back onto its edge, not by Screen 1.
+static void pcPrimary() {
+    const P s1 = Facing(0, 120, 2, 0, 1.6, 0.9), p = Facing(102, 0, 2, 0, 1.6, 0.9);
+    const P q = JoinedTo(Facing(101, 40, 2, 0, 1.2, 0.675), p, Rel::Left, Point::Centre);
+    const P v = JoinedTo(Facing(103, -40, 2, 0, 1.2, 0.675), p, Rel::Right, Point::Centre);
+    const std::map<int, Join> joins = {{101, {102, Rel::Left, Point::Centre}}, {103, {102, Rel::Right, Point::Centre}}};
+    // Q grown 1.2 -> 1.6 m by its top left corner (its bottom right kept, by P): its right edge's middle rose
+    const P big = Resize(q, 1.6, 1, -1);
+    double at[3];
+    CentreOf(p, at);
+    const R r = Resized(std::vector<P>{s1, big, p, v}, joins, 101, Centres(102, {0}), at, kHead);
+    check("a PC's panel resized: the PC's primary monitor's panel stays still", r.ok && !r.poses.count(102));
+    check("...the resized one back on its left edge's middle", CornerGap(After(r, big), 0.8, 0, p, -0.8, 0) < 1e-3);
+    check("...the virtual monitor's panel and Screen 1 stay", !r.poses.count(103) && !r.poses.count(0) && r.changed.empty());
+    double s1At[3];
+    CentreOf(s1, s1At);
+    const R old = Resized(std::vector<P>{s1, big, p, v}, joins, 101, 0, s1At, kHead);
+    check("(with Screen 1 its centre, as before #50, the primary would have moved)", old.ok && old.poses.count(102));
+
+    // Joined across two layouts: Screen 1 joined left of Q. A PC's panel resized goes from its own centre panel,
+    // a desktop screen's from Screen 1.
+    const P s1q = JoinedTo(Facing(0, 80, 2, 0, 1.6, 0.9), q, Rel::Left, Point::Centre);
+    std::map<int, Join> across = joins;
+    across[0] = {101, Rel::Left, Point::Centre};
+    const R pcs = Resized(std::vector<P>{s1q, big, p, v}, across, 101, Centres(102, {0}), at, kHead);
+    check("one group, Screen 1 joined to a PC's row: a PC's panel resized keeps the primary still, Screen 1 slides",
+          !pcs.poses.count(102) && pcs.poses.count(0) && Holding(pcs, s1q, big));
+    double s1qAt[3];
+    CentreOf(s1q, s1qAt);
+    const R desk = Resized(std::vector<P>{s1q, big, p, v}, across, 101, Centres(0, {102}), s1qAt, kHead);
+    check("...gone by Screen 1 first (a desktop screen's own centre panel), Screen 1 stays and the primary slides",
+          !desk.poses.count(0) && desk.poses.count(102));
+}
+
 static void growRight() {
     const Row w;
     // A grown 1.6 -> 2.0 m by its bottom right corner: its top left kept, so its left edge's middle went down
@@ -446,6 +482,7 @@ static void bothTilted() {
 
 int main() {
     growRight();
+    pcPrimary();
     shrinkRight();
     leftSide();
     centreResized();

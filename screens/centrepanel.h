@@ -1,0 +1,74 @@
+// Each panel's centre panel (GLOSSARY.md: centre panel): the panel its layout is centred on, which a joined
+// group's re-placing goes out from (a swap, a resize's slide: joinslide.h). A PC's display panel's is the
+// panel of that PC's primary monitor, as ft-layout tells it once the PC has said which monitor is primary
+// (`centre`, ft_pclayout.centre_panel, #50); every other panel's (the Frame's desktop screens, a floating
+// window, a PC's window panel, the panels of a PC with no primary monitor's panel here) is Screen 1.
+// Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
+#pragma once
+
+#include <map>
+#include <vector>
+
+namespace centrepanel {
+
+constexpr int kScreen1 = 0;   // Screen 1's index: the Frame's desktop's centre panel, and the default
+
+// The centre panels a re-placing from one panel goes by (joinslide::Centres): that panel's own (-1: not
+// in the room), then the other layouts' that are, each once.
+struct Order {
+    int own = -1;
+    std::vector<int> others;
+};
+
+class Table {
+public:
+    // A PC's display panels `members` (ft-screens' indices) are centred on `centre`, one of them (-1: the
+    // PC has no primary monitor's panel here, so Screen 1). True: that changed any panel's.
+    bool Tell(int centre, const std::vector<int> &members) {
+        bool changed = false;
+        for (int m : members) {
+            const auto it = of_.find(m);
+            const int was = it == of_.end() ? -1 : it->second;
+            if (was == centre) continue;
+            changed = true;
+            if (centre >= 0) of_[m] = centre;
+            else of_.erase(m);
+        }
+        return changed;
+    }
+    // Panel `index` gone: neither a PC's panel nor anyone's centre now, so a panel made again at that index
+    // (another PC's, say) inherits nothing; the panels it was the centre of go by Screen 1 until ft-layout
+    // tells them again.
+    void Forget(int index) {
+        of_.erase(index);
+        for (auto it = of_.begin(); it != of_.end();) it = it->second == index ? of_.erase(it) : std::next(it);
+    }
+    // Panel `index`'s centre panel.
+    int Of(int index) const {
+        const auto it = of_.find(index);
+        return it == of_.end() ? kScreen1 : it->second;
+    }
+    // What a re-placing from panel `index` goes by, of the panels `in(id)` says are in the room: its own
+    // centre panel, then Screen 1 and every PC's (a group that holds its own goes from it; one joined across
+    // two layouts without it, from the other's).
+    template <class In>
+    Order For(int index, In in) const {
+        Order out;
+        const int own = Of(index);
+        if (in(own)) out.own = own;
+        const auto add = [&](int c) {
+            if (c == own || !in(c)) return;
+            for (int o : out.others)
+                if (o == c) return;
+            out.others.push_back(c);
+        };
+        add(kScreen1);
+        for (const auto &[m, c] : of_) add(c);
+        return out;
+    }
+
+private:
+    std::map<int, int> of_;   // a PC's display panel -> its PC's centre panel
+};
+
+}  // namespace centrepanel

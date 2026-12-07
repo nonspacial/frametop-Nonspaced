@@ -10,9 +10,9 @@
 //   Dropped armed (FinishDrag: in the room, not onto a wrist, the head or a screen), the two swap: each
 // keeps its size and takes the other's place, snap point and joins; their joined neighbours are placed
 // again from the centre panel outward, sliding where the sizes differ. The centre panel is the PC's primary
-// monitor's panel, or Screen 1 (GLOSSARY.md); ft-screens doesn't know a PC's primary yet, so here it's
-// Screen 1 for every panel, a PC's included (to follow with #19: CentrePanelAt, vrjoins.cpp). The joins go to
-// ft-layout in one run (KeepJoins), and the KDE layout follows (ArrangeDesktopSoon).
+// monitor's panel for a PC's display panels, as ft-layout tells it, or Screen 1 (GLOSSARY.md; CentrePanelAt,
+// vrjoins.cpp, #50). The joins go to ft-layout in one run (KeepJoins), and the KDE layout follows
+// (ArrangeDesktopSoon).
 
 #include "vrpanel.h"
 #include "vrcarry.h"
@@ -100,10 +100,11 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     const double bCurve = b->curve;
     panels.push_back(a);
     double centreAt[3];
-    const int centre = CentrePanelAt(eye, centreAt);
+    const centrepanel::Order centre = CentrePanelAt(index, eye, centreAt);   // (the dropped panel's)
     // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 rounds 2 and 3;
     // the dragged one's own was refitted by EndDrag already, so its curve where its drag began)
-    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye, {{index, d.fromCurve}, {d.with, bt->second.curve}});
+    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, joinslide::Centres(centre.own, centre.others), centreAt, eye,
+                                   {{index, d.fromCurve}, {d.with, bt->second.curve}});
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {

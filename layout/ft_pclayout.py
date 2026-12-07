@@ -78,6 +78,20 @@ def shown_panels(host):
     return [d for d in host.get("displays", []) if not d.get("off") and (ft_hostmonitors.monitor_of(d) or is_virtual(d))]
 
 
+def centre_panel(host, answer):
+    """The host's centre panel (GLOSSARY.md) for ft-screens' swaps and slides (#50): (the display id
+    of the panel of its primary monitor, or None: no primary, or no connected panel of it here, so
+    Screen 1 is its panels' centre; [the display ids of its connected display panels]). `answer`:
+    its GET /api/frametop/monitors, which says which monitor is primary, whatever its desktop. Of
+    two panels of the primary, the first shown; a hidden one is still the centre panel (hiding it
+    hands KDE's primary on, #23, not the centre)."""
+    shown = shown_panels(host)
+    primary = next((m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("id") and m.get("primary")), None)
+    mine = [d for d in shown if primary and ft_hostmonitors.monitor_of(d) == primary]
+    centre = next((d for d in mine if not d.get("hidden")), mine[0] if mine else None)
+    return (centre["id"] if centre else None), [d["id"] for d in shown]
+
+
 def applies(host):
     """Whether the host gets a VR layout: Frametop's build of Vibepollo with a connected display panel."""
     return host.get("kind", "vibepollo") == "vibepollo" and bool(shown_panels(host))
@@ -367,10 +381,12 @@ def body_for(host, answer, panels, seq=None):
     return body
 
 
-def send(host, panels, log, request=None, answer=None):
+def send(host, panels, log, request=None, answer=None, centre=None):
     """Sends the host its VR layout, made from its panels (`panels(host)`: {display id: panel in
     the head frame}, asked once the PC has answered). Only to a KDE PC (KScreen). `answer`: its
-    GET /api/frametop/monitors already (else asked here). Never raises: what went wrong goes to log()."""
+    GET /api/frametop/monitors already (else asked here). `centre(host, answer)`, if given, runs
+    once the PC has answered, whatever its desktop: ft_layout tells ft-screens the PC's centre
+    panel (centre_panel). Never raises: what went wrong goes to log()."""
     if not applies(host):
         return
     request = request or ft_hostapi.request
@@ -380,6 +396,8 @@ def send(host, panels, log, request=None, answer=None):
             status, answer = ft_hostmonitors.ask(host, timeout=5.0, request=request)
             if status != 200:
                 return
+        if centre is not None and isinstance(answer, dict):
+            centre(host, answer)
         if not isinstance(answer, dict) or answer.get("backend") != "kscreen":
             return  # no token, an older build, not KDE (Hyprland, Windows): no VR layout there
         body = body_for(host, answer, panels(host))
@@ -398,13 +416,13 @@ def send(host, panels, log, request=None, answer=None):
         log(f"{name}: KDE layout not changed: {e}")
 
 
-def send_all(hosts, panels, log, request=None):
+def send_all(hosts, panels, log, request=None, centre=None):
     """send() to each host that gets one, all at once (each may wait for its PC)."""
     hosts = [h for h in {id(h): h for h in hosts}.values() if applies(h)]
     if not hosts:
         return
     with concurrent.futures.ThreadPoolExecutor(len(hosts)) as pool:
-        list(pool.map(lambda h: send(h, panels, log, request), hosts))
+        list(pool.map(lambda h: send(h, panels, log, request, centre=centre), hosts))
 
 
 def kde_spot(host, answer, panels, display_id, join=None, broken=()):
