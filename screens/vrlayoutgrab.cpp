@@ -37,7 +37,10 @@ void LayoutGrabEnd() {
     const bool moved = it == g_screens.end() || !ScreenPose(it->second, &p) || Apart(p, g_layoutFrom) > kMovedM;
     const bool board = g_layoutGrab.Moves(kBoard);
     bool screens = false;
-    for (const auto &[i, s] : g_screens) screens |= s.Desktop() && LayoutMoves(i);
+    for (const auto &[i, s] : g_screens) {
+        screens |= s.Desktop() && LayoutMoves(i);
+        if (!s.Desktop() && LayoutMoves(i)) ArrangeAfterMove(s);   // (a PC's display panel: its KDE layout)
+    }
     if (screens) ArrangeDesktopSoon();   // (KWin's outputs follow where the screens are)
     g_layoutGrab.End();
     if (board) RetileDash();   // (the held one back in its place in it)

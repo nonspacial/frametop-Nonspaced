@@ -47,8 +47,9 @@ def away(L):
 
 
 def back(L):
-    """The headset is back on: the PCs' monitors follow their panels again, and every connected
-    display's stream starts. One whose panel ft-screens kept comes back where it was, one that
+    """The headset is back on: the PCs' monitors follow their panels again (their plans, then
+    each KDE PC's VR layout: sync_monitors, ft_pclayout), and every connected display's stream
+    starts. One whose panel ft-screens kept comes back where it was, one that
     runs already is left alone, and a new one is placed like the others."""
     layout = L.load_layout()
     on = connected(L, layout)
