@@ -261,6 +261,85 @@ class WhatIsSent(unittest.TestCase):
                          "snapped to nothing: the nearest")
 
 
+def flat(across, up, w, h, d=2.0):
+    """ft-screens' "get" (head frame) of a flat panel facing the eye at the origin, w x h metres."""
+    a = math.radians(across)
+    return {"center": (d * math.sin(a), up, -d * math.cos(a)), "x": (math.cos(a), 0.0, math.sin(a)), "y": (0.0, 1.0, 0.0),
+            "z": (-math.sin(a), 0.0, math.cos(a)), "metres": w, "height": h, "curve": 0.0, "hand": "none"}
+
+
+class SolRound1(unittest.TestCase):
+    """Sol's round 1 on #19."""
+
+    def test_s1_the_switch_off_with_only_real_monitors_still_tells_the_pc(self):
+        host = pc(monitors=False)
+        host["displays"] = host["displays"][:2]   # the Samsung and the S90D, no virtual monitor
+        b = ft_pclayout.body_for(host, answer(), panels_for(host), seq=SEQ)
+        self.assertEqual(b, {"real_monitors": False, "virtual": {}, "seq": SEQ})
+
+    def test_s2_with_the_switch_off_against_the_desk_layout_not_where_vr_left_them(self):
+        """The plan let go and the real monitors still where the VR layout put them (the GET's
+        `monitors`): the virtual ones go against the recorded desk layout (its `desk`)."""
+        reply = answer()
+        reply["monitors"][0]["position"] = {"x": 0, "y": 1595}     # where VR left the Samsung
+        reply["monitors"][1]["position"] = {"x": 1920, "y": 1271}  # and the S90D
+        reply["desk"] = [{"id": "DP-2", "on": True, "position": {"x": 0, "y": 226}, "mode": FHD, "scale": 1.0},
+                         {"id": "HDMI-A-1", "on": True, "primary": True, "position": {"x": 1920, "y": 0}, "mode": UHD,
+                          "scale": 1.25}]
+        b = ft_pclayout.body_for(pc(monitors=False), reply, panels_for(pc()), seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-3": {"x": 4992, "y": 228}, "frametop-pc-4": {"x": 2326, "y": -1271}})
+
+    def test_s3_a_size_the_plan_refused_uses_the_monitors_own(self):
+        """A 1024 x 768 stream of the Samsung, which stayed at 1920 x 1080 (the plan couldn't make
+        it smaller): the S90D starts 1920 on from it, not 1024."""
+        host = pc()
+        host["displays"][0]["size"] = [1024, 768]
+        b = ft_pclayout.body_for(host, answer(), panels_for(host), seq=SEQ)
+        self.assertEqual(b["monitors"]["HDMI-A-1"]["x"] - b["monitors"]["DP-2"]["x"], 1920)
+
+    def test_s3_one_not_on_yet_takes_the_plan_as_the_pc_resolved_it(self):
+        reply = answer()
+        reply["monitors"][0].update(on=False, mode=None, wish={"on": True, "mode": {"width": 1280, "height": 720,
+                                                                                   "refresh_mhz": 60000}, "scale": None})
+        b = ft_pclayout.body_for(pc(), reply, panels_for(pc()), seq=SEQ)
+        self.assertEqual(b["monitors"]["HDMI-A-1"]["x"] - b["monitors"]["DP-2"]["x"], 1280)
+
+    def test_s6_a_row_above_with_the_switch_off_snaps_as_a_whole(self):
+        """Two 1000-wide virtual monitors side by side, centred above a 3000-wide real one: KDE
+        has them at 500 and 1500 along it, as the rule and the glow have them, not 1000 and 2000."""
+        host = {"name": "PC", "address": "192.0.2.7", "monitors": False, "displays": [
+            {"id": "big", "client": "frametop-pc-1", "app": "display:BIG", "size": [3000, 1500]},
+            {"id": "va", "client": "frametop-pc-a", "app": "monitor", "size": [1000, 600]},
+            {"id": "vb", "client": "frametop-pc-b", "app": "monitor", "size": [1000, 600]}]}
+        mode = {"width": 3000, "height": 1500, "refresh_mhz": 60000}
+        reply = {"backend": "kscreen", "monitors": [{"id": "BIG", "on": True, "primary": True, "mode": mode, "scale": 1.0,
+                                                     "position": {"x": 0, "y": 0}}],
+                 "frametop_clients": {"scale_percent": 100, "clients": {}}}
+        span = math.degrees(math.atan(0.5 / 2))   # each 1 m wide at 2 m: half its width in degrees
+        panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "va": flat(-span, 1.1, 1.0, 0.6), "vb": flat(span, 1.1, 1.0, 0.6)}
+        b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 500, "y": -600}, "frametop-pc-b": {"x": 1500, "y": -600}})
+        host["monitors"] = True   # (the rule's own, for comparison)
+        on = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(on["virtual"]["frametop-pc-a"]["x"] - on["monitors"]["BIG"]["x"], 500)
+
+    def test_s5_a_busy_pc_is_asked_once_more(self):
+        events, said = [], []
+        request = FakePC(events)
+        answers = iter([(503, {"error": "the desktop's layout is being changed; try again"}), (200, {"status": True})])
+        real = request.__call__
+
+        def busy_then_ok(address, method, path, body=None, timeout=2.0, port=0, **kw):
+            if method == "GET":
+                return real(address, method, path, body, timeout, port)
+            request.posted.append((path, body, address))
+            return next(answers)
+        with mock.patch.object(ft_pclayout, "BUSY_RETRY_S", 0):
+            ft_pclayout.send(pc(), lambda h: panels_for(h), said.append, busy_then_ok)
+        self.assertEqual(len(request.posted), 2)
+        self.assertEqual(said, [], "taken the second time")
+
+
 class WhenItIsSent(unittest.TestCase):
     """ft-layout's senders, with ft-screens and the PCs as stand-ins."""
 
@@ -372,6 +451,15 @@ class WhenItIsSent(unittest.TestCase):
         self.assertEqual(self.sent()[-1]["real_monitors"], False)
         self.m.remote_command(["host", "PC", "monitors=on"])
         self.assertEqual(self.sent()[-1], unnumbered(USERS))
+
+    def test_s1_turning_the_switch_off_with_only_real_monitors_sends_it(self):
+        self.addCleanup(setattr, hm, "release", hm.release)
+        hm.release = lambda host, log, request=None: True
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"] = layout["hosts"][0]["displays"][:2]
+        self.m.save_layout(layout)
+        self.m.remote_command(["host", "PC", "monitors=off"])
+        self.assertEqual(self.sent(), [{"real_monitors": False, "virtual": {}}])
 
     def test_a_pc_that_doesnt_answer_holds_up_nothing(self):
         ft_hostapi.request = lambda *a, **kw: (0, None)   # no token, or no answer
