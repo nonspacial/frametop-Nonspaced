@@ -34,6 +34,7 @@ class TouchSet:
         self.blocked = False  # paused, or a VR game runs
         self.sent, self.sent_at = frozenset(), None  # the set ft-screens was told last, and when
         self.due_set = None  # the set due() gave, until delivered() says it went
+        self.retry_at = None  # ft-screens' socket had no room for it (failed): due again then, not before
 
     def touch(self, buttons, now):
         """The face buttons touched now (a set of FACE names)."""
@@ -64,8 +65,10 @@ class TouchSet:
         """The datagram ft-screens should get now: on a change, and every RESEND while not empty. It
         counts as said only once delivered() says it went: until then it's due again."""
         self.tick(now)
+        if self.retry_at is not None and now < self.retry_at - 1e-6:
+            return None
         cur = self.current()
-        if cur == self.sent and not (cur and self.sent_at is not None and now - self.sent_at >= RESEND):
+        if cur == self.sent and not (cur and self.sent_at is not None and now - self.sent_at >= RESEND - 1e-6):
             self.due_set = None
             return None
         self.due_set = cur
@@ -75,12 +78,22 @@ class TouchSet:
         """The datagram due() gave reached ft-screens (or nothing's there to hold anything)."""
         if self.due_set is not None:
             self.sent, self.sent_at, self.due_set = self.due_set, now, None
+        self.retry_at = None
+
+    def failed(self, now):
+        """ft-screens' socket had no room for the datagram due() gave: it's due again RETRY from now,
+        whatever deadline it's past (a resend's), so the relay doesn't spin on it meanwhile."""
+        self.retry_at = now + RETRY
+
+    def waiting(self):
+        """A set ft-screens hasn't had yet waits for room in its socket: what depends on it waits too."""
+        return self.retry_at is not None
 
     def timeout(self, now):
         """Seconds until something is due (a touch counting, or a resend), or a long time."""
         waits = [t + DEBOUNCE - now for b, t in self.since.items() if b not in self.on]
-        if self.sent and self.sent_at is not None:
+        if self.retry_at is not None:
+            waits.append(self.retry_at - now)  # (and not the resend's, which it may be past)
+        elif self.sent and self.sent_at is not None:
             waits.append(self.sent_at + RESEND - now)
-        if self.due_set is not None:
-            waits.append(RETRY)  # (not delivered yet)
         return max(0.0, min(waits)) if waits else 3600.0

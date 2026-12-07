@@ -6996,17 +6996,22 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             // ...and the right controller's (the touch modifiers': ft_vr_right_laser_panel). The left
             // one's leaving doesn't take it away; a leave from no device does.
             const bool right = ours < 0 && RightHand(ev.trackedDeviceIndex);
-            const int rightWas = g_rightScreen;
             if (ev.eventType == vr::VREvent_FocusLeave) {
                 if ((right || ours == 0) && g_rightScreen == index) g_rightScreen = -1;
             } else if (right && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {
                 g_rightScreen = index, g_rightDevice = ev.trackedDeviceIndex;
             }
-            // The touch modifiers go where the right laser is now before anything else of this event: a
-            // click or a scroll queued with the move onto this panel has them, and ModCarry reads them.
-            if (g_rightScreen != rightWas || ev.eventType == vr::VREvent_MouseButtonDown ||
-                ev.eventType == vr::VREvent_MouseButtonUp || ev.eventType == vr::VREvent_ScrollDiscrete ||
-                ev.eventType == vr::VREvent_ScrollSmooth) {
+            // The touch modifiers go where the right laser is now before a click or a scroll: one queued
+            // with the move onto this panel has them, and ModCarry reads them. The laser's own moves wait
+            // for the poll's end (compositor.c's tick), so a leave and an enter queued together (onto
+            // this panel's popup) don't let go and press again (touchmods.h, ft_touch_sync_first).
+            const ft_touch_in in = ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_MouseButtonUp
+                                       ? FT_TOUCH_IN_CLICK
+                                   : ev.eventType == vr::VREvent_ScrollDiscrete || ev.eventType == vr::VREvent_ScrollSmooth
+                                       ? FT_TOUCH_IN_SCROLL
+                                   : ev.eventType == vr::VREvent_FocusLeave ? FT_TOUCH_IN_LEAVE
+                                   : ev.eventType == vr::VREvent_FocusEnter ? FT_TOUCH_IN_ENTER : FT_TOUCH_IN_MOVE;
+            if (ft_touch_sync_first(in)) {
                 ft_event sync{};
                 sync.type = FT_TOUCH_SYNC;
                 handle(&sync, data);

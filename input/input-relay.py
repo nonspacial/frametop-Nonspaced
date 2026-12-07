@@ -1518,6 +1518,7 @@ class Relay:
         self.kb = FullKeyboardLink()
         self.kb_revive = kb_revive.KeyboardRevive()  # keyboard_toggle with no keyboard running starts it
         self.touch = touchmods.TouchSet()  # the right controller's face buttons touched (see the top)
+        self.touch_after = []  # (button, value): mapped controller buttons waiting behind a touch set (vr_button)
 
         self.nodes = {}  # fd -> Node
         self.magic = magicmouse.MagicMice(log)  # Magic Mouse 2 hidraw, surface -> wheel
@@ -1626,6 +1627,16 @@ class Relay:
             # its datagrams in order), so the press does what its mapping does, without Shift.
             self.touch.press(name)
             self.touch_tell(now)
+        if self.touch.waiting() or self.touch_after:
+            # ft-screens' socket had no room for that touch set: the mapping goes once it has, and
+            # every button after it too, so their order holds (touch_tell)
+            if len(self.touch_after) < 32:
+                self.touch_after.append((button, value))
+            return
+        self.vr_action(button, value, now)
+
+    def vr_action(self, button, value, now):
+        """A Frame controller button's mapping (controller_buttons), if it has one."""
         action = self.rules["controller_buttons"].get(button)
         if (self.lease.current or (action and not needs_pointer(action))) and known_action(action) \
                 and action not in ("key", "none") and action not in GAZE_ACTIONS:
@@ -2181,10 +2192,15 @@ class Relay:
         try:
             self.screens_sock.sendto(msg.encode(), SCREENS)
         except BlockingIOError:
-            return  # its socket is full: due again shortly (touchmods.RETRY), a let-go included
+            self.touch.failed(now)  # its socket is full: due again after touchmods.RETRY, a let-go included
+            return
         except OSError:
             pass  # ft-screens not running: nothing of theirs is down there
         self.touch.delivered(now)
+        # The mapped buttons that waited behind it (a press's cancel), in order.
+        while self.touch_after and not self.touch.waiting():
+            button, value = self.touch_after.pop(0)
+            self.vr_action(button, value, now)
 
     def to_here(self, code, value):
         """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>

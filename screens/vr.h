@@ -18,8 +18,8 @@ struct ft_dmabuf {
 };
 
 // FT_FRONT: a spin (the lazy susan) brought panel `screen` to straight ahead: typing goes there.
-// FT_TOUCH_SYNC: the right laser's panel changed, or a click or scroll is next: the touch modifiers go
-// where it is now, before that input (compositor.c's touch_step).
+// FT_TOUCH_SYNC: a click or scroll is next: the touch modifiers go where the right laser is now, before
+// that input (compositor.c's touch_step; the laser's own moves wait for the tick's).
 enum ft_event_type { FT_MOTION, FT_BUTTON, FT_SCROLL, FT_LEAVE, FT_QUIT, FT_FRONT, FT_TOUCH_SYNC };
 
 struct ft_event {

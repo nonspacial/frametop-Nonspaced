@@ -22,7 +22,9 @@
               go of it there when the laser goes elsewhere or the touch ends. The keyboard's Shift
               goes where typing goes. A key is down on a target while either holds it there
               (struct ft_holds). A remote display typing leaves lets go of the keys' keys there,
-              not the touch's (blur keep). A VR game shuts the touch out in ft-screens itself
+              not the touch's, on a Moonlight stream (r1: blur keep); another backend (r2: a Mac,
+              a KWin window, a Together panel) lets go of every key, and the touch presses its own
+              again. A VR game shuts the touch out in ft-screens itself
               (g_gameRunning), whatever a new relay thinks. A laser's click reaches its panel only
               after ft-screens has put the touch where the laser is (FT_TOUCH_SYNC).
               The seat's focus and its owed releases are left out here: the other kinds check them.
@@ -60,6 +62,7 @@ VARIABLES
   bareUp       \* the touch's key came up on its target some other way than the touch's (a bare Alt-up)
 
 Places == {"desktop", "r1", "r2"}
+Keeps == {"r1"}   \* the remote displays whose backend knows "blur keep" (ft_touch_blur_message)
 Sources == {"keys", "touch"}
 TVars == <<seen, spent, laser, tOn, kb, kbOn, typingTo, down, held, game, relGame, clicked, bareUp>>
 vars == <<phys, relayUp, grabbed, typing, screensDown, seat, kwin, lost, focus, remote, remoteHeld,
@@ -266,15 +269,20 @@ KbRelease ==
   /\ IF kbOn # "none" THEN Let(kbOn, "keys") ELSE UNCHANGED <<down, held>>
   /\ UNCHANGED <<seen, spent, laser, tOn, typingTo, game, relGame, clicked, bareUp>> /\ TouchSame
 \* typing moves (with the keyboard's Shift up); a remote display it leaves lets go of the keys' keys there,
-\* and keeps the touch's (remote_blur: "blur keep"): it comes up only the touch's way
+\* and keeps the touch's if its backend can (remote_blur: "blur keep"): it comes up only the touch's way.
+\* Another backend lets go of every key there, and ft-screens forgets the touch's (it's pressed again).
 TypingMoves ==
   /\ Kind = "touch" /\ ~kb /\ typingTo' \in Places \ {typingTo}
-  /\ IF typingTo # "desktop"
+  /\ IF typingTo \in Keeps
        THEN /\ held' = [held EXCEPT ![typingTo] = @ \ {"keys"}]
             /\ down' = [down EXCEPT ![typingTo] = held'[typingTo] # {}]
-       ELSE UNCHANGED <<down, held>>
-  /\ bareUp' = (bareUp \/ (tOn # "none" /\ down[tOn] /\ ~down'[tOn]))
-  /\ UNCHANGED <<seen, spent, laser, tOn, kb, kbOn, game, relGame, clicked>> /\ TouchSame
+            /\ UNCHANGED tOn
+     ELSE IF typingTo # "desktop"
+       THEN /\ held' = [held EXCEPT ![typingTo] = {}] /\ down' = [down EXCEPT ![typingTo] = FALSE]
+            /\ tOn' = IF tOn = typingTo THEN "none" ELSE tOn
+       ELSE UNCHANGED <<down, held, tOn>>
+  /\ bareUp' = (bareUp \/ (tOn \in Keeps /\ down[tOn] /\ ~down'[tOn]))
+  /\ UNCHANGED <<seen, spent, laser, kb, kbOn, game, relGame, clicked>> /\ TouchSame
 \* a VR game starts or ends; the relay hears of it later (its "vrgame" heartbeat)
 GameFlips ==
   /\ Kind = "touch" /\ game' = ~game
@@ -324,7 +332,7 @@ TouchFollowsLaser ==
 NoTouchInGame == (Kind = "touch" /\ game /\ ~ENABLED TouchStep) => tOn = "none"
 \* A click while touched on a panel has the key down there.
 ClickHasTouch == clicked # "without"
-\* The touch's key comes up on its target only the touch's way.
+\* The touch's key comes up on a Moonlight stream only the touch's way.
 NoBareUp == ~bareUp
 \* Nothing touched or typed, and caught up: nothing is down anywhere.
 TouchComesUp ==

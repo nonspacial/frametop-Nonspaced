@@ -232,6 +232,46 @@ int main(void) {
     uint32_t kept[FT_HOLDS_MAX];
     assert(ft_holds_codes(&h, 101, FT_BY_TOUCH, kept) == 1 && kept[0] == SH);
     ft_holds_clear(&h);
+    // A keyboard's Alt on the remote screen a touch holds Alt on: both its events are deduplicated
+    // away (the touch holds it there), so it isn't input after the touch's Alt, which stays a tap.
+    ft_touch_init(&t);
+    v = on(101);
+    ft_touch_heard(&t, FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    assert(ft_holds_press(&h, 101, AL, FT_BY_TOUCH));
+    assert(!ft_touch_route_key(&t, &h, 101, AL, 1) && !ft_touch_route_key(&t, &h, 101, AL, 0));
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 3, (int[]){F24, 1, 101, F24, 0, 101, AL, 0, 101}));
+    ft_holds_release(&h, 101, AL, FT_BY_TOUCH);
+    // ...a key that does go there is input after it: no tap
+    ft_touch_heard(&t, FT_TOUCH_X);
+    ft_touch_update(&t, &v, false);
+    ft_holds_press(&h, 101, AL, FT_BY_TOUCH);
+    assert(ft_touch_route_key(&t, &h, 101, KEY_A, 1) && ft_touch_route_key(&t, &h, 101, KEY_A, 0));
+    ft_touch_heard(&t, 0);
+    assert(keys(ft_touch_update(&t, &v, false), 1, (int[]){AL, 0, 101}));
+    ft_holds_release(&h, 101, AL, FT_BY_TOUCH);
+    // ...and one sent elsewhere isn't (typing on another target)
+    assert(ft_touch_route_key(&t, &h, D, SH, 1) && ft_touch_route_key(&t, &h, D, SH, 0) && h.n == 0);
+
+    // Leaving typing on a remote display: only ft-stream's Moonlight streams keep a touch's keys
+    // ("blur keep"); a Mac (ft-appless), a KDE PC's window (KWin Window Stream) and a Together
+    // panel know plain "blur" alone, and let go of them (the touch presses them again).
+    char msg[64];
+    const uint32_t two[] = {SH, AL};
+    assert(ft_touch_blur_message("display:X", two, 2, msg, sizeof msg) && !strcmp(msg, "blur keep 42 56"));
+    assert(ft_touch_blur_message("window:0x1", two, 2, msg, sizeof msg) && !strcmp(msg, "blur keep 42 56"));
+    assert(!ft_touch_blur_message("apple:mac", two, 2, msg, sizeof msg) && !strcmp(msg, "blur"));
+    assert(!ft_touch_blur_message("kwin:{1}", two, 2, msg, sizeof msg) && !strcmp(msg, "blur"));
+    assert(!ft_touch_blur_message("peer:x", two, 2, msg, sizeof msg) && !strcmp(msg, "blur"));
+    assert(ft_touch_blur_message("display:X", two, 0, msg, sizeof msg) && !strcmp(msg, "blur"));
+
+    // The laser's own moves (onto a panel, off it, onto its popup) wait for the poll's end, so a leave
+    // and an enter queued together don't let go and press again; a click or a scroll has the touch first.
+    assert(ft_touch_sync_first(FT_TOUCH_IN_CLICK) && ft_touch_sync_first(FT_TOUCH_IN_SCROLL));
+    assert(!ft_touch_sync_first(FT_TOUCH_IN_ENTER) && !ft_touch_sync_first(FT_TOUCH_IN_LEAVE) &&
+           !ft_touch_sync_first(FT_TOUCH_IN_MOVE));
+
     // full: a press with no room still goes, untracked (its release then goes too)
     for (int i = 0; i < FT_HOLDS_MAX; ++i) ft_holds_press(&h, i, SH, FT_BY_KEYS);
     assert(h.n == FT_HOLDS_MAX && ft_holds_press(&h, D, SH, FT_BY_TOUCH) && h.n == FT_HOLDS_MAX);

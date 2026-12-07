@@ -1322,16 +1322,21 @@ static const char *peer_command(struct server *s, const char *words) {
 // ---------------------------------------------------------------- touch modifiers (touchmods.h)
 
 // Typing leaves remote screen `index` (ft-stream's "blur"): every key the relay's keys hold there comes
-// up, but not a touch modifier's, which the right laser may still hold there: it comes up only the
-// touch's way (the laser leaving, the gate closing, the thumb lifting), with its F24 guard.
+// up, but not a touch modifier's on a Moonlight stream, which the right laser may still hold there: it
+// comes up only the touch's way (the laser leaving, the gate closing, the thumb lifting), with its F24
+// guard. Other backends let go of every key (ft_touch_blur_message).
 static void touch_forget(struct server *s, int target) {
     for (unsigned i = 0; s->touch.on == target && i < s->touch.n; ++i) ft_vr_touch_key(s->touch.down[i].code, 0, FT_TOUCH_NONE);
     ft_touch_forget(&s->touch, target);
 }
 static void remote_blur(struct server *s, int index) {
     uint32_t keep[FT_HOLDS_MAX];
-    ft_remote_blur(index, keep, ft_holds_codes(&s->holds, index, FT_BY_TOUCH, keep));
-    ft_holds_drop_by(&s->holds, index, FT_BY_KEYS);
+    if (ft_remote_blur(index, keep, ft_holds_codes(&s->holds, index, FT_BY_TOUCH, keep))) {
+        ft_holds_drop_by(&s->holds, index, FT_BY_KEYS);
+    } else {  // a backend that knows plain "blur" alone let go of them all: the touch presses its own again
+        touch_forget(s, index);
+        ft_holds_drop(&s->holds, index);
+    }
 }
 
 // A touch modifier's key (ft_touch_update) to its target. A modifier goes down there with the first
@@ -1464,21 +1469,16 @@ static void handle_key(struct server *s, uint32_t code, int value, enum ft_key_t
     // Shift are one key (ft_holds).
     if (remote && (value || !desk)) {
         if (value && peer_at_host(s, s->key_remote)) own_hand(s);
-        ft_touch_input(&s->touch, s->key_remote);   // (a touched Alt there isn't alone now; elsewhere it is)
-        if (!ft_is_modifier(code) || (value ? ft_holds_press(&s->holds, s->key_remote, code, FT_BY_KEYS)
-                                            : ft_holds_release(&s->holds, s->key_remote, code, FT_BY_KEYS)))
-            ft_remote_key(s->key_remote, code, value != 0);
+        if (ft_touch_route_key(&s->touch, &s->holds, s->key_remote, code, value)) ft_remote_key(s->key_remote, code, value != 0);
         return (void)snprintf(reply, size, "ok remote");
     }
     if (value || !desk) {
         if (!s->seat->keyboard_state.focused_surface) return (void)snprintf(reply, size, "ok no focus");
         if (!s->keys_desktop) return (void)snprintf(reply, size, "ok typing goes to Steam");
     }
-    if (ft_is_modifier(code) && !(value ? ft_holds_press(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS)
-                                        : ft_holds_release(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS)))
+    if (!ft_touch_route_key(&s->touch, &s->holds, FT_TOUCH_DESKTOP, code, value))
         return (void)snprintf(reply, size, "ok a touch holds it there too");
     if (value) own_hand(s);
-    ft_touch_input(&s->touch, FT_TOUCH_DESKTOP);
     send_key(s, code, value);
     snprintf(reply, size, "ok");
 }

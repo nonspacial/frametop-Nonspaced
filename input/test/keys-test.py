@@ -2084,6 +2084,34 @@ def touch_modifiers():
     check("touch: ...and still touched after the press: still out", sets(), [])
     touch("b")
     touch("a", "b")
+    sets()
+
+    # ...and when ft-screens' socket has no room for that cancel, the mapping waits behind it.
+    class Full:
+        """The relay's socket to ft-screens, with no room for a touch set while full."""
+        def __init__(self, sock):
+            self.sock, self.full = sock, True
+
+        def sendto(self, data, addr):
+            if self.full and data.startswith(b"touch"):
+                raise BlockingIOError(11, "full")
+            return self.sock.sendto(data, addr)
+
+        def __getattr__(self, name):
+            return getattr(self.sock, name)
+    r = RELAYS[0]
+    full = Full(r.screens_sock)
+    r.screens_sock = full
+    to_relay("vrbtn right/a 1")
+    to_relay("vrbtn right/a 0")
+    time.sleep(0.1)
+    check("touch: A pressed, the cancel not delivered: its keys: action waits", typed(), [])
+    full.full = False
+    time.sleep(0.2)
+    check("touch: ...the cancel goes, then the action, in order", typed(), ["touch b", "key 30 1", "key 30 0"])
+    r.screens_sock = full.sock
+    touch("b")
+    touch("a", "b")
     check("touch: let go and touched again: back", sets(), ["touch a b"])
     to_relay("vrtouch right a b press b")  # the reader saw B's click (a button that isn't mapped)
     time.sleep(0.05)

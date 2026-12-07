@@ -285,4 +285,39 @@ static inline void ft_holds_drop(struct ft_holds *h, int target) {
 }
 
 static inline void ft_holds_clear(struct ft_holds *h) { h->n = 0; }
+
+// ---------------------------------------------------------------- the relay's keys among them
+
+// A relay key going to `target` (a remote screen, or the desktop): true if it's sent there. A modifier
+// goes down with the first source to hold it there and up with the last (ft_holds), so a keyboard's
+// Alt on a target a touch holds Alt on sends nothing. A key that is sent there is input after the touch
+// modifiers down there: their release is no tap (ft_touch_input); one deduplicated away isn't.
+static inline bool ft_touch_route_key(struct ft_touch *t, struct ft_holds *h, int target, uint32_t code, int value) {
+    static const uint32_t mods[] = {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,
+                                    KEY_LEFTALT,  KEY_RIGHTALT,  KEY_LEFTMETA,  KEY_RIGHTMETA};
+    bool modifier = false;
+    for (unsigned i = 0; i < sizeof mods / sizeof *mods; ++i) modifier |= mods[i] == code;
+    if (modifier && !(value ? ft_holds_press(h, target, code, FT_BY_KEYS) : ft_holds_release(h, target, code, FT_BY_KEYS)))
+        return false;
+    ft_touch_input(t, target);
+    return true;
+}
+
+// The message for a remote display's backend as typing leaves it (app: its "display:...", "window:...",
+// "apple:...", "kwin:..." or "peer:..."), into out, with the n touch modifiers held there: true if the
+// backend keeps them (false: they come up there). ft-stream's Moonlight streams (display:, window:) know "blur keep 42 56" and let go of
+// every key but those; ft-appless (a Mac), KWin Window Stream and a Together panel know plain "blur",
+// which lets go of them too, and the touch presses them again.
+static inline bool ft_touch_blur_message(const char *app, const uint32_t *keep, unsigned n, char *out, int size) {
+    const bool keeps = strncmp(app, "apple:", 6) && strncmp(app, "kwin:", 5) && strncmp(app, "peer:", 5);
+    int at = snprintf(out, (size_t)size, keeps && n ? "blur keep" : "blur");
+    for (unsigned i = 0; keeps && i < n && at > 0 && at < size; ++i) at += snprintf(out + at, (size_t)(size - at), " %u", keep[i]);
+    return keeps;
+}
+
+// What the right laser's event is to the touch modifiers. A click or a scroll has them where the laser
+// is first (FT_TOUCH_SYNC); the laser's own moves (onto a panel, off it, onto its popup) wait for the end
+// of the poll (touch_step each tick), so a leave and an enter queued together don't let go and press again.
+enum ft_touch_in { FT_TOUCH_IN_ENTER, FT_TOUCH_IN_LEAVE, FT_TOUCH_IN_MOVE, FT_TOUCH_IN_CLICK, FT_TOUCH_IN_SCROLL };
+static inline bool ft_touch_sync_first(enum ft_touch_in in) { return in == FT_TOUCH_IN_CLICK || in == FT_TOUCH_IN_SCROLL; }
 #endif
