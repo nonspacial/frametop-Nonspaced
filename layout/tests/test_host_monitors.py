@@ -188,6 +188,20 @@ class Sending(unittest.TestCase):
         self.sent.append((address, method, path, body, port))
         return self.replies[method]
 
+    def test_the_last_real_monitor_hidden_while_a_virtual_one_streams(self):
+        """Every real monitor's panel hidden but a virtual monitor still streaming (Sol, #23 S12): the
+        plan turns them all off and is sent, not dropped (that would turn them back on)."""
+        host = pc()
+        host["displays"] = host["displays"][:3]
+        host["displays"][0]["hidden"] = host["displays"][1]["hidden"] = True
+        hm.sync(host, self.said.append, self.request)
+        posts = [b for _, m, _, b, _ in self.sent if m == "POST"]
+        self.assertEqual(posts, [{"monitors": {"eDP-2": {"on": False}, "DP-1": {"on": False}}, "others_off": True}])
+        host["displays"][2]["hidden"] = True   # the virtual one too: nothing of Frametop's left, they go back
+        self.sent.clear()
+        hm.sync(host, self.said.append, self.request)
+        self.assertEqual([b for _, m, _, b, _ in self.sent if m == "POST"], [{"monitors": {}}])
+
     def test_only_a_host_with_the_switch_on_is_asked(self):
         hm.sync(pc(monitors=False), self.said.append, self.request)
         hm.sync(pc(kind="sunshine"), self.said.append, self.request)

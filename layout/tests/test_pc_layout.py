@@ -126,8 +126,13 @@ def panels_for(host, unplaced=()):
 # monitor above centred on the S90D (as kde_layout's own test of this setup has it).
 USERS = {"real_monitors": True, "monitors": {"DP-2": {"x": 0, "y": 1595}, "HDMI-A-1": {"x": 1920, "y": 1271}},
          "virtual": {"frametop-pc-3": {"x": 4992, "y": 1499}, "frametop-pc-4": {"x": 2326, "y": 0}},
-         "off": [], "seq": SEQ, "anchor": {"id": "HDMI-A-1", "x": 1920, "y": 1271}}
+         "off": [], "seq": SEQ, "anchor": {"id": "HDMI-A-1", "x": 1920, "y": 1271}, "primary": "HDMI-A-1"}
 DESK_ANCHOR = {"id": "HDMI-A-1", "x": 1920, "y": 0}   # the switch off: the desk frame, on the S90D
+
+
+def ft_hostmonitors_id(display_id):
+    """The monitor a display panel of pc() streams."""
+    return hm.monitor_of(next(d for d in pc()["displays"] if d["id"] == display_id))
 
 
 def unnumbered(body):
@@ -214,6 +219,34 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual((b["monitors"]["HDMI-A-1"]["x"], b["virtual"]["frametop-pc-3"]["x"]), (0, 3072), "the row closes up")
         host["displays"][0]["hidden"] = host["displays"][3]["hidden"] = False
         self.assertEqual(self.body(host), USERS, "shown again: back as it was")
+
+    def test_the_primary_is_named_and_handed_on_while_its_panel_is_hidden(self):
+        """The layout names the PC's primary (Sol, #23 S3): the centre panel's monitor, or while it's
+        hidden, the monitor of the joined panel standing in for it, until it's shown again."""
+        host = pc()
+        host["displays"][1]["hidden"] = True   # the S90D, the primary
+        host["displays"][0]["join"] = {"to": "pc-s90d", "rel": "left", "point": "centre"}
+        self.assertEqual(self.body(host)["primary"], "DP-2")
+        host["displays"][1]["hidden"] = False
+        self.assertEqual(self.body(host)["primary"], "HDMI-A-1")
+        v = pc()
+        v["displays"][1]["hidden"] = True
+        v["displays"][2]["join"] = {"to": "pc-s90d", "rel": "right", "point": "centre"}
+        self.assertEqual(self.body(v)["primary"], "frametop-pc-3", "a virtual monitor's, by its client")
+        self.assertNotIn("primary", self.body(pc(monitors=False)), "the switch off: the PC's own")
+
+    def test_the_layouts_centre_is_the_desks_primary(self):
+        """The PC's own primary moved on while its monitor's off (Sol, #23 S4): the layout still goes by
+        the desk layout's primary, the one centre_panel names, and stands a joined panel in for it."""
+        host = pc()
+        host["displays"][1]["hidden"] = True
+        reply = answer()
+        reply["desk"] = [dict(m) for m in reply["monitors"]]
+        reply["monitors"][1].update(on=False, primary=False)
+        reply["monitors"][0]["primary"] = True
+        _, centre, _ = ft_pclayout.monitors(host, reply, panels_for(host))
+        self.assertEqual(centre, "HDMI-A-1")
+        self.assertEqual(centre, ft_hostmonitors_id(ft_pclayout.centre_panel(host, reply)[0]))
 
     def test_with_the_switch_off_a_hidden_real_monitor_stays(self):
         """The switch off, the real monitors are the PC's own: a hidden one's panel stays laid out as

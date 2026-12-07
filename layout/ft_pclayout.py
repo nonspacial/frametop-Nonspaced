@@ -86,6 +86,15 @@ def shown_panels(host):
     return [d for d in connected_panels(host) if not ft_hostmonitors.put_away(host, d)]
 
 
+def primary_of(answer):
+    """The PC's primary monitor's id for its centre panel, from its GET /api/frametop/monitors: the one
+    of the desk layout it recorded (KDE, while one is), else the one now, so a primary turned off while
+    its panel's hidden (#23), the PC having handed its primary on, is still it. None: no primary."""
+    desk = answer.get("desk") if isinstance(answer.get("desk"), list) else None
+    return next((m.get("id") for m in (desk if desk is not None else answer.get("monitors") or [])
+                 if isinstance(m, dict) and m.get("id") and m.get("primary")), None)
+
+
 def centre_panel(host, answer):
     """The host's centre panel (GLOSSARY.md) for ft-screens' swaps and slides (#50): (the display id
     of the panel of its primary monitor, or None: no primary, or no connected panel of it here, so
@@ -96,9 +105,7 @@ def centre_panel(host, answer):
     panel. Of two panels of the primary, the first shown; a hidden one is still the centre panel
     (hiding it hands KDE's primary on, not the centre)."""
     shown = connected_panels(host)
-    desk = answer.get("desk") if isinstance(answer.get("desk"), list) else None
-    primary = next((m.get("id") for m in (desk if desk is not None else answer.get("monitors") or [])
-                    if isinstance(m, dict) and m.get("id") and m.get("primary")), None)
+    primary = primary_of(answer)
     mine = [d for d in shown if primary and ft_hostmonitors.monitor_of(d) == primary]
     centre = next((d for d in mine if not d.get("hidden")), mine[0] if mine else None)
     return (centre["id"] if centre else None), [d["id"] for d in shown]
@@ -181,7 +188,8 @@ def saved_panel(d, size):
 
 def monitors(host, answer, panels):
     """kde_layout.arrange's monitors for the host, in the PC's order (its real monitors as it
-    lists them, then Frametop's virtual ones), and the centre (its primary monitor): ([monitor],
+    lists them, then Frametop's virtual ones), and the centre (its primary monitor, primary_of's, as
+    centre_panel has it: Sol, #23 S4): ([monitor],
     centre, {name: the display id of its panel}). panels: {display id: its panel in the head
     frame, or None: no place yet}. A real monitor without a connected panel is off; one whose
     panel has no place yet is left out (unknown: neither placed nor off). One whose panels are all
@@ -190,13 +198,11 @@ def monitors(host, answer, panels):
     laid out as if shown: it still streams."""
     out, by_name = [], {}
     shown = connected_panels(host)
-    centre = None
+    centre = primary_of(answer)
     for m in answer.get("monitors") or []:
         mid = m.get("id")
         if not mid:
             continue
-        if m.get("primary") and centre is None:
-            centre = mid
         mine = [d for d in shown if ft_hostmonitors.monitor_of(d) == mid]
         away = bool(mine) and all(ft_hostmonitors.put_away(host, d) for d in mine)
         placed = [d for d in mine if panels.get(d["id"])]
@@ -393,6 +399,11 @@ def body_for(host, answer, panels, seq=None):
     anchor = got["primary"] if got["primary"] in body["monitors"] else next(iter(sorted(body["monitors"])), None)
     if anchor:
         body["anchor"] = {"id": anchor, **body["monitors"][anchor]}
+    # The PC's primary (Sol, #23 S3): the centre panel's monitor, or while it's hidden the one standing in
+    # for it (kde_layout), by its id or a virtual monitor's client; the PC makes it KDE's primary and
+    # checks it, and puts its own back with the desk layout.
+    if got["primary"] in body["monitors"] or got["primary"] in body["virtual"]:
+        body["primary"] = got["primary"]
     return body
 
 

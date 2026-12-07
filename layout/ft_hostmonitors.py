@@ -133,9 +133,18 @@ def wishes(host):
     return out
 
 
-def plan_body(host, listed):
+def virtual_streams(host):
+    """Whether the host's real monitors are off only for VR while one of Frametop's virtual monitors
+    streams from it: a real monitor's panel put away while hidden (not disconnected: with every one
+    disconnected, they go back), and a connected virtual monitor panel not put away (Sol, #23 S12)."""
+    hidden = any(monitor_of(d) and put_away(host, d) for d in host.get("displays", []))
+    return hidden and any(d.get("app") == "monitor" and not d.get("window") and streams(host, d) for d in host.get("displays", []))
+
+
+def plan_body(host, listed, virtual=False):
     """The POST body for the host, or None when there is nothing to send: no display panel of a
-    monitor it has is connected. listed: the PC's monitors as it answered
+    monitor it has is connected (`virtual`, a virtual monitor streaming: every real one hidden is a
+    plan of them all off, which the PC keeps while that monitor is on, Sol #23 S12). listed: the PC's monitors as it answered
     ({id: monitor}); a panel of a monitor it doesn't have (unplugged), a mode or size it can't
     take, or a scale it can't set (Windows, an older build) is left out, so the rest of the plan
     still takes: the stream then crops or fits the monitor as it is."""
@@ -152,7 +161,7 @@ def plan_body(host, listed):
         if "scale" in wish and m.get("on") and not m.get("scales"):
             wish = {k: v for k, v in wish.items() if k != "scale"}
         monitors[monitor] = wish
-    if not any(w["on"] for w in monitors.values()):
+    if not any(w["on"] for w in monitors.values()) and not (virtual and monitors):
         return None  # only unplugged monitors have connected panels: leave the PC as it is
     return {"monitors": monitors, "others_off": True}
 
@@ -192,7 +201,7 @@ def sync(host, log, request=None):
     panel connected, its monitors go back now. Never raises: what went wrong goes to log()."""
     if not controls(host):
         return
-    if not any(w["on"] for w in wishes(host).values()):
+    if not any(w["on"] for w in wishes(host).values()) and not virtual_streams(host):
         return put_back(host, log, request)
     request = request or ft_hostapi.request
     name = host.get("name") or host.get("address")
@@ -201,7 +210,7 @@ def sync(host, log, request=None):
         if status != 200 or not isinstance(answer, dict):
             return log(f"{name}: monitors not changed (it answered {status})")
         listed = {m.get("id"): m for m in answer.get("monitors", []) if isinstance(m, dict)}
-        body = plan_body(host, listed)
+        body = plan_body(host, listed, virtual_streams(host))
         if body is None:
             return
         status, answer = request(host["address"], "POST", PATH, body=body, timeout=20.0, port=port_of(host))
