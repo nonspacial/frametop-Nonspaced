@@ -559,14 +559,15 @@ void UpdateSwapGlow();
 // a snap can go to but `index` (-1: all) that no hand has; CentrePanelsFor, the centre panels a swap or slide
 // from panel `index` goes by (centrepanel.h: its own, a PC's display panel's its PC's primary monitor's
 // panel, else Screen 1; -1 none in the room), its own's centre point in out (none: the head at eye);
-// TellCentre, a PC's display panels' centre panel (`centre`, from ft-layout; -1: Screen 1); CentreGone,
-// a panel gone; JudgeLater, joins with an end hidden, judged once both are shown (JudgeDeferred, each
+// TellCentre, PC host's display panels and their centre panel (`centre`, from ft-layout; -1: Screen 1;
+// centrepanel::kKeep: as it was); CentreLive, a PC's display panel's stream gone live (its PC's centre
+// asked again when unknown); JudgeLater, joins with an end hidden, judged once both are shown (JudgeDeferred, each
 // tick: joinslide::Judge).
 bool HeadPoint(double out[3]);
 std::vector<edgesnap::Panel<Mat>> FreePanels(int index);
 centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3]);
-void TellCentre(int centre, const std::vector<int> &members);
-void CentreGone(int index);
+void TellCentre(const std::string &host, int centre, const std::vector<int> &members);
+void CentreLive(int index);
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
 void JudgeDeferred();
 // vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's

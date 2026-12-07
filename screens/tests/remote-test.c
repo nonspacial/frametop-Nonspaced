@@ -33,6 +33,8 @@ void ft_vr_screen_destroy(int i) { (void)i, ++g_destroyed; }
 bool ft_vr_remote_create(int i, const char *l, double m, bool *r) { (void)i, (void)l, (void)m; *r = false; return true; }
 static char g_named[256];   // the last ft_vr_remote_named: "INDEX HOST APP" (the index is the number - 1)
 void ft_vr_remote_named(int i, const char *h, const char *a) { snprintf(g_named, sizeof g_named, "%d %s %s", i, h, a); }
+static char g_live[64];     // each ft_vr_remote_live: "INDEX " (a PC monitor's stream gone live: its centre asked, #50)
+void ft_vr_remote_live(int i) { snprintf(g_live + strlen(g_live), sizeof g_live - strlen(g_live), "%d ", i); }
 
 static char g_scaled[64];   // the last ft_vr_remote_scale: "INDEX SCALE WxH", "!" for an answer
 void ft_vr_remote_scale(int i, double s, int w, int h, bool a) { snprintf(g_scaled, sizeof g_scaled, "%d %g %dx%d%s", i, s, w, h, a ? "!" : ""); }
@@ -254,6 +256,18 @@ static bool named(void) {
     EXPECT(!strcmp(g_named, "100 192.0.2.7 display:X"));
     start(101, "192.0.2.7", "display:Y", 60);
     EXPECT(!strcmp(g_named, "100 192.0.2.7 display:Y"));
+    return true;
+}
+
+// A PC monitor's stream gone live says so once (its PC's centre panel asked again if unknown: Sol, #50
+// round 1); a window's or a Mac's doesn't.
+static bool live(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    start(102, "192.0.2.8", "monitor", 60);
+    start(103, "192.0.2.9", "window:0x3", 60);
+    run(400);
+    EXPECT(strstr(g_live, "100 ") && strstr(g_live, "101 ") && !strstr(g_live, "102 "));
+    EXPECT(strlen(g_live) == strlen("100 101 "));   // once each while live
     return true;
 }
 
@@ -569,7 +583,7 @@ int main(int argc, char **argv) {
         {"other host", other_host},      {"hung ft-stream", hung},       {"focus and blur", focus_blur},
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
-        {"named for its tile", named},
+        {"named for its tile", named}, {"live", live},
         {"apple backend", apple_backend},
     };
     int failed = 0;

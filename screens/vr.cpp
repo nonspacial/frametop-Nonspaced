@@ -6580,6 +6580,10 @@ bool ft_vr_remote_create(int index, const char *label, double metres, bool *rest
     return true;
 }
 
+void ft_vr_remote_live(int index) {
+    if (g_vr && g_screens.count(index)) CentreLive(index);
+}
+
 void ft_vr_remote_named(int index, const char *host, const char *app) {
     if (!g_vr || !g_screens.count(index)) return;
     TileKnown(index, std::string("remote:") + (host && *host ? host : "?") + "/" + (app && *app ? app : "?"));
@@ -6622,7 +6626,6 @@ void ft_vr_screen_destroy(int index) {
     if (it == g_screens.end()) return;
     if (g_cutterState == 1) g_cutter.DropPanel(index);
     SwapForget(index);   // (a swap it was over: one made again at this index starts afresh)
-    CentreGone(index);   // (a PC's centre panel: told again when its PC's layout is next sent)
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,

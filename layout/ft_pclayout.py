@@ -385,18 +385,26 @@ def send(host, panels, log, request=None, answer=None, centre=None):
     """Sends the host its VR layout, made from its panels (`panels(host)`: {display id: panel in
     the head frame}, asked once the PC has answered). Only to a KDE PC (KScreen). `answer`: its
     GET /api/frametop/monitors already (else asked here). `centre(host, answer)`, if given, runs
-    once the PC has answered, whatever its desktop: ft_layout tells ft-screens the PC's centre
-    panel (centre_panel). Never raises: what went wrong goes to log()."""
+    once the PC has answered, whatever its desktop, or with None once it hasn't (asleep): ft_layout
+    tells ft-screens the PC's centre panel (centre_panel), or only its panels. Never raises: what
+    went wrong goes to log()."""
     if not applies(host):
         return
     request = request or ft_hostapi.request
     name = host.get("name") or host.get("address")
+    told = False
     try:
         if answer is None:
-            status, answer = ft_hostmonitors.ask(host, timeout=5.0, request=request)
-            if status != 200:
+            try:
+                status, answer = ft_hostmonitors.ask(host, timeout=5.0, request=request)
+            except (OSError, ValueError):
+                status, answer = 0, None
+            if status != 200 or not isinstance(answer, dict):
+                if centre is not None:
+                    centre(host, None)
                 return
         if centre is not None and isinstance(answer, dict):
+            told = True
             centre(host, answer)
         if not isinstance(answer, dict) or answer.get("backend") != "kscreen":
             return  # no token, an older build, not KDE (Hyprland, Windows): no VR layout there
@@ -414,6 +422,8 @@ def send(host, panels, log, request=None, answer=None, centre=None):
             log(f"{name}: KDE layout not changed: {error or f'it answered {status}'}")
     except (OSError, ValueError, KeyError, TypeError) as e:
         log(f"{name}: KDE layout not changed: {e}")
+        if centre is not None and not told:
+            centre(host, None)
 
 
 def send_all(hosts, panels, log, request=None, centre=None):

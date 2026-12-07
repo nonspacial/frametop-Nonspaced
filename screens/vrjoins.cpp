@@ -50,14 +50,20 @@ centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[
     return o;
 }
 
-void TellCentre(int centre, const std::vector<int> &members) {
-    if (!g_centres.Tell(centre, members)) return;
-    if (centre >= 0) std::printf("screen %d: its PC's centre panel (its primary monitor's)\n", centre + 1);
-    else std::printf("screen %d: its PC has no primary monitor's panel here: its centre panel is Screen 1\n", members.front() + 1);
+void TellCentre(const std::string &host, int centre, const std::vector<int> &members) {
+    if (!g_centres.Tell(host, centre, members)) return;
+    if (centre >= 0) std::printf("%s: screen %d its centre panel (its primary monitor's)\n", host.c_str(), centre + 1);
+    else if (centre == -1) std::printf("%s: no primary monitor's panel here: its panels go by Screen 1\n", host.c_str());
+    else std::printf("%s: its display panels told, its centre panel not asked\n", host.c_str());
     std::fflush(stdout);
 }
 
-void CentreGone(int index) { g_centres.Forget(index); }
+// A PC's display panel's stream gone live (remote.c): its PC's centre panel asked again if no one has said
+// it yet (the PC asleep when its layout went: Sol, #50 round 1).
+void CentreLive(int index) {
+    if (g_centres.Known(index)) return;
+    RunLayout(std::vector<std::string>{"remote", "pc-centre", std::to_string(index + 1)});
+}
 
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred) {
     for (const auto &[i, j] : deferred) g_deferred[i] = j;

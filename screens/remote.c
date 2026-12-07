@@ -145,9 +145,13 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     unsigned long long modifier;
     int i;
     if (strncmp(msg, "state ", 6) == 0) {
+        const bool was_live = strncmp(r->state, "live", 4) == 0;
         snprintf(r->state, sizeof r->state, "%.95s", msg + 6);
         wlr_log(WLR_INFO, "remote %d (%s): %s", r->index + 1, r->client, r->state);
         if (strncmp(r->state, "live", 4) == 0) r->failures = 0;
+        // a PC monitor's stream live (the PC awake): its centre panel asked if still unknown (#50)
+        if (!was_live && strncmp(r->state, "live", 4) == 0 && (!strncmp(r->app, "display:", 8) || !strcmp(r->app, "monitor")))
+            ft_vr_remote_live(r->index);
         // On its way out by itself: its exit gets FT_REMOTE_QUIT_MS, as a stop's does. One that
         // hung there (the decoder's close, Disconnect Monitor) used to hold every display of its
         // host for good.

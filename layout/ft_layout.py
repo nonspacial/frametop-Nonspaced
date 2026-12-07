@@ -155,6 +155,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout remote disconnect ID...  stop their streams and panels until connected again
   ft-layout remote pc-layout [N...]  (ft-screens) remote panels N moved: their KDE PCs' layouts
                                      follow where their panels are (ft_pclayout; all: no N)
+  ft-layout remote pc-centre N...    (ft-screens) remote panels N went live with their PC's centre
+                                     panel unknown: the PC asked which is its primary, and
+                                     ft-screens told (`centre`), nothing else sent
   ft-layout remote pc-spot N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]
                                      (ft-screens) remote panel N dropped at POSE: its PC's KDE
                                      snap point, for the glow, as kde-spot's for a desktop screen
@@ -1336,7 +1339,7 @@ def send_pc_layouts(hosts):
     PC that answered."""
     import threading
     import ft_pclayout   # (its own module: a PC's KDE layout)
-    if not any(ft_pclayout.applies(h) for h in hosts):
+    if not any(ft_pclayout.applies(h) or pc_centre_word(h, None) for h in hosts):
         return
     with open(PC_LAYOUT_LOCK, "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -1362,7 +1365,7 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room):
         word = pc_centre_word(host, answer)
         if word is None:
             return
-        with lock:
+        with lock:   # (a PC's panels' centre, or with no answer, only its panels: ft-screens keeps the centre it had)
             connect()
             if room["sock"] is None:
                 return
@@ -1370,21 +1373,36 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room):
                 room["sock"].ask(word)
             except RuntimeError as e:
                 log(f"{host.get('name') or host.get('address')}: centre panel not told: {e}")   # (an ft-screens before #50)
+    # a PC of Frametop's Vibepollo with no display panel of its monitors left (the last set to another app):
+    # no layout, but ft-screens hears it has none (Sol, #50 round 1)
+    for h in {id(h): h for h in hosts}.values():
+        if not ft_pclayout.applies(h):
+            centre(h, None)
     ft_pclayout.send_all(hosts, panels, log, centre=centre)
 
 
+def pc_key(host):
+    """The name ft-screens' `centre` knows a PC by: its address and its Vibepollo's port."""
+    import ft_hostmonitors
+    return re.sub(r"[^A-Za-z0-9._:-]", "_", f"{host.get('address')}:{ft_hostmonitors.port_of(host)}")[:63]
+
+
 def pc_centre_word(host, answer):
-    """ft-screens' `centre C M...` for the host (ft_pclayout.centre_panel): the screen number of its
-    primary monitor's panel (none: Screen 1 is their centre) and of each of its display panels, so a swap
-    or a resize's slide among them goes out from its primary monitor's panel (#50). None: no panel on
-    a screen yet."""
+    """ft-screens' `centre PC C M...` for a PC of Frametop's Vibepollo (ft_pclayout.centre_panel): the
+    screen numbers of its primary monitor's panel (none: Screen 1 is their centre) and of all its
+    display panels, so a swap or a resize's slide among them goes out from its primary monitor's panel
+    (#50), and a panel left out isn't the PC's any more. `answer` None (the PC didn't answer): C is
+    "keep", the centre ft-screens had. None: not such a PC, or none of its panels was ever on a screen."""
     import ft_pclayout
-    centre, ids = ft_pclayout.centre_panel(host, answer)
-    screen = {d["id"]: d.get("screen") for d in host.get("displays", []) if isinstance(d.get("screen"), int)}
-    members = [screen[i] for i in ids if i in screen]
-    if not members:
+    if host.get("kind", "vibepollo") != "vibepollo":
         return None
-    return f"centre {screen.get(centre) or 'none'} " + " ".join(map(str, members))
+    screen = {d["id"]: d.get("screen") for d in host.get("displays", []) if isinstance(d.get("screen"), int)}
+    if not screen:
+        return None
+    centre, ids = ft_pclayout.centre_panel(host, answer or {})
+    members = [screen[i] for i in ids if i in screen]
+    c = "keep" if answer is None else screen.get(centre) or "none"
+    return " ".join(["centre", pc_key(host), str(c), *map(str, members)])
 
 
 def pc_panel(sock, anchor, d):
@@ -1400,6 +1418,24 @@ def pc_panel(sock, anchor, d):
         except (RuntimeError, ValueError, IndexError):
             pass
     return ft_pclayout.saved_panel(d, remote_size(d))
+
+
+def tell_pc_centres(sock, hosts):
+    """Each PC's centre panel told to ft-screens (pc_centre_word), the PC asked (with no answer, only
+    its panels). Nothing else is sent."""
+    import ft_hostmonitors
+    for host in hosts:
+        if pc_centre_word(host, None) is None:
+            continue
+        try:
+            status, answer = ft_hostmonitors.ask(host, timeout=5.0)
+        except (OSError, ValueError):
+            status, answer = 0, None
+        word = pc_centre_word(host, answer if status == 200 and isinstance(answer, dict) else None)
+        try:
+            sock.ask(word)
+        except RuntimeError as e:
+            log(f"{host.get('name') or host.get('address')}: centre panel not told: {e}")
 
 
 PC_SPOT_CACHE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-pc-spot.json")
@@ -1792,6 +1828,15 @@ def remote_command(args):
         moved = {int(a) for a in args[1:]}
         hosts = [h for n, h, d in remote_displays(layout) if not moved or n in moved]
         return send_pc_layouts(hosts)
+    if what == "pc-centre":
+        # (ft-screens) a PC display panel N... went live with its PC's centre panel unknown (the PC asleep
+        # when its layout went): the PC asked again, and ft-screens told (#50)
+        if not args[1:] or not all(a.isdigit() for a in args[1:]):
+            raise RuntimeError("remote pc-centre N...")
+        layout = load_layout()
+        live = {int(a) for a in args[1:]}
+        hosts = list({id(h): h for n, h, d in remote_displays(layout) if n in live}.values())
+        return tell_pc_centres(screens_socket(), hosts)
     if what == "pc-spot":
         # (ft-screens) where a dragged PC panel would snap in its PC's KDE layout: its glow, asked
         # as kde-spot asks for a desktop screen

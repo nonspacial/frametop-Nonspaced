@@ -12,7 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "posemath.h"   // (kTiltMaxDeg)
+#include "centrepanel.h"   // (kKeep)
+#include "posemath.h"      // (kTiltMaxDeg)
 
 namespace vrcmd {
 
@@ -32,7 +33,7 @@ constexpr Verb kLastVerb = State;
 
 // Every argument any branch scans, named as in ft_vr_command.
 struct Cmd {
-    int n = 0;                            // the screen; centre: the PC's centre panel (0: none, Screen 1)
+    int n = 0;                            // the screen; centre: the PC's centre panel (0: none, Screen 1; kKeep)
     int to = 0;                           // join: the panel it's joined to (-1: none)
     double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, w = 0;
     char word[16] = {}, hand[16] = {};
@@ -54,6 +55,7 @@ struct Cmd {
     char mod[16] = {}, b1[16] = {}, b2[16] = {}, b3[16] = {};  // windowdrag
     double da = 0, db = 0;                // carryturn
     char appId[128] = {};                 // floatapp: the window's app (ft-floatd's desktop file name); `on`: "asked"
+    char host[64] = {};                   // centre: the PC (ft-layout's key for it)
     const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ");
                                           // centre: the PC's display panels (screen numbers, after the centre's)
 };
@@ -95,8 +97,8 @@ inline Group GroupOf(Verb v) {
 
 constexpr long kMaxScreen = 100000;   // an overflow guard: ft-screens numbers its panels far below this (remote displays from 101)
 
-// One or more screen numbers (1 to kMaxScreen), separated by spaces, and nothing else.
-inline bool ScreenNumbers(const char *s) {
+// One or more screen numbers (1 to kMaxScreen; none too, with `none`), separated by spaces, and nothing else.
+inline bool ScreenNumbers(const char *s, bool none = false) {
     int count = 0;
     while (*s) {
         while (*s == ' ') ++s;
@@ -106,7 +108,7 @@ inline bool ScreenNumbers(const char *s) {
         if (std::strtol(s, &end, 10) > kMaxScreen || (*end && *end != ' ')) return false;
         s = end, ++count;
     }
-    return count > 0;
+    return count > 0 || none;
 }
 
 inline Verb Parse(const char *cmd, Cmd &c) {
@@ -144,17 +146,22 @@ inline Verb Parse(const char *cmd, Cmd &c) {
         if (got >= 2 && !std::strcmp(c.word, "none")) return c.to = -1, KdeSpotSet;
         c.seq = 0;
     }
-    // "centre C M...": a PC's display panels M go by its primary monitor's panel C ("none": Screen 1), as
-    // ft-layout tells it (centrepanel.h). Screen numbers from 1; at least one panel.
+    // "centre HOST C M...": PC HOST's display panels are M (all of them), going by its primary monitor's panel
+    // C ("none": Screen 1; "keep": as it was, ft-layout couldn't ask the PC), as ft-layout tells it
+    // (centrepanel.h). Screen numbers from 1; none at all only with keep (the PC has no display panels).
     if (!std::strncmp(cmd, "centre ", 7)) {
-        int at = 0;
-        if (std::sscanf(cmd, "centre %15s %n", c.word, &at) == 1 && at > 0 && ScreenNumbers(cmd + at)) {
-            char *end = nullptr;
-            const long n = std::strtol(c.word, &end, 10);
-            if (!std::strcmp(c.word, "none")) return c.n = 0, c.rest = cmd + at, Centre;
-            if (end && !*end && n > 0 && n <= kMaxScreen) return c.n = int(n), c.rest = cmd + at, Centre;
+        int at = 0, end = 0;
+        if (std::sscanf(cmd, "centre %63[A-Za-z0-9._:-]%n %15s %n", c.host, &end, c.word, &at) == 2 && cmd[end] == ' ' && at > 0) {
+            char *last = nullptr;
+            const long n = std::strtol(c.word, &last, 10);
+            const bool keep = !std::strcmp(c.word, "keep");
+            if (ScreenNumbers(cmd + at, keep)) {
+                if (keep) return c.n = centrepanel::kKeep, c.rest = cmd + at, Centre;
+                if (!std::strcmp(c.word, "none")) return c.n = 0, c.rest = cmd + at, Centre;
+                if (last && !*last && n > 0 && n <= kMaxScreen) return c.n = int(n), c.rest = cmd + at, Centre;
+            }
         }
-        c.word[0] = 0;
+        c.word[0] = c.host[0] = 0;
     }
     if (std::strncmp(cmd, "screens", 7) == 0) return Screens;
     if (std::strcmp(cmd, "universe") == 0) return Universe;

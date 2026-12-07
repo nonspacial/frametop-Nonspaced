@@ -197,7 +197,7 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         std::vector<int> members;
         if (!centrepanel::FromWord(n, parsed.rest, &centre, &members))
             return (void)std::snprintf(reply, size, "error centre: the centre panel isn't one of its PC's panels");
-        TellCentre(centre, members);
+        TellCentre(parsed.host, centre, members);
         std::snprintf(reply, size, "ok");
         return;
     }
@@ -483,8 +483,9 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   kdespot <screen> <screen> above|below left|centre|right [gen G], or kdespot <screen> none [gen G]   (ft-layout
 //                    kde-spot's answer to question G) where the KDE layout rule puts a dragged desktop screen: its
 //                    glow on the one under it. Only the answer to the question waiting now is taken
-//   centre <screen>|none <screen>...   (ft-layout) a PC's display panels go by its primary monitor's panel,
-//                    the first (none: Screen 1): their swaps and resizes' slides go out from it (centrepanel.h)
+//   centre <pc> <screen>|none|keep [<screen>...]   (ft-layout) PC <pc>'s display panels, all of them, go by
+//                    its primary monitor's panel (none: Screen 1; keep: as it was, the PC not asked): their
+//                    swaps and resizes' slides go out from it (centrepanel.h)
 //   tilt <screen> <degrees>|face   its joined row tilted that far toward you (negative: away), about its
 //                    edge nearest the centre row, the rows further out riding along, or facing you again:
 //                    the bar menu's Tilt at once (vrtilt.cpp, tiltrow.h). "error ..." in the centre row
