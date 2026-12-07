@@ -28,12 +28,12 @@ int main() {
 
     const std::set<int> room = {0, 1, 100, 101, 102, 110, 111};
     const auto in = [&](int id) { return room.count(id) > 0; };
-    const centrepanel::Order pcOrder = t.For(102, in);
+    const centrepanel::Centres pcOrder = t.For(102, in);
     check("a PC's panel: its PC's centre first, then Screen 1, then the other PC's",
           pcOrder.own == 101 && pcOrder.others == std::vector<int>({0, 111}));
-    const centrepanel::Order deskOrder = t.For(1, in);
+    const centrepanel::Centres deskOrder = t.For(1, in);
     check("a desktop screen: Screen 1 first, then each PC's once", deskOrder.own == 0 && deskOrder.others == std::vector<int>({101, 111}));
-    const centrepanel::Order gone = t.For(102, [&](int id) { return id != 101 && in(id); });
+    const centrepanel::Centres gone = t.For(102, [&](int id) { return id != 101 && in(id); });
     check("its centre panel not in the room: none of its own, the rest still", gone.own == -1 && gone.others == std::vector<int>({0, 111}));
 
     t.Tell(-1, {110, 111});

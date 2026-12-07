@@ -196,7 +196,8 @@ int main() {
     { Cmd t; check("centre none: Screen 1", Parse("centre none 111 112", t) == Centre && t.n == 0 && t.rest && !std::strcmp(t.rest, "111 112")); }
     check("centre: a screen or none, and at least one panel, all numbers", V("centre 102") == Unknown && V("centre none") == Unknown &&
           V("centre x 101") == Unknown && V("centre 0 101") == Unknown && V("centre 102 101 x") == Unknown && V("centre 102 -1") == Unknown &&
-          V("centrex 1 2") == Unknown && V("centre") == Unknown);
+          V("centrex 1 2") == Unknown && V("centre") == Unknown && V("centre 102 100001") == Unknown &&
+          V("centre 100001 101") == Unknown);
     { Cmd t; check("kdespot: the question's generation, said back", Parse("kdespot 2 1 below left gen 12", t) == KdeSpotSet && t.to == 1 &&
                                                                          !std::strcmp(t.hand, "left") && t.seq == 12 &&
                                                                          Parse("kdespot 2 none gen 13", t) == KdeSpotSet && t.to == -1 && t.seq == 13); }

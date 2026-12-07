@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "centrepanel.h"
 #include "edgesnap.h"
 
 namespace joinslide {
@@ -248,25 +249,11 @@ M Turned(const M &facing, const double e[3], bool stacked, double a) {
     return posemath::TurnAbout(facing, e, turn);
 }
 
-// The centre panels a re-placing goes by (GLOSSARY.md: centre panel; centrepanel.h's Table::For gives
-// them): `own`, the moved panel's (-1: none, or not in the room), then `others`, the other layouts'. Each
-// joined group's root is the first of them it holds, and a group holding none goes by its panel nearest the
-// centre point (own's). So a PC's row goes from that PC's primary monitor's panel and the Frame's desktop
-// from Screen 1, in one swap or slide (#50). One id converts to it: that one alone.
-struct Centres {
-    int own = -1;
-    std::vector<int> others;
-    Centres(int id = -1) : own(id) {}   // (implicit)
-    Centres(int id, std::vector<int> rest) : own(id), others(std::move(rest)) {}
-    // id's place in the order (-1: not a centre panel)
-    int Rank(int id) const {
-        if (id < 0) return -1;
-        if (id == own) return 0;
-        for (size_t k = 0; k < others.size(); ++k)
-            if (others[k] == id) return int(k) + 1;
-        return -1;
-    }
-};
+// The centre panels a re-placing goes by (GLOSSARY.md: centre panel; centrepanel.h): each joined group's
+// root is the first of them it holds, and a group holding none goes by its panel nearest the centre point
+// (own's). So a PC's row goes from that PC's primary monitor's panel and the Frame's desktop from Screen 1,
+// in one swap or slide (#50).
+using centrepanel::Centres;
 
 template <class M>
 struct Options {

@@ -93,16 +93,18 @@ inline Group GroupOf(Verb v) {
     return NoGroup;
 }
 
-// One or more screen numbers (from 1), separated by spaces, and nothing else.
-inline bool Numbers(const char *s) {
+constexpr long kMaxScreen = 100000;   // a screen number past this is a mistake
+
+// One or more screen numbers (1 to kMaxScreen), separated by spaces, and nothing else.
+inline bool ScreenNumbers(const char *s) {
     int count = 0;
     while (*s) {
         while (*s == ' ') ++s;
         if (!*s) break;
         if (*s < '1' || *s > '9') return false;
-        while (*s >= '0' && *s <= '9') ++s;
-        if (*s && *s != ' ') return false;
-        ++count;
+        char *end = nullptr;
+        if (std::strtol(s, &end, 10) > kMaxScreen || (*end && *end != ' ')) return false;
+        s = end, ++count;
     }
     return count > 0;
 }
@@ -146,11 +148,11 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     // ft-layout tells it (centrepanel.h). Screen numbers from 1; at least one panel.
     if (!std::strncmp(cmd, "centre ", 7)) {
         int at = 0;
-        if (std::sscanf(cmd, "centre %15s %n", c.word, &at) == 1 && at > 0 && Numbers(cmd + at)) {
+        if (std::sscanf(cmd, "centre %15s %n", c.word, &at) == 1 && at > 0 && ScreenNumbers(cmd + at)) {
             char *end = nullptr;
             const long n = std::strtol(c.word, &end, 10);
             if (!std::strcmp(c.word, "none")) return c.n = 0, c.rest = cmd + at, Centre;
-            if (end && !*end && n > 0 && n <= 100000) return c.n = int(n), c.rest = cmd + at, Centre;
+            if (end && !*end && n > 0 && n <= kMaxScreen) return c.n = int(n), c.rest = cmd + at, Centre;
         }
         c.word[0] = 0;
     }

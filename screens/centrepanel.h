@@ -7,17 +7,29 @@
 #pragma once
 
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace centrepanel {
 
 constexpr int kScreen1 = 0;   // Screen 1's index: the Frame's desktop's centre panel, and the default
 
-// The centre panels a re-placing from one panel goes by (joinslide::Centres): that panel's own (-1: not
-// in the room), then the other layouts' that are, each once.
-struct Order {
+// The centre panels a re-placing from one panel goes by (joinslide.h's Outward): `own`, that panel's (-1:
+// none, or not in the room), then `others`, the other layouts' in the room, each once. A joined group's
+// root is the first of them it holds. One id converts to it: one layout's centre panel alone.
+struct Centres {
     int own = -1;
     std::vector<int> others;
+    Centres(int id = -1) : own(id) {}   // (implicit)
+    Centres(int id, std::vector<int> rest) : own(id), others(std::move(rest)) {}
+    // id's place in the order (-1: not a centre panel)
+    int Rank(int id) const {
+        if (id < 0) return -1;
+        if (id == own) return 0;
+        for (size_t k = 0; k < others.size(); ++k)
+            if (others[k] == id) return int(k) + 1;
+        return -1;
+    }
 };
 
 class Table {
@@ -52,8 +64,8 @@ public:
     // centre panel, then Screen 1 and every PC's (a group that holds its own goes from it; one joined across
     // two layouts without it, from the other's).
     template <class In>
-    Order For(int index, In in) const {
-        Order out;
+    Centres For(int index, In in) const {
+        Centres out;
         const int own = Of(index);
         if (in(own)) out.own = own;
         const auto add = [&](int c) {

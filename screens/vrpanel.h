@@ -556,7 +556,7 @@ void SwapRestart(int index);   // a two-hand turn begun: the hover starts again 
 bool SwapDropped(Screen &s, int index, const SwapDrop &d);
 void UpdateSwapGlow();
 // vrjoins.cpp: what a swap and a resize's slide share. HeadPoint, where the head is; FreePanels, the panels
-// a snap can go to but `index` (-1: all) that no hand has; CentrePanelAt, the centre panels a swap or slide
+// a snap can go to but `index` (-1: all) that no hand has; CentrePanelsFor, the centre panels a swap or slide
 // from panel `index` goes by (centrepanel.h: its own, a PC's display panel's its PC's primary monitor's
 // panel, else Screen 1; -1 none in the room), its own's centre point in out (none: the head at eye);
 // TellCentre, a PC's display panels' centre panel (`centre`, from ft-layout; -1: Screen 1); CentreGone,
@@ -564,7 +564,7 @@ void UpdateSwapGlow();
 // tick: joinslide::Judge).
 bool HeadPoint(double out[3]);
 std::vector<edgesnap::Panel<Mat>> FreePanels(int index);
-centrepanel::Order CentrePanelAt(int index, const double eye[3], double out[3]);
+centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3]);
 void TellCentre(int centre, const std::vector<int> &members);
 void CentreGone(int index);
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred);

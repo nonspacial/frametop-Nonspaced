@@ -40,9 +40,9 @@ std::vector<edgesnap::Panel<Mat>> FreePanels(int index) {
 // (ft-layout's `centre`, from the PC's GET /api/frametop/monitors); any other's (or a PC's with no primary
 // monitor's panel here), Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1). Then the
 // other layouts' centre panels, for a group joined across two (centrepanel::Table::For).
-centrepanel::Order CentrePanelAt(int index, const double eye[3], double out[3]) {
+centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = eye[k];
-    const centrepanel::Order o = g_centres.For(index, [](int id) { return g_screens.count(id) > 0; });
+    const centrepanel::Centres o = g_centres.For(index, [](int id) { return g_screens.count(id) > 0; });
     const auto c = g_screens.find(o.own);
     Mat cp;
     if (c != g_screens.end() && ScreenPose(c->second, &cp))

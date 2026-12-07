@@ -16,7 +16,7 @@
 // window's picture at its new size, a desktop screen's stretch given up) is watched until then, and slides
 // again if it changed. ft-layout hears the changed joins once a tick (KeepJoins), and the KDE layout follows
 // (ArrangeDesktopSoon). The centre panel is a swap's: a PC's display panel's its PC's primary monitor's panel,
-// else Screen 1 (CentrePanelAt, vrjoins.cpp, #50).
+// else Screen 1 (CentrePanelsFor, vrjoins.cpp, #50).
 
 #include "vrpanel.h"
 #include "joinslide.h"
@@ -82,9 +82,8 @@ void Slide(const std::vector<int> &movers, const std::map<int, SnapPanel> &befor
     double eye[3], centreAt[3];
     if (movers.empty() || !HeadPoint(eye)) return;
     const int index = movers.front();   // (for the log; both of a grab between two go by its centre panel)
-    const centrepanel::Order centre = CentrePanelAt(index, eye, centreAt);
-    const auto r = joinslide::Resized(FreePanels(-1), JoinsNow(), movers, joinslide::Centres(centre.own, centre.others), centreAt, eye,
-                                      before);   // (turns from facing kept: a tilted row stays tilted)
+    const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt);
+    const auto r = joinslide::Resized(FreePanels(-1), JoinsNow(), movers, centres, centreAt, eye, before);   // (turns from facing kept: a tilted row stays tilted)
     if (!r.ok) return;
     for (int i : r.changed) {
         const auto o = g_screens.find(i);

@@ -104,7 +104,7 @@ using joinslide::SamePose;
 
 // Panels a and b swapped. `panels`: the panels in the room (a at its pose from before the hand moved it;
 // each at the curve it's to have); `joins`: every panel's join now; `centres`: the centre panels
-// (joinslide::Centres: own, a's), `centreAt` own's centre point when it isn't in `panels` (hidden); `curvesBefore`, a's and b's curves as
+// (centrepanel::Centres: own, a's), `centreAt` own's centre point when it isn't in `panels` (hidden); `curvesBefore`, a's and b's curves as
 // they were, where refitted (what their turns from facing are measured on). Every join to or from a becomes b's and
 // the other way round; a goes where b is and b where a was (its centre and its turn); then each joined
 // group of theirs is placed again from its root outward (joinslide::Outward), each panel by its join to the
@@ -116,7 +116,7 @@ using joinslide::SamePose;
 // `panels` (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).
 template <class M>
 Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b,
-                const joinslide::Centres &centres, const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {}) {
+                const centrepanel::Centres &centres, const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {}) {
     using edgesnap::Join;
     std::map<int, size_t> at = joinslide::IndexOf(panels);
     if (a == b || !at.count(a) || !at.count(b)) return {};

@@ -146,7 +146,7 @@ static void pcPrimary() {
     const std::vector<P> room = {s1, q, p, v, b};
     double at[3];
     CentreAt(p, at);
-    const Swapped<M> r = Swap(room, joins, 104, 103, joinslide::Centres(102, {0}), at, kHead);
+    const Swapped<M> r = Swap(room, joins, 104, 103, centrepanel::Centres(102, {0}), at, kHead);
     check("a PC's row: B swapped for V", r.ok && JoinAfter(r, 104) == (Join{102, Rel::Right, Point::Centre}));
     check("...the PC's primary monitor's panel stays still", !r.poses.count(102));
     check("...B on its right edge, at its own size", CornerGap(With(b, PoseAfter(r, b)), -0.5, 0, p, 0.8, 0) < 1e-3 && Holding(r, b, p));
