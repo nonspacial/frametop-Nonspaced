@@ -140,13 +140,12 @@ static inline struct ft_touch_decision ft_touch_decide(unsigned touched, const s
 // Windows in its bar's menu (not one riding on the head, a wrist or the dashboard on its own), and isn't
 // glued to another. A bar, a control, the catcher or nothing is no panel. Then:
 //   FT_PRESS_MOVEALL  Move All Windows starts there, held by that controller (vrlayoutgrab.cpp). Its
-//                     release is the carry's (the bar's release catcher, vrbarhold.cpp's BarClaims, sees it
-//                     first wherever the laser is), and the thumbstick pushes and pulls the set (CarryWheel).
-//                     If the carry doesn't start after all, the caller says so (ft_touch_eat);
-//   FT_PRESS_EATEN    that panel moves already (another laser holds it, a carry): nothing moves, and the
-//                     press is used up, its release too (ft_touch_release);
+//                     release ends the carry (the bar's release catcher, vrbarhold.cpp's BarClaims, sees it
+//                     first wherever the laser is), and the thumbstick pushes and pulls the set (CarryWheel);
+//   FT_PRESS_EATEN    that panel moves already (another laser holds it, a carry): nothing moves;
 //   FT_PRESS_APP      anything else: the press is the app's, as without the touch.
-// Off a move-all panel, or with the gate shut (paused, hidden, gamepad mode, a VR game), it does nothing.
+// MOVEALL and EATEN use the press up, and its release is ours too, wherever it lands (ft_touch_clicks).
+// Off a move-all panel, or with move-all's gate shut (paused, gamepad mode, a VR game), it does nothing.
 // Lifting Y mid-carry doesn't end it: the thumb leaves Y for the stick. Only the trigger's release does.
 enum ft_touch_press_is { FT_PRESS_APP, FT_PRESS_MOVEALL, FT_PRESS_EATEN };
 
@@ -159,36 +158,44 @@ struct ft_touch_trigger {
     bool moving;      // that panel moves already: there's nothing to hold
 };
 
-// Where a hand's laser may start move-all now: its move-all panel, the gate open.
+// Move-all's own gate: nothing paused, no gamepad mode, no VR game. Not `shown`, which is the desktop's
+// mode: in Toggle mode with the desktop hidden, the dashboard's tiles show with the dashboard, and move-all
+// works from them. Whether the aimed panel shows is the caller's (its panel is -1 if not); Steam's PIN lock
+// empties the touch set.
+static inline bool ft_touch_moveall_open(const struct ft_touch_view *v) { return !v->paused && !v->gamepad && !v->game; }
+
+// Where a hand's laser may start move-all now: its move-all panel, move-all's gate open.
 static inline bool ft_touch_moveall_on(const struct ft_touch_view *gate, int panel) {
-    return panel >= 0 && ft_touch_open(gate);
+    return panel >= 0 && ft_touch_moveall_open(gate);
 }
 
-// The devices whose trigger press was used up and started nothing: their release is used up too (one
-// bit per OpenVR device index). A press that started the carry leaves none: the catcher has its release,
-// and a mark left here would swallow that hand's next release, ending no drag.
-struct ft_touch_clicks { uint64_t eaten; };
+// The triggers whose release is ours (one bit per OpenVR device index): a press move-all used up, so its
+// release never reaches an app either, wherever it lands (on content, a bar, the catcher) and however the
+// carry ended meanwhile (a reset or a pause lets go of it while the trigger's still held, and the catcher
+// stops taking its release then). The overlay dispatcher (vrbarhold.cpp's PollOverlay) sees every laser
+// event on our overlays: each trigger press first ends that device's old claim (ft_touch_trigger_down),
+// whatever it lands on, so a release that went where we don't see can't make us swallow a later one; each
+// trigger release ours is used up there (ft_touch_release), the catcher's carry release too.
+struct ft_touch_clicks { uint64_t ours; };
 
 static inline uint64_t ft_touch_device_bit(unsigned dev) { return dev < 64 ? 1ull << dev : 0; }
 
-// A press used up that started nothing (FT_PRESS_EATEN, or a move-all that didn't start).
-static inline void ft_touch_eat(struct ft_touch_clicks *c, unsigned dev) { c->eaten |= ft_touch_device_bit(dev); }
+// A trigger press by `dev`, on any of our overlays, before anything else has it.
+static inline void ft_touch_trigger_down(struct ft_touch_clicks *c, unsigned dev) { c->ours &= ~ft_touch_device_bit(dev); }
 
 static inline enum ft_touch_press_is ft_touch_press(struct ft_touch_clicks *c, unsigned touched, const struct ft_touch_view *gate,
                                                     const struct ft_touch_trigger *p) {
-    if (!p->trigger) return FT_PRESS_APP;
-    c->eaten &= ~ft_touch_device_bit(p->dev);   // (a mark whose release never came here)
-    if (!p->controller || !(touched & FT_TOUCH_Y) || !ft_touch_moveall_on(gate, p->panel)) return FT_PRESS_APP;
-    if (!p->moving) return FT_PRESS_MOVEALL;
-    ft_touch_eat(c, p->dev);
-    return FT_PRESS_EATEN;
+    if (!p->trigger || !p->controller || !(touched & FT_TOUCH_Y) || !ft_touch_moveall_on(gate, p->panel)) return FT_PRESS_APP;
+    c->ours |= ft_touch_device_bit(p->dev);
+    return p->moving ? FT_PRESS_EATEN : FT_PRESS_MOVEALL;
 }
 
-// A laser's release on one of our panels: true if its press was used up and started nothing, so it is too.
+// A laser's release by `dev`, on any of our overlays: true if it's the release of a trigger press move-all
+// used up, which is used up too. Its claim ends either way.
 static inline bool ft_touch_release(struct ft_touch_clicks *c, unsigned dev, bool trigger) {
     const uint64_t bit = ft_touch_device_bit(dev);
-    if (!trigger || !(c->eaten & bit)) return false;
-    c->eaten &= ~bit;
+    if (!trigger || !(c->ours & bit)) return false;
+    c->ours &= ~bit;
     return true;
 }
 
@@ -200,7 +207,7 @@ static inline uint32_t ft_touch_colour(unsigned button) {
 }
 
 // The tinted beams, one per hand (FT_HAND_RIGHT, FT_HAND_LEFT). Y's fuchsia shows on a laser exactly
-// where its trigger would move everything (on a move-all panel, the gate open), the left's too; the
+// where its trigger would move everything (on a move-all panel, move-all's gate open), the left's too; the
 // modifiers' colours only on the right laser's touch panel (the decision's). Where both are, they're one
 // panel, and the beam has the modifiers' colours, then Y's.
 enum { FT_HAND_RIGHT, FT_HAND_LEFT, FT_HANDS };

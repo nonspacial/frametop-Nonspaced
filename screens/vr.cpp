@@ -6642,19 +6642,18 @@ vr::TrackedDeviceIndex_t ftvr::HandAimDevice(int hand) {
     return hand >= 0 && hand < FT_HANDS ? g_handAim[hand].device : kNone;
 }
 
-// A laser's button on panel `index` (its content or a popup), before anything else has it but a
+// A laser's press on panel `index` (its content or a popup), before anything else has it but a
 // carry_toggle carry's click: with Y touched, either hand's trigger on a move-all panel starts Move All
 // Windows there, held by that controller (ft_touch_press), and the app gets neither the press nor its
-// release. The carry's release is the bar's catcher's (BarClaims), its wheel pushes and pulls the set
-// (CarryWheel). True if this event was used up.
+// release (TouchTriggerUp, wherever it lands). The carry's release is the bar's catcher's (BarClaims), its
+// wheel pushes and pulls the set (CarryWheel). True if this event was used up.
 bool ftvr::TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *),
                         void *data) {
-    if (ev.eventType != vr::VREvent_MouseButtonDown && ev.eventType != vr::VREvent_MouseButtonUp) return false;
+    if (ev.eventType != vr::VREvent_MouseButtonDown) return false;   // (its release: TouchTriggerUp's)
     const vr::TrackedDeviceIndex_t dev = ev.trackedDeviceIndex;
     const bool trigger = ev.data.mouse.button == vr::VRMouseButton_Left;
-    if (ev.eventType == vr::VREvent_MouseButtonUp) return ft_touch_release(&g_touchClicks, dev, trigger);
     const ft_touch_trigger press = {.dev = dev,
-                                    .panel = MoveAllPanel(s, index) ? index : -1,
+                                    .panel = s.visible && MoveAllPanel(s, index) ? index : -1,
                                     .controller = IsHandController(dev),
                                     .trigger = trigger,
                                     .moving = s.drag != Drag::None};
@@ -6669,13 +6668,24 @@ bool ftvr::TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*ha
             // the catcher's, so KWin would keep the button; as the menu's row does)
             ReleaseAwayBy(dev, ev.data.mouse.button, handle, data);
             LayoutGrabStart(s, index, dev);
-            if (!s.layoutHeld) {
-                std::printf("screen %d: move-all (Y) didn't start; the click is used up\n", index + 1);
-                ft_touch_eat(&g_touchClicks, dev);
-            }
+            if (!s.layoutHeld) std::printf("screen %d: move-all (Y) didn't start; the click is used up\n", index + 1);
             return true;
     }
     return false;
+}
+
+// Every laser event on our overlays, first (PollOverlay): a trigger's press, wherever it lands, ends its
+// device's claim on a release (a press move-all used up, whose release went where we don't see), and a
+// trigger's release, wherever it lands, is used up if move-all used up its press, however the carry ended
+// meanwhile (a reset or a pause lets go of it with the trigger still held: the catcher no longer takes
+// the release then). True if this event is used up.
+void ftvr::TouchTriggerDown(const vr::VREvent_t &ev) {
+    if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left)
+        ft_touch_trigger_down(&g_touchClicks, ev.trackedDeviceIndex);
+}
+bool ftvr::TouchTriggerUp(const vr::VREvent_t &ev) {
+    return ev.eventType == vr::VREvent_MouseButtonUp &&
+           ft_touch_release(&g_touchClicks, ev.trackedDeviceIndex, ev.data.mouse.button == vr::VRMouseButton_Left);
 }
 }
 

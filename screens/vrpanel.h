@@ -311,6 +311,10 @@ int ScreenIndex(const Screen &s);   // its g_screens key (-1: not there)
 // move-all's (Move All Windows from there) and the app gets neither it nor its release. True if used up
 // (touchmods.h, #29).
 bool TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *), void *data);
+// Every laser event on our overlays, first (PollOverlay): a trigger's press ends its device's claim on a
+// release; a trigger's release whose press move-all used up is used up too, wherever it lands (true).
+void TouchTriggerDown(const vr::VREvent_t &ev);
+bool TouchTriggerUp(const vr::VREvent_t &ev);
 // Each of panel `index`'s laser events (its content or a popup, any kind of panel): which panel each hand's
 // laser is on, for move-all (ft_vr_moveall_aim) and its beam.
 void MoveAllAim(int index, const vr::VREvent_t &ev);

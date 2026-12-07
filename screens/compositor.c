@@ -1423,7 +1423,7 @@ static void touch_step(struct server *s) {
     const unsigned set = ft_touch_set(&s->touch);
     ft_vr_moveall_touch(set, &v);   // (either laser's trigger on a panel with Y touched: move-all, vr.cpp)
     const struct ft_touch_decision d = ft_touch_now(&s->touch, &v);
-    const bool armed = (set & FT_TOUCH_Y) && ft_touch_open(&v);
+    const bool armed = (set & FT_TOUCH_Y) && ft_touch_moveall_open(&v);
     if (armed != s->touch_armed)
         wlr_log(WLR_INFO, "touch: move-all %s", (s->touch_armed = armed) ? "armed (Y touched)" : "disarmed");
     // the tinted beams: the modifiers' over the right laser, Y's over either laser on a move-all panel (vrbeam.cpp)
