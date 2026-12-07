@@ -4,8 +4,12 @@
 // again; and the order a swap or a resize's slide goes by.
 #include "../centrepanel.h"
 
+#include <array>
 #include <cstdio>
+#include <map>
 #include <set>
+#include <utility>
+#include <vector>
 
 static int failed = 0;
 static void check(const char *what, bool ok) {
@@ -16,7 +20,27 @@ static void check(const char *what, bool ok) {
 using centrepanel::kKeep;
 using centrepanel::Table;
 
+// A hidden centre panel's stand-in (#23): the panel joined to it nearest its centre point, as the KDE layout
+// makes that one primary while it's hidden; through hidden panels too; none joined, none.
+static void standIn() {
+    using P = std::array<double, 3>;
+    const double at[3] = {0, 1.6, -2};   // the hidden centre panel C's centre point (0)
+    // L (1) left of C, 1.3 m off; A (2) right of it, 1.4 m off; D (3) right of A; E (4) right at C's centre
+    // point, not joined
+    const std::vector<std::pair<int, int>> links = {{1, 0}, {2, 0}, {3, 2}};
+    std::map<int, P> room = {{1, {-1.3, 1.6, -2}}, {2, {1.4, 1.6, -2}}, {3, {2.6, 1.6, -2}}, {4, {0, 1.6, -2.05}}};
+    check("the centre panel hidden: the joined panel nearest its centre point stands in", centrepanel::StandIn(0, links, room, at) == 1);
+    check("...not a nearer one that isn't joined", centrepanel::StandIn(0, {{3, 2}}, room, at) == -1);
+    room.erase(1);
+    check("...L hidden too: A", centrepanel::StandIn(0, links, room, at) == 2);
+    room.erase(2);
+    check("...A hidden as well: D, joined through it", centrepanel::StandIn(0, links, room, at) == 3);
+    std::map<int, P> tie = {{5, {1, 1.6, -2}}, {6, {-1, 1.6, -2}}};
+    check("as near: the lower id", centrepanel::StandIn(0, {{6, 0}, {0, 5}}, tie, at) == 5);
+}
+
 int main() {
+    standIn();
     // ft-screens' indices: Screen 1 is 0, a desktop screen 1; PC A's display panels 100 (DP-2), 101
     // (HDMI-A-1, the primary) and 102 (a virtual monitor); PC B's 110 and 111 (its primary).
     Table t;

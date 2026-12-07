@@ -6533,6 +6533,7 @@ struct Parked {
     Mat dashRel;
     recentre::Stood from;        // Screen's
     double curveSet;             // its curve radius set by hand (Screen's: the curve above is at it)
+    edgesnap::Join join;         // its edge snap's join (a PC monitor's panel hidden: its stream stops, #23)
 };
 std::map<int, Parked> g_parked;
 
@@ -6573,6 +6574,7 @@ bool ft_vr_remote_create(int index, const char *label, double metres, bool *rest
         }
         if (k.dashWait) s.dashWait = true, s.dashHasRel = k.dashHasRel, s.dashRel = k.dashRel;
         s.alone = k.alone;
+        s.join = k.join;   // (the joins to it stayed with the panels they're on)
         g_parked.erase(pk);
         UpdateVisibility();
         *restored = true;
@@ -6629,7 +6631,7 @@ void ft_vr_screen_destroy(int index) {
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
-                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet};
+                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet, s.join};
     TileGone(index);
     ForgetAppScale(index);
     g_chromePool.Release(index);

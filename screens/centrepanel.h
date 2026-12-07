@@ -12,6 +12,8 @@
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
 #pragma once
 
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <string>
@@ -122,6 +124,31 @@ private:
     std::map<int, std::string> pc_;        // a PC's display panel -> its PC
     std::map<std::string, int> centre_;    // a PC -> its centre panel (-1: Screen 1)
 };
+
+// The panel standing in for centre panel `c` while it's hidden on its own (#23, as decided on #5 point 9: the
+// joined panel nearest the centre point becomes the centre, as the KDE layout makes it primary, until the
+// centre panel is shown again): of the panels in `room` (id -> its centre), the one joined to c through
+// `links` (each join's two panels, either way round; through hidden panels too) nearest c's centre point
+// `at`, then the lower id. -1: none joined in the room.
+inline int StandIn(int c, const std::vector<std::pair<int, int>> &links, const std::map<int, std::array<double, 3>> &room, const double at[3]) {
+    std::vector<int> reached = {c};
+    for (size_t k = 0; k < reached.size(); ++k)
+        for (const auto &[a, b] : links) {
+            const int other = a == reached[k] ? b : b == reached[k] ? a : -1;
+            bool seen = other < 0;
+            for (int r : reached) seen = seen || r == other;
+            if (!seen) reached.push_back(other);
+        }
+    int best = -1;
+    double bestD = 0;
+    for (int id : reached) {
+        const auto p = room.find(id);
+        if (id == c || p == room.end()) continue;
+        const double d = std::hypot(p->second[0] - at[0], p->second[1] - at[1], p->second[2] - at[2]);
+        if (best < 0 || d < bestD - 1e-9 || (d <= bestD + 1e-9 && id < best)) best = id, bestD = d;
+    }
+    return best;
+}
 
 // ft-screens' `centre HOST C M...` (vrcmd.h checked M are screen numbers from 1): C (0: none, kKeep: keep)
 // and M as indices, in *centre (-1: Screen 1, kKeep) and *members. False: the centre panel isn't one of its

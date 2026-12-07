@@ -45,7 +45,7 @@ void SlideHidden(int index, bool shown) {
     bool desktop = x.Desktop();
     double eye[3], centreAt[3];
     if (HeadPoint(eye)) {
-        const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt);
+        const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt, false);   // (a hidden centre panel itself)
         const auto r = joinslide::HideSlide(FreePanels(-1), HiddenPanels(), JoinsNow(), index, shown, centres, centreAt, eye);
         std::vector<int> changed;
         for (int i : r.changed) {

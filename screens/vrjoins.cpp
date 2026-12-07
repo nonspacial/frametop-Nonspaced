@@ -6,8 +6,10 @@
 #include "vrpanel.h"
 #include "joinslide.h"
 
+#include <array>
 #include <cstdio>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace ftvr {
@@ -40,14 +42,36 @@ std::vector<edgesnap::Panel<Mat>> FreePanels(int index) {
 // (ft-layout's `centre`, from the PC's GET /api/frametop/monitors); any other's (or a PC's with no primary
 // monitor's panel here), Screen 1, as the Frame desktop's KDE layout has it (ft_layout's screen_1). Then the
 // other layouts' centre panels, for a group joined across two (centrepanel::Table::For).
-centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3]) {
+//   A centre panel hidden on its own (#23) is stood in for, with standIn, by the shown panel joined to it
+// nearest its centre point (centrepanel::StandIn), as the KDE layout makes that one primary while it's
+// hidden: a tilt's centre row, a swap's or a resize's root. Its centre point in out stays the hidden one's.
+// A hide or a show's slide (vrhideslide.cpp) goes by the hidden one itself, its centre point fixed.
+centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3], bool standIn) {
     for (int k = 0; k < 3; ++k) out[k] = eye[k];
-    const centrepanel::Centres o = g_centres.For(index, [](int id) { return g_screens.count(id) > 0; });
+    centrepanel::Centres o = g_centres.For(index, [](int id) { return g_screens.count(id) > 0; });
     const auto c = g_screens.find(o.own);
     Mat cp;
     if (c != g_screens.end() && ScreenPose(c->second, &cp))
         for (int k = 0; k < 3; ++k) out[k] = cp.m[k][3];
-    return o;
+    if (!standIn) return o;
+    std::vector<std::pair<int, int>> links;
+    for (const auto &[owner, j] : JoinsNow()) links.push_back({owner, j.to});
+    std::map<int, std::array<double, 3>> room;
+    for (const auto &p : SnapOthers(-1)) room[p.id] = {p.pose.m[0][3], p.pose.m[1][3], p.pose.m[2][3]};
+    const auto stood = [&](int id) {
+        const auto s = g_screens.find(id);
+        Mat p;
+        if (s == g_screens.end() || !s->second.alone || !ScreenPose(s->second, &p)) return id;
+        const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
+        const int by = centrepanel::StandIn(id, links, room, at);
+        return by >= 0 ? by : id;
+    };
+    centrepanel::Centres out2(stood(o.own));
+    for (int id : o.others) {
+        const int by = stood(id);
+        if (by != out2.own && !joinslide::Has(out2.others, by)) out2.others.push_back(by);
+    }
+    return out2;
 }
 
 void TellCentre(const std::string &host, int centre, const std::vector<int> &members) {
