@@ -186,6 +186,19 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual(spot, ("above", "pc-s90d", "centre"))
         self.assertIsNone(ft_pclayout.kde_spot(host, answer(), panels_for(host), "pc-dp2"), "in the centre row")
 
+    def test_a_join_in_vr_is_the_snap_point_in_kde(self):
+        """The virtual monitor above, snapped in VR at the S90D's left edge (edge snapping, #20):
+        KDE puts it there too, and the glow says so; a proposed snap elsewhere moves the glow."""
+        host = pc()
+        host["displays"][3]["join"] = {"to": "pc-s90d", "rel": "above", "point": "left"}
+        b = ft_pclayout.body_for(host, answer(), panels_for(host))
+        self.assertEqual(b["virtual"]["frametop-pc-4"]["x"], b["monitors"]["HDMI-A-1"]["x"], "flush with its left edge")
+        # dragged: the snap the hand has now, not the one it was kept with (#20's kde-spot)
+        self.assertEqual(ft_pclayout.kde_spot(host, answer(), panels_for(host), "pc-v2", ("pc-s90d", "above", "right")),
+                         ("above", "pc-s90d", "right"))
+        self.assertEqual(ft_pclayout.kde_spot(host, answer(), panels_for(host), "pc-v2"), ("above", "pc-s90d", "centre"),
+                         "snapped to nothing: the nearest")
+
 
 class WhenItIsSent(unittest.TestCase):
     """ft-layout's senders, with ft-screens and the PC as stand-ins."""
@@ -249,6 +262,20 @@ class WhenItIsSent(unittest.TestCase):
         self.m.start_remotes(self.screens, self.m.load_layout())
         self.assertEqual(self.events[:2], ["plans", "layout"])
         self.assertEqual(self.events[2:6], [f"start {n}" for n in (101, 102, 103, 104)], self.events)
+
+    def test_the_glow_is_asked_of_the_pc_for_a_dragged_pc_panel(self):
+        """ft-screens asks `remote pc-spot` as it asks kde-spot for a desktop screen, and gets the
+        answer in kde-spot's words: the S90D (102) under the virtual monitor (104) at its centre."""
+        asked = []
+        ask = self.screens.ask
+        self.screens.ask = lambda text, timeout=10.0: asked.append(text) or ask(text, timeout)
+        pose = get_reply("pc-v2").split()[1:13]
+        c, x, y, z = pose[0:3], pose[3:6], pose[6:9], pose[9:12]
+        rows = [x[0], y[0], z[0], c[0], x[1], y[1], z[1], c[1], x[2], y[2], z[2], c[2]]
+        self.m.remote_command(["pc-spot", "104", *rows, "gen", "7"])
+        self.assertEqual(asked[-1], "kdespot 104 102 above centre gen 7")
+        self.m.remote_command(["pc-spot", "104", *rows, "102", "above", "right", "gen", "8"])
+        self.assertEqual(asked[-1], "kdespot 104 102 above right gen 8")
 
     def test_a_pc_that_doesnt_answer_holds_up_nothing(self):
         ft_hostapi.request = lambda *a, **kw: (0, None)   # no token, or no answer

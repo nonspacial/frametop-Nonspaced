@@ -155,9 +155,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout remote disconnect ID...  stop their streams and panels until connected again
   ft-layout remote pc-layout         (ft-screens) a remote panel's move ended: each KDE PC's
                                      layout follows where its panels are (ft_pclayout)
-  ft-layout remote pc-spot N POSE(12)
+  ft-layout remote pc-spot N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]
                                      (ft-screens) remote panel N dropped at POSE: its PC's KDE
-                                     snap point, for the glow ("kdespot N TO above|below POINT")
+                                     snap point, for the glow, as kde-spot's for a desktop screen
   ft-layout remote away on|off       the headset went off, or back on (ft-screens runs it): the
                                      connected displays' streams stop and the PCs' monitors go
                                      back as they were, or the streams start again
@@ -1362,14 +1362,18 @@ def pc_panel(sock, anchor, d):
     return ft_pclayout.saved_panel(d, remote_size(d))
 
 
-def pc_spot(sock, layout, n, pose):
-    """The glow's data for remote panel n (a screen number) dropped at `pose` (a 3x4's rows):
-    where its PC's KDE layout puts it, told to ft-screens as #20's Frame screens' is
-    (`kdespot N TO above|below POINT`, or `kdespot N none`). The word it sent."""
+def pc_spot(sock, layout, n, pose, join=None, broken=(), gen=None, curve=None):
+    """The glow's data for remote panel n (a screen number) dropped at `pose` (a 3x4's rows), with
+    ft-screens' edge snap `join` (TO, REL, POINT; TO a screen number) and the panels whose joins to
+    it break there (`broken`), at radius `curve`: where its PC's KDE layout puts it, told to
+    ft-screens as a desktop screen's is (ft_joins.kde_spot: `kdespot N TO above|below POINT`, or
+    `kdespot N none`, and `gen G`, the question's). The word it sent."""
     import ft_hostmonitors
     import ft_pclayout
     word = f"kdespot {n} none"
-    found = next(((h, d) for m, h, d in remote_displays(layout) if m == n and not d.get("off")), None)
+    numbered = remote_displays(layout)
+    id_of = {m: d.get("id") for m, _, d in numbered}
+    found = next(((h, d) for m, h, d in numbered if m == n and not d.get("off")), None)
     if found:
         host, d = found
         status, answer = ft_hostmonitors.ask(host, timeout=3.0)
@@ -1379,15 +1383,23 @@ def pc_spot(sock, layout, n, pose):
             except RuntimeError:
                 anchor = None
             panels = {x["id"]: pc_panel(sock, anchor, x) for x in host.get("displays", []) if not x.get("off")}
-            if anchor is not None:
-                g = parse_get(sock.ask(f"get {n}"))
+            try:
+                g = parse_get(sock.ask(f"get {n}")) if anchor is not None else None
+            except (RuntimeError, ValueError, IndexError):
+                g = None
+            if g is not None:   # where it would drop, in place of where it is
                 g.update(center=(pose[3], pose[7], pose[11]), x=(pose[0], pose[4], pose[8]), y=(pose[1], pose[5], pose[9]),
                          z=(pose[2], pose[6], pose[10]))
+                if curve is not None:
+                    g["curve"] = curve
                 panels[d["id"]] = ft_pclayout.head_panel(g, anchor)
-            spot = ft_pclayout.kde_spot(host, answer, panels, d["id"])
+            to = (id_of.get(join[0]), join[1], join[2]) if join else None
+            spot = ft_pclayout.kde_spot(host, answer, panels, d["id"], to, {id_of.get(m) for m in broken})
             on = next((x.get("screen") for x in host.get("displays", []) if spot and x["id"] == spot[1]), None)
             if spot and on:
                 word = f"kdespot {n} {on} {spot[0]} {spot[2]}"
+    if gen is not None:
+        word += f" gen {gen}"
     try:
         sock.ask(word)
     except RuntimeError as e:
@@ -1698,14 +1710,12 @@ def remote_command(args):
         layout = load_layout()
         remote_displays(layout)   # (their screen numbers)
         return send_pc_layouts(layout.get("hosts", []))
-    if what == "pc-spot" and len(args) == 14:
-        # (ft-screens) where a dragged PC panel would snap in its PC's KDE layout: its glow
-        try:
-            n, pose = int(args[1]), [float(v) for v in args[2:14]]
-        except ValueError:
-            raise RuntimeError("remote pc-spot N POSE(12 numbers)")
-        layout = load_layout()
-        return pc_spot(screens_socket(), layout, n, pose)
+    if what == "pc-spot":
+        # (ft-screens) where a dragged PC panel would snap in its PC's KDE layout: its glow, asked
+        # as kde-spot asks for a desktop screen
+        import ft_joins
+        n, pose, join, broken, gen, curve = ft_joins.parse_spot(args[1:])
+        return pc_spot(screens_socket(), load_layout(), n, pose, join, broken, gen, curve)
     if what == "away":
         import ft_remoteaway   # (its own module: the streams wait while the headset is off)
         return ft_remoteaway.command(sys.modules[__name__], args[1:])

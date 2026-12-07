@@ -98,7 +98,8 @@ void Keep(const std::vector<int> &changed) {
 
 // The KDE layout's snap point under a dragged desktop screen, for its glow: the rule itself says it
 // (ft-layout kde-spot runs kde_layout with the screen where it would drop, its row included: Sol, #20),
-// answering `kdespot` (SetKdeSpot). One question at a time, asked again once the screen has moved a
+// answering `kdespot` (SetKdeSpot). A PC's display panel asks its PC's KDE layout the same way
+// (ft-layout remote pc-spot, ft_pclayout: the PC's primary monitor's panel its centre, #19). One question at a time, asked again once the screen has moved a
 // centimetre or its edge snap changed.
 namespace {
 struct KdeAsk {
@@ -124,6 +125,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     const SnapPanel drop = DropPanel(s, index, p, j, FittedCurveAt(s, p, head), eye);   // (where and how it drops)
     char num[24];
     std::vector<std::string> args = {"kde-spot", std::to_string(index + 1)};
+    if (!s.Desktop()) args = {"remote", "pc-spot", std::to_string(index + 1)};   // (a PC's display panel)
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 4; ++c) std::snprintf(num, sizeof num, "%.5f", drop.pose.m[r][c]), args.push_back(num);
     if (j.on()) args.insert(args.end(), {std::to_string(j.to + 1), edgesnap::Name(j.rel), edgesnap::Name(j.point)});
@@ -156,9 +158,9 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
             *p = snap.pose;
             s.snapNow = snap.join, s.snapRaw = raw;
         }
-        // the desktop screen under a desktop screen: where the KDE layout puts it, asked (its answer stays
-        // till the next)
-        if (s.Desktop()) AskKdeSpot(s, index, *p, s.snapNow);
+        // the desktop screen under a desktop screen (or a PC's display panel under one of its PC's): where
+        // the KDE layout puts it, asked (its answer stays till the next)
+        if (s.Desktop() || (s.remote && !IsWindowPanel(s))) AskKdeSpot(s, index, *p, s.snapNow);
         else s.kdeSpot = {};
     } else {
         s.kdeSpot = {};

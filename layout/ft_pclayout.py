@@ -22,8 +22,11 @@ the headset back on before the streams start), and when a remote panel's move en
 "arrange after a move", `ft-layout remote pc-layout`). Nothing here stops a stream: a PC that
 doesn't answer, isn't KDE or can't do it is logged and left as it is.
 
-The glow for a streamed PC panel's snap point (#20's, on the Frame's own screens) comes from the
-same result: kde_spot gives the snap point the PC's layout would take for a proposed drop.
+Panels joined in VR (edge snapping, #20: ft_joins) give the rule their snap points, as the
+Frame's own screens' do, so KDE's snap point between two joined panels is the one they're snapped
+at. The glow for a streamed PC panel's snap point comes from the same rule: kde_spot gives the
+snap point the PC's layout takes for a proposed drop (ft-screens asks `ft-layout remote pc-spot`
+for a PC display panel as it asks `kde-spot` for a desktop screen).
 """
 import concurrent.futures
 import math
@@ -149,15 +152,28 @@ def monitors(host, answer, panels):
     return out, centre, by_name
 
 
+def joins(host, by_name):
+    """The joins between the host's shown display panels (ft_joins: each entry's "join", "to" a
+    display's id), for kde_layout.arrange_joined: {name: (name, rel, point)}. by_name: {monitor
+    name: display id}, as monitors() gives it."""
+    name_of = {d: n for n, d in by_name.items()}
+    out = {}
+    for d in shown_panels(host):
+        j = d.get("join")
+        if isinstance(j, dict) and d["id"] in name_of and name_of.get(j.get("to")) and j.get("to") != d["id"]:
+            out[name_of[d["id"]]] = (name_of[j["to"]], j.get("rel"), j.get("point"))
+    return out
+
+
 def body_for(host, answer, panels):
     """The POST body for the host from its panels, or None: nothing shown to lay out. With the
     host's "monitors" switch off, only its virtual monitors: their places from its primary
     monitor's (the centre panel's) put onto where that monitor is on the PC, which keeps its real
     monitors at their desk places."""
-    ms, centre, _ = monitors(host, answer, panels)
+    ms, centre, by_name = monitors(host, answer, panels)
     if not any(m["panel"] and not m["hidden"] for m in ms):
         return None
-    got = kde_layout.arrange(ms, (0.0, 0.0, 0.0), centre)
+    got = kde_layout.arrange_joined(ms, (0.0, 0.0, 0.0), centre, joins(host, by_name))
     virtual = {m["name"] for m in ms if m.get("virtual")}
     pos = got["positions"]
     if not ft_hostmonitors.controls(host):
@@ -203,22 +219,21 @@ def send_all(hosts, panels, log, request=None):
         list(pool.map(lambda h: send(h, panels, log, request), hosts))
 
 
-def kde_spot(host, answer, panels, display_id):
+def kde_spot(host, answer, panels, display_id, join=None, broken=()):
     """Where the PC's KDE layout puts display panel `display_id` with its panel where `panels`
     has it (a proposed drop): (above|below, the display id of the panel it stands on or hangs
     from, left|centre|right), or None (in the centre row, or not one of the host's monitors').
-    The glow on a streamed PC panel (#20's snap-point glow) shows this; a row of several panels
-    over one monitor snaps as one, so a panel beside another in it takes that row's snap."""
+    The glow on a streamed PC panel (#20's snap-point glow) shows it; a row of several panels
+    over one monitor snaps as one (kde_layout.row_spot). `join`: the edge snap it has now (the
+    display id it's snapped to, rel, point), in place of the one it's kept with; `broken`: the
+    display ids whose joins to it won't hold where it would drop, left out as the drop leaves them."""
     ms, centre, by_name = monitors(host, answer, panels)
-    name = next((n for n, d in by_name.items() if d == display_id), None)
+    name_of = {d: n for n, d in by_name.items()}
+    name = name_of.get(display_id)
     if name is None or not any(m["panel"] for m in ms):
         return None
-    snaps = kde_layout.arrange(ms, (0.0, 0.0, 0.0), centre)["snaps"]
-    seen = set()
-    while name in snaps and name not in seen:
-        seen.add(name)
-        how, on, point = snaps[name]
-        if how in ("above", "below"):
-            return (how, by_name.get(on), point) if by_name.get(on) else None
-        name = on   # beside one in its row: that row's snap
-    return None
+    js = {n: j for n, j in joins(host, by_name).items() if n != name and not (by_name.get(n) in broken and j[0] == name)}
+    if join and name_of.get(join[0]):
+        js[name] = (name_of[join[0]], join[1], join[2])
+    spot = kde_layout.row_spot(kde_layout.arrange_joined(ms, (0.0, 0.0, 0.0), centre, js)["snaps"], name)
+    return (spot[0], by_name[spot[1]], spot[2]) if spot and by_name.get(spot[1]) else None
