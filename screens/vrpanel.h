@@ -306,7 +306,6 @@ extern bool g_ctrl, g_alt, g_meta, g_shift;   // held on a keyboard (ft_vr_key)
 bool CtrlOn(int index);
 bool AltOn(int index);
 bool ModsOn(int index);
-int ScreenIndex(const Screen &s);   // its g_screens key (-1: not there)
 // A laser's button on panel `index`: with Y touched, either hand's trigger on a move-all panel is
 // move-all's (Move All Windows from there) and the app gets neither it nor its release. True if used up
 // (touchmods.h, #29).
@@ -315,9 +314,10 @@ bool TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(
 // release; a trigger's release whose press move-all used up is used up too, wherever it lands (true).
 void TouchTriggerDown(const vr::VREvent_t &ev);
 bool TouchTriggerUp(const vr::VREvent_t &ev);
-// Each of panel `index`'s laser events (its content or a popup, any kind of panel): which panel each hand's
-// laser is on, for move-all (ft_vr_moveall_aim) and its beam.
-void MoveAllAim(int index, const vr::VREvent_t &ev);
+// Each of panel `index`'s laser events on `overlay` (its content's or a popup's, any kind of panel): which
+// panel each hand's laser is on, for the touch modifiers (the right's), move-all (ft_vr_moveall_aim) and
+// their beams. A leave lets go only of the overlay it's from (touchmods.h's ft_touch_aim).
+void MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev);
 vr::TrackedDeviceIndex_t HandAimDevice(int hand);   // ...that hand's controller, last seen there (kNone: none)
 int HandOf(uint32_t d);   // touchmods.h's FT_HAND_RIGHT or FT_HAND_LEFT for a hand's controller; -1 neither
 bool OffersMoveAll(const Screen &s, int i);   // its bar's menu offers Move All Windows (vrbarmenu.cpp's KindOf)
@@ -525,9 +525,9 @@ void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
 
 // The touch modifiers' tinted beams (#28, #29): each tick (ft_vr_draw_touch_beam), over each hand's laser
 // in the colours ft_vr_touch_beam gave this tick for the panel it's on: the right's touch panel
-// `rightPanel` (by `rightDev`), or a move-all panel (ft_vr_moveall_aim); hidden with none. Their overlays
-// go at shutdown.
-void UpdateTouchBeams(int rightPanel, vr::TrackedDeviceIndex_t rightDev);
+// (ft_vr_right_laser_panel), or a move-all panel (ft_vr_moveall_aim); hidden with none, and with none
+// wanted nothing is looked up. Their overlays go at shutdown.
+void UpdateTouchBeams();
 void TouchBeamLocked();   // Steam's PIN lock hid every overlay: the beams stay hidden through the unlock
 void DestroyTouchBeam();
 

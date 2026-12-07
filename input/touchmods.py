@@ -5,8 +5,8 @@ right hand's face buttons are touched. ft-screens decides what that holds and wh
 (screens/touchmods.h), so the button-to-modifier map is there alone.
 
 The touches come from the controller reader (game_pause.ControllerWatch, vrserver's web socket,
-which takes nothing from games or SteamVR): "vrtouch right a x", the right hand's face buttons
-touched now, on each change. The Frame's buttons chatter (a resting thumb gave bursts of touched
+which takes nothing from games or SteamVR): "vrtouch right a x down a", the right hand's face buttons
+touched now and those down now, on each change. The Frame's buttons chatter (a resting thumb gave bursts of touched
 and let go within 0.1 s, and one near A and X touched both: issue #10's log), so a touch counts
 once it has lasted DEBOUNCE; a let-go counts at once. The set goes to ft-screens as "touch a x" on
 each change, and every RESEND while it isn't empty: ft-screens takes a set it hasn't heard for 3 s
@@ -15,7 +15,9 @@ as empty, so a relay that dies holds nothing for long.
 Nothing is touched while Frametop is paused or a VR game runs (with pause_auto off it runs
 unpaused), so a thumb resting on a button never holds a modifier in a game. A face button pressed
 while touched is out of the set until it's let go, and goes out before its press does anything, so
-pressing A keeps doing what A's mapping does, without Shift."""
+pressing A keeps doing what A's mapping does, without Shift. One held down stays out, whatever its
+touch sensor says meanwhile: its chatter (touch off and on again with the button still down) mustn't
+count it again (council round 1: an offline replay sent "touch a" 80 ms in, A's click down)."""
 
 DEBOUNCE = 0.08  # a touch counts once it has lasted this long (s)
 RESEND = 1.0  # a set that isn't empty goes to ft-screens again this often (s)
@@ -31,6 +33,7 @@ class TouchSet:
         self.since = {}  # button -> when its touch began (touched now)
         self.on = set()  # buttons touched for DEBOUNCE or longer
         self.pressed = set()  # pressed while touched: out until let go
+        self.down = set()  # down now, as the reader says: out, and stays out until up and let go
         self.blocked = False  # paused, or a VR game runs
         self.sent, self.sent_at = frozenset(), None  # the set ft-screens was told last, and when
         self.due_set = None  # the set due() gave, until delivered() says it went
@@ -42,14 +45,22 @@ class TouchSet:
             if b not in buttons:
                 self.since.pop(b, None)
                 self.on.discard(b)
-                self.pressed.discard(b)
+                if b not in self.down:  # (still down: its touch chattering, still out)
+                    self.pressed.discard(b)
             elif b not in self.since:
                 self.since[b] = now
 
     def press(self, button):
-        """A face button was pressed: if touched, it's out until let go."""
+        """A face button was pressed (a mapped one's "vrbtn"): if touched, it's out until let go."""
         if button in self.since:
             self.pressed.add(button)
+
+    def held(self, buttons):
+        """The face buttons down now (the reader's clicks): each is out, and stays out until it's up and
+        its touch let go, whatever its touch does while it's down."""
+        self.down = set(buttons) & set(FACE)
+        self.pressed |= self.down
+        self.pressed -= {b for b in self.pressed if b not in self.down and b not in self.since}
 
     def block(self, on):
         self.blocked = bool(on)

@@ -134,10 +134,11 @@ int ft_vr_mouse_panel(void);
 // The panel the right controller's laser is on (its content or a popup, showing, nothing paused),
 // for the touch modifiers (compositor.c's touch_view); -1 none.
 int ft_vr_right_laser_panel(void);
-// A touch modifier went down or up (KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT) on `target` (touchmods.h):
-// a laser action on that target's panels counts it as held (Alt+click carries a window, a carry's Ctrl
-// and Alt modes), beside a keyboard's (ft_vr_key). A gamescope app's keys never get it.
-void ft_vr_touch_key(uint32_t code, int value, int target);
+// compositor.c's: the touch holds `code` (KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT) on `target`
+// (touchmods.h's ft_touch_holding): a laser action on that target's panels counts it as held (Alt+click
+// carries a window, a carry's Ctrl and Alt modes), beside a keyboard's (ft_vr_key). A gamescope app's
+// panel is never its target.
+bool ft_screens_touch_holds(int target, uint32_t code);
 // The touch modifiers' tinted beam over hand `hand`'s laser (touchmods.h's FT_HAND_RIGHT, FT_HAND_LEFT;
 // vrbeam.cpp): its colours now (0xRRGGBB, in order from the controller; n 0: none), touchmods.h's
 // ft_touch_beam_of for the touch set and that laser on `panel`, from compositor.c's touch_step. Drawn by

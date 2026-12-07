@@ -8,7 +8,7 @@
 #include "../waiting-keys.h"
 
 static struct ft_touch_view on(int target) {
-    struct ft_touch_view v = {.panel = -1, .shown = true};
+    struct ft_touch_view v = {.panel = -1};
     if (target == FT_TOUCH_DESKTOP) v.panel = 2;
     else if (target >= 0) v.panel = target, v.remote = true;
     return v;
@@ -48,8 +48,9 @@ static bool white_or_cyan(uint32_t rgb) {
 #define F24 KEY_F24
 
 int main(void) {
-    // The target: the right laser's panel, if it's ours, shows, and nothing's paused or a gamepad.
-    struct ft_touch_view v = {.panel = 3, .shown = true};
+    // The target: the right laser's panel, if it's ours and shows, with no PIN lock, nothing paused, no
+    // gamepad mode and no VR game.
+    struct ft_touch_view v = {.panel = 3};
     assert(ft_touch_target(&v) == FT_TOUCH_DESKTOP);
     v.remote = true, v.panel = 101;
     assert(ft_touch_target(&v) == 101);
@@ -58,9 +59,9 @@ int main(void) {
     v.panel = 0;
     v.paused = true;
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);
-    v.paused = false, v.shown = false;
-    assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // hidden, or Steam's PIN lock
-    v.shown = true, v.gamepad = true;
+    v.paused = false, v.locked = true;
+    assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // Steam's PIN lock
+    v.locked = false, v.gamepad = true;
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // the thumbs rest on the face buttons to play
     v.gamepad = false, v.game = true;
     assert(ft_touch_target(&v) == FT_TOUCH_NONE);  // a VR game runs, unpaused (pause_auto off): ours too, not only the relay's
@@ -120,11 +121,11 @@ int main(void) {
         struct ft_touch_view g = on(101);
         assert(ft_touch_decide(FT_TOUCH_B, &g).beams == 1);
         const struct ft_touch_view shut[] = {
-            {.panel = -1, .shown = true},                    // off our panels (Steam's, a bar, nothing)
-            {.panel = 2, .shown = false},                    // hidden, or the PIN lock
-            {.panel = 2, .shown = true, .paused = true},     // paused for a VR game
-            {.panel = 2, .shown = true, .gamepad = true},    // gamepad mode
-            {.panel = 2, .shown = true, .game = true},       // a VR game runs
+            {.panel = -1},                   // off our panels that show (Steam's, a bar, nothing, a hidden one)
+            {.panel = 2, .locked = true},    // Steam's PIN lock
+            {.panel = 2, .paused = true},    // paused for a VR game
+            {.panel = 2, .gamepad = true},   // gamepad mode
+            {.panel = 2, .game = true},      // a VR game runs
         };
         for (unsigned i = 0; i < sizeof shut / sizeof *shut; ++i)
             assert(ft_touch_decide(FT_TOUCH_A | FT_TOUCH_B | FT_TOUCH_X, &shut[i]).beams == 0);
@@ -259,6 +260,74 @@ int main(void) {
     ft_touch_heard(&t, 0);
     s = ft_touch_update(&t, &v, false);
     assert(s.n == 1 && s.key[0].routed);  // a new press is routed again
+    // Council round 1, item 7: X touched and lifted during a 3D mouse's carry: the carry took Alt as its
+    // mode, so no Alt went down in the app, and no F24 guard goes there either, only Alt's (unrouted) release
+    ft_touch_heard(&t, FT_TOUCH_X);
+    s = ft_touch_update(&t, &v, false);
+    assert(keys(s, 1, (int[]){AL, 1, D}));
+    ft_touch_routed(&t, AL, false);
+    assert(ft_touch_holding(&t, D, AL) && !ft_touch_holding(&t, 101, AL));   // (the carry still reads it: CtrlOn, AltOn)
+    ft_touch_heard(&t, 0);
+    s = ft_touch_update(&t, &v, false);
+    assert(keys(s, 1, (int[]){AL, 0, D}) && !s.key[0].routed);
+    assert(!ft_touch_holding(&t, D, AL) && ft_touch_idle(&t));
+
+    // What vr.cpp reads of the touch's holds (ft_screens_touch_holds), and when there's nothing to step.
+    ft_touch_heard(&t, FT_TOUCH_A | FT_TOUCH_B);
+    assert(!ft_touch_idle(&t));   // (touched: not idle before its keys go down either)
+    ft_touch_update(&t, &v, false);
+    assert(ft_touch_holding(&t, D, SH) && ft_touch_holding(&t, D, CT) && !ft_touch_holding(&t, D, AL));
+    assert(!ft_touch_holding(&t, FT_TOUCH_NONE, SH));
+    ft_touch_heard(&t, 0);
+    assert(!ft_touch_idle(&t));   // (let go, its keys still down: one more step)
+    ft_touch_update(&t, &v, false);
+    assert(ft_touch_idle(&t));
+    ft_touch_heard(&t, FT_TOUCH_A);
+    ft_touch_letgo(&t);
+    assert(ft_touch_idle(&t));    // (touched through a "keys release": spent, nothing in force)
+    ft_touch_heard(&t, 0);
+
+    // Council round 1, item 4: a remote display's stream drops, restarts, or a new display takes its
+    // index. (a) what the keys held there is forgotten: a new display's keyboard Shift goes down; (b) the
+    // touch forgets its Shift there, and its next step presses it again on the new connection.
+    {
+        struct ft_holds g = {0};
+        struct ft_touch u;
+        ft_touch_init(&u);
+        const struct ft_touch_view r = on(101);
+        assert(ft_touch_route_key(&u, &g, 101, SH, 1));   // a keyboard's Shift down on 101, its release lost with the stream
+        ft_touch_target_reset(&u, &g, 101);
+        assert(ft_touch_route_key(&u, &g, 101, SH, 1));   // (without the reset: swallowed, "already down")
+        assert(ft_touch_route_key(&u, &g, 101, SH, 0));
+        ft_touch_heard(&u, FT_TOUCH_A);
+        assert(keys(ft_touch_update(&u, &r, false), 1, (int[]){SH, 1, 101}));
+        ft_holds_press(&g, 101, SH, FT_BY_TOUCH);
+        ft_touch_target_reset(&u, &g, 102);   // (another display's: nothing here)
+        assert(ft_touch_update(&u, &r, false).n == 0 && ft_holds_by(&g, 101, SH, FT_BY_TOUCH));
+        ft_touch_target_reset(&u, &g, 101);   // the new ft-stream there is live
+        assert(g.n == 0 && u.n == 0 && u.on == FT_TOUCH_NONE);
+        assert(keys(ft_touch_update(&u, &r, false), 1, (int[]){SH, 1, 101}));   // (without it: nothing, "already down")
+    }
+
+    // Council round 1, item 9: the laser from a popup back onto its window, both events in one poll: the
+    // window's enter (polled first), then the popup's leave, which lets go only of the popup
+    {
+        struct ft_touch_aim a;
+        ft_touch_aim_init(&a);
+        assert(a.panel == -1);
+        ft_touch_aim_on(&a, 3, 0x30);        // the window
+        ft_touch_aim_leave(&a, 0x30);
+        ft_touch_aim_on(&a, 3, 0x31);        // its popup
+        ft_touch_aim_on(&a, 3, 0x30);        // back on the window...
+        ft_touch_aim_leave(&a, 0x31);        // ...then the popup's leave
+        assert(a.panel == 3 && a.overlay == 0x30);   // (by the panel's index alone: -1, and Shift came up)
+        ft_touch_aim_leave(&a, 0x30);
+        assert(a.panel == -1);
+        ft_touch_aim_on(&a, 3, 0x30);        // onto another panel, its leave after the other's enter
+        ft_touch_aim_on(&a, 4, 0x40);
+        ft_touch_aim_leave(&a, 0x30);
+        assert(a.panel == 4);
+    }
 
     // The relay's own F24 (a bound Meta tap's guard) has no place where a touch modifier is down: it
     // already keeps the tap from being one, and a terminal would type Shift+F24 (bug: DEE-326 again).
@@ -327,15 +396,15 @@ int main(void) {
     // ...and one sent elsewhere isn't (typing on another target)
     assert(ft_touch_route_key(&t, &h, D, SH, 1) && ft_touch_route_key(&t, &h, D, SH, 0) && h.n == 0);
 
-    // Leaving typing on a remote display that a touch holds keys on: ft-stream's Moonlight streams keep
-    // them through "blur keep"; a KWin window (KWin Window Stream) and a Together panel know plain "blur"
-    // alone, so they get no blur, only the releases of the keys the relay's keys alone hold there; a Mac
-    // (ft-appless) gets plain "blur" (a bare Option tap opens nothing there). Holding nothing: "blur".
+    // Leaving typing on a remote display that a touch holds keys on: "blur keep", which lets go of the
+    // rest and does what else a blur does there (a Moonlight stream's clipboard and pad, a KWin window's
+    // held mouse buttons: council round 1, item 12); a Mac (ft-appless) gets plain "blur" (a bare Option
+    // tap opens nothing there). Holding nothing: "blur".
     assert(ft_touch_blur("display:X", 2) == FT_BLUR_KEEP && ft_touch_blur("window:0x1", 1) == FT_BLUR_KEEP);
-    assert(ft_touch_blur("kwin:{1}", 1) == FT_BLUR_KEYS && ft_touch_blur("peer:x", 2) == FT_BLUR_KEYS);
+    assert(ft_touch_blur("kwin:{1}", 1) == FT_BLUR_KEEP && ft_touch_blur("peer:x", 2) == FT_BLUR_KEEP);
     assert(ft_touch_blur("apple:mac", 2) == FT_BLUR_PLAIN);
     assert(ft_touch_blur("display:X", 0) == FT_BLUR_PLAIN && ft_touch_blur("kwin:{1}", 0) == FT_BLUR_PLAIN);
-    // ...and the keys the relay's keys alone hold there, every key on a remote screen (a letter too)
+    // ...and who holds what there, every key on a remote screen (a letter too)
     {
         struct ft_holds g = {0};
         struct ft_touch u;
@@ -344,8 +413,8 @@ int main(void) {
         assert(ft_touch_route_key(&u, &g, 101, SH, 1));
         ft_holds_press(&g, 101, SH, FT_BY_TOUCH);
         ft_holds_press(&g, 101, AL, FT_BY_TOUCH);
-        uint32_t only[FT_HOLDS_MAX];
-        assert(ft_holds_only(&g, 101, FT_BY_KEYS, only) == 1 && only[0] == KEY_A);   // (Shift: the touch's too)
+        uint32_t keep[FT_HOLDS_MAX];
+        assert(ft_holds_codes(&g, 101, FT_BY_TOUCH, keep) == 2 && ft_holds_by(&g, 101, KEY_A, FT_BY_KEYS));   // (Shift: both)
         assert(!ft_holds_other_mods(&g, 102, FT_BY_TOUCH) && ft_holds_other_mods(&g, 101, FT_BY_TOUCH));
         ft_holds_release(&g, 101, SH, FT_BY_KEYS);
         assert(!ft_holds_other_mods(&g, 101, FT_BY_TOUCH));   // (a letter held there is no modifier)
@@ -375,7 +444,7 @@ int main(void) {
         // anywhere first ends that device's claim (ELSEWHERE alone: a bar, a resize corner, the menu, the
         // catcher), then on content move-all decides (DOWN); a trigger release anywhere is used up if it's
         // ours (UP true), whether or not the catcher took it as the carry's.
-#define DOWN(set, g, dev, panel, moving) (ft_touch_trigger_down(&c, dev), PRESS(set, g, dev, panel, moving))
+#define DOWN(set, g, dev, panel, moving) (ft_touch_trigger_down(&c, dev), PRESS(set, g, dev, panel, moving, (panel) >= 0))   // (a move-all panel is our content)
 #define ELSEWHERE(dev) ft_touch_trigger_down(&c, dev)
 #define UP(dev) ft_touch_release(&c, dev, true)
         // the trigger of either hand on a panel, Y touched: move-all, and press and release are used up
@@ -388,28 +457,36 @@ int main(void) {
         assert(DOWN(FT_TOUCH_Y, &off, LEFT, 5, false) == FT_PRESS_MOVEALL && UP(LEFT));
         assert(DOWN(FT_TOUCH_Y, &gate, LEFT, -1, false) == FT_PRESS_APP && !UP(LEFT));
         assert(DOWN(FT_TOUCH_Y, &off, RIGHT, 5, false) == FT_PRESS_MOVEALL && UP(RIGHT));
-        // pointing at no move-all panel (nothing, a bar, one riding on a wrist): nothing, the press is whatever's there's
+        // pointing at none of our panels' content (nothing, a bar, a control): nothing, the press is whatever's there's
         assert(DOWN(FT_TOUCH_Y, &gate, RIGHT, -1, false) == FT_PRESS_APP && !UP(RIGHT));
+        // Council round 1, item 2: our content that can't carry everything (one riding on a wrist, glued to
+        // another): nothing moves, but the trigger never reaches the app (decision #8), press nor release
+        assert(PRESS(FT_TOUCH_Y, &gate, RIGHT, -1, false, true) == FT_PRESS_EATEN && UP(RIGHT) && !UP(RIGHT));
+        assert(DOWN(FT_TOUCH_Y, &gate, LEFT, -1, false) == FT_PRESS_APP && !UP(LEFT));   // (not content: the app's, as before)
+        // ...and with the gate shut, or Y not touched, the app's
+        const struct ft_touch_view in_game = {.panel = 2, .game = true};
+        assert(PRESS(FT_TOUCH_Y, &in_game, RIGHT, -1, false, true) == FT_PRESS_APP && !UP(RIGHT));
+        assert(PRESS(FT_TOUCH_A, &gate, RIGHT, -1, false, true) == FT_PRESS_APP && !UP(RIGHT));
         // move-all's gate shut (paused, gamepad mode, a VR game): the app's
         const struct ft_touch_view shut[] = {
-            {.panel = 2, .shown = true, .paused = true},
-            {.panel = 2, .shown = true, .gamepad = true},
-            {.panel = 2, .shown = true, .game = true},
+            {.panel = 2, .paused = true},
+            {.panel = 2, .gamepad = true},
+            {.panel = 2, .game = true},
         };
         for (unsigned i = 0; i < sizeof shut / sizeof *shut; ++i)
             assert(DOWN(FT_TOUCH_Y, &shut[i], LEFT, 2, false) == FT_PRESS_APP && !UP(LEFT));
         // S1 (Sol, #29): Toggle mode with the desktop hidden and the dashboard open: its tiles show though
-        // the desktop's mode doesn't (`shown` false). Move-all goes by the aimed panel's own showing (the
-        // caller's panel: -1 if hidden), not the desktop's mode
+        // the desktop's mode doesn't. Move-all goes by the aimed panel's own showing (the caller's panel:
+        // -1 if hidden), not the desktop's mode
         {
-            const struct ft_touch_view hidden = {.panel = -1, .shown = false};
+            const struct ft_touch_view hidden = {.panel = -1};
             assert(DOWN(FT_TOUCH_Y, &hidden, LEFT, 4, false) == FT_PRESS_MOVEALL && UP(LEFT));
             assert(DOWN(FT_TOUCH_Y, &hidden, LEFT, -1, false) == FT_PRESS_APP && !UP(LEFT));
         }
         // Y not touched (or spent: ft_touch_set), another button, the 3D mouse or a hand's ray: the app's
         assert(DOWN(FT_TOUCH_A | FT_TOUCH_X, &gate, RIGHT, 2, false) == FT_PRESS_APP && !UP(RIGHT));
-        assert(ft_touch_press(&c, FT_TOUCH_Y, &gate, &(struct ft_touch_trigger){RIGHT, 2, true, false, false}) == FT_PRESS_APP);
-        assert(ft_touch_press(&c, FT_TOUCH_Y, &gate, &(struct ft_touch_trigger){MOUSE, 2, false, true, false}) == FT_PRESS_APP);
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &gate, &(struct ft_touch_trigger){RIGHT, 2, true, false, false, true}) == FT_PRESS_APP);
+        assert(ft_touch_press(&c, FT_TOUCH_Y, &gate, &(struct ft_touch_trigger){MOUSE, 2, false, true, false, true}) == FT_PRESS_APP);
         assert(!UP(RIGHT) && !UP(MOUSE));
         {
             struct ft_touch u;
@@ -496,13 +573,16 @@ int main(void) {
                 b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &shut[i], &e, (int[]){2, 7});
                 assert(b.n[FT_HAND_RIGHT] == 0 && b.n[FT_HAND_LEFT] == 0);
             }
-            // S1: Toggle mode with the desktop hidden, the dashboard's tiles shown: no modifiers (the touch
-            // gate is the desktop's), but fuchsia on either laser on a tile
+            // S1, and the council's round 1 (item 3): Toggle mode with the desktop hidden, the dashboard's
+            // tiles shown: the right laser's tile that shows takes the modifiers too (the gate goes by the
+            // aimed panel's showing, as move-all's does), and fuchsia on either laser on a tile
             {
-                const struct ft_touch_view hidden = {.panel = -1, .shown = false};
-                e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &hidden);
-                b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &hidden, &e, (int[]){4, 5});
-                assert(e.n == 0 && b.n[FT_HAND_RIGHT] == 1 && b.rgb[FT_HAND_RIGHT][0] == FUCHSIA && b.panel[FT_HAND_RIGHT] == 4);
+                const struct ft_touch_view tile = {.panel = 4};
+                e = ft_touch_decide(FT_TOUCH_Y | FT_TOUCH_A, &tile);
+                b = ft_touch_beam_of(FT_TOUCH_Y | FT_TOUCH_A, &tile, &e, (int[]){4, 5});
+                assert(e.target == D && e.n == 1 && e.hold[0] == SH);
+                assert(b.n[FT_HAND_RIGHT] == 2 && b.rgb[FT_HAND_RIGHT][0] == YELLOW && b.rgb[FT_HAND_RIGHT][1] == FUCHSIA &&
+                       b.panel[FT_HAND_RIGHT] == 4);
                 assert(b.n[FT_HAND_LEFT] == 1 && b.panel[FT_HAND_LEFT] == 5);
             }
             // carrying: Y's alone on the right (the modifiers hold nothing), the left's as ever

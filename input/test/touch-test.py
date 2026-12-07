@@ -71,6 +71,24 @@ check("the left hand's touches are its own", (t.faces("left"), t.faces("right"))
 t.set_sides({LEFT: "left"})
 check("the right controller goes: its touches go with it", t.faces("right"), frozenset())
 
+# Council round 1, item 5: a right controller switched off with Y touched sends no last release, and
+# SteamVR keeps listing it, not connected: its touches and clicks count for nothing, and when it's back,
+# its next message is a baseline (a click down in it isn't a press), its stale state gone.
+t = gp.TouchTracker()
+t.set_sides({LEFT: "left", RIGHT: "right"})
+t.feed(RIGHT, dict(FULL, **{"/input/y/touch": True}))
+check("Y touched", t.faces("right"), frozenset({"y"}))
+check("the right one listed, not connected: nothing back", t.connected({LEFT}), set())
+check("...and its Y counts for nothing", t.faces("right"), frozenset())
+check("...nor does a sleeping controller's one answer with Y in it", (t.feed(RIGHT, {"/input/y/touch": True}), t.faces("right")),
+      ([], frozenset()))
+check("connected again: it's back (asked for its whole state)", t.connected({LEFT, RIGHT}), {RIGHT})
+check("...with nothing of before", t.faces("right"), frozenset())
+check("...and its first message a baseline (a click down in it is no press)",
+      t.feed(RIGHT, dict(FULL, **{"/input/trigger/click": True})), ["ctl right touch 0"])
+check("...then it counts again", (t.feed(RIGHT, {"/input/y/touch": True}), t.faces("right")),
+      (["ctl right touch 1"], frozenset({"y"})))
+
 t.set_sides({LEFT: "left", RIGHT: "right"})
 t.feed(RIGHT, {"/input/a/click": True, "/input/a/touch": True})
 check("faces' clicks: A down", t.faces("right", clicks=True), frozenset({"a"}))
@@ -78,7 +96,8 @@ t.feed(RIGHT, {"/input/a/click": False})
 check("...and up", t.faces("right", clicks=True), frozenset())
 
 # The reader's datagrams for the relay: a click and its touch from one snapshot go in one "vrtouch",
-# the press after the touch set, so the press takes that touch out though it came with it.
+# the buttons down after the touch set, so the press takes that touch out though it came with it, and
+# what's down stays known while it's down (a button held can't count again: TouchSet.held).
 class Sock:
     def __init__(self):
         self.sent = []
@@ -92,16 +111,23 @@ w.sock = Sock()
 w.tracker.set_sides({RIGHT: "right"})
 w.tracker.feed(RIGHT, {"/input/a/click": True, "/input/a/touch": True, "/input/x/touch": True})
 w.say_faces()
-check("a click and its touch in one snapshot: one datagram, touch then press", w.sock.sent, ["vrtouch right a x press a"])
+check("a click and its touch in one snapshot: one datagram, touch then what's down", w.sock.sent, ["vrtouch right a x down a"])
+w.sock.sent.clear()
+w.tracker.feed(RIGHT, {"/input/a/touch": False})
+w.say_faces()
+w.tracker.feed(RIGHT, {"/input/a/touch": True})
+w.say_faces()
+check("its touch chatters while it's down: what's down goes with each", w.sock.sent, ["vrtouch right x down a", "vrtouch right a x down a"])
 w.sock.sent.clear()
 w.tracker.feed(RIGHT, {"/input/a/click": False})
 w.say_faces()
-check("the click up, touches as they were: nothing", w.sock.sent, [])
+check("the click up, touches as they were: the set, nothing down", w.sock.sent, ["vrtouch right a x"])
+w.sock.sent.clear()
 w.tracker.feed(RIGHT, {"/input/a/click": True})
 w.say_faces()
-check("pressed again, still touched: the press alone", w.sock.sent, ["vrtouch right a x press a"])
+check("pressed again, still touched: down again", w.sock.sent, ["vrtouch right a x down a"])
 w.sock.sent.clear()
-w.tracker.feed(RIGHT, {"/input/x/touch": False})
+w.tracker.feed(RIGHT, {"/input/x/touch": False, "/input/a/click": False})
 w.say_faces()
 check("a touch let go: the set", w.sock.sent, ["vrtouch right a"])
 
@@ -168,6 +194,27 @@ s.touch({"a", "x", "y"}, 8.8)
 check("let go and touched again: back", said(8.9), "touch a x y")
 s.press("b")
 check("a press of one that isn't touched: nothing", said(9.0), None)
+
+# Council round 1, item 6: A held down, its touch sensor chatters (off, and on again for longer than
+# DEBOUNCE): it stays out while it's down; up, and let go and touched again, it counts again.
+s.touch(set(), 10.0)
+said(10.0)
+s.touch({"a"}, 10.0)
+s.held({"a"})
+check("A touched and down in one snapshot: never in the set", said(10.2), None)
+s.touch(set(), 10.3)
+s.touch({"a"}, 10.31)
+check("A's touch chatters, still down, 80 ms on: still out (it was \"touch a\")", said(10.31 + tm.DEBOUNCE + 0.05), None)
+s.held(set())
+check("A up, still touched: still out", said(10.6), None)
+s.touch(set(), 10.7)
+s.touch({"a"}, 10.8)
+check("let go and touched again: back", said(10.8 + tm.DEBOUNCE), "touch a")
+s.held({"a"})
+check("pressed while it counts: out", said(11.0), "touch")
+s.held(set())
+s.touch(set(), 11.1)
+check("up and let go: gone for good", (said(11.2), s.pressed), (None, set()))
 
 if failures:
     print(f"{len(failures)} failed")

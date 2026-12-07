@@ -26,13 +26,17 @@ void ft_remote_event(const struct ft_event *e);
 void ft_remote_pointer_away(void);
 // A key (linux KEY_* code) for remote screen `index`.
 void ft_remote_key(int index, uint32_t code, bool pressed);
+// A touch modifier's key, or its lone Alt's F24 guard (screens/touchmods.h), for remote screen `index`:
+// "key CODE 1|0 touch". Not typing: the touch follows the right laser, wherever typing goes, so ft-stream
+// sends it without sending the desktop's clipboard to that host as a typed key's press does.
+void ft_remote_touch_key(int index, uint32_t code, bool pressed);
 // Typing went to remote screen `index` (a click or a spin to it): the shared clipboard sends the
 // desktop's text to its host (stream/clipboard.h). Said on every click; ft-stream acts once.
 void ft_remote_focus(int index);
 // Typing went elsewhere: the keys it holds on the host come up (and gamepad mode's pad goes),
 // and the shared clipboard brings the host's text back. Not the n keys in keep ("blur keep 42 56",
-// which only ft-stream's Moonlight displays know: screens/touchmods.h's ft_touch_blur decides): touch
-// modifiers the right laser still holds there, which come up their own way.
+// which every backend but a Mac's knows: screens/touchmods.h's ft_touch_blur decides): touch modifiers
+// the right laser still holds there, which come up their own way.
 void ft_remote_blur(int index, const uint32_t *keep, unsigned n);
 // Gamepad mode's pad state for remote screen `index`: "pad B LT RT LX LY RX RY" or "pad off"
 // (from the input relay, input/vrpad.py).
@@ -57,3 +61,8 @@ void ft_remote_tick(void);
 bool ft_remote_child(pid_t pid, int status);
 // "remote ..." and "remotes" commands; false for anything else.
 bool ft_remote_command(const char *cmd, char *reply, int size);
+
+// compositor.c's: remote screen `index`'s stream ended (its panel may go, and another display take its
+// index), or a new one there went live (what was sent before went nowhere): nothing ft-screens sent is
+// down on its host now (touchmods.h's ft_touch_target_reset).
+void ft_screens_remote_reset(int index);

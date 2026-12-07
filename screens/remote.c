@@ -136,7 +136,7 @@ static void forget_ring(struct remote *r) {
 static void disconnect(struct remote *r) {
     if (r->source) wl_event_source_remove(r->source);
     r->source = NULL;
-    if (r->fd >= 0) close(r->fd);
+    if (r->fd >= 0) close(r->fd), ft_screens_remote_reset(r->index);   // (nothing is down on its host from us now)
     r->fd = -1;
 }
 
@@ -147,7 +147,9 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     if (strncmp(msg, "state ", 6) == 0) {
         snprintf(r->state, sizeof r->state, "%.95s", msg + 6);
         wlr_log(WLR_INFO, "remote %d (%s): %s", r->index + 1, r->client, r->state);
-        if (strncmp(r->state, "live", 4) == 0) r->failures = 0;
+        // Live: it reads what it's told from here on (an ft-stream drops what came before its connection),
+        // so what ft-screens thinks is down on its host starts again from nothing (the touch presses its own again).
+        if (strncmp(r->state, "live", 4) == 0) r->failures = 0, ft_screens_remote_reset(r->index);
         // On its way out by itself: its exit gets FT_REMOTE_QUIT_MS, as a stop's does. One that
         // hung there (the decoder's close, Disconnect Monitor) used to hold every display of its
         // host for good.
@@ -411,6 +413,11 @@ void ft_remote_event(const struct ft_event *e) {
 void ft_remote_key(int index, uint32_t code, bool pressed) {
     struct remote *r = find(index);
     if (r) say(r, "key %u %d", code, pressed ? 1 : 0);
+}
+
+void ft_remote_touch_key(int index, uint32_t code, bool pressed) {
+    struct remote *r = find(index);
+    if (r) say(r, "key %u %d touch", code, pressed ? 1 : 0);
 }
 
 void ft_remote_focus(int index) {

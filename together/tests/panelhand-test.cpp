@@ -109,6 +109,12 @@ static void keys() {
     check("eight keys are held at most", h.word("key 50 1", 13.1) == "" && h.word("key 50 0", 13.2) == "");
     check("when typing goes elsewhere they come up, the last pressed first", h.word("blur", 14) == "key 46 0 | key 45 0 | key 44 0 | key 43 0 | key 42 0 | key 41 0 | key 40 0 | key 30 0");
     check("...once", h.word("blur", 14.1) == "" && h.word("key 46 0", 14.2) == "");
+    // a touch modifier's (screens/touchmods.h): its key goes as any; typing leaving keeps it down
+    // ("blur keep"), the rest come up (council round 1, item 12)
+    check("a touch modifier's key goes as a key", h.word("key 42 1 touch", 15) == "key 42 1");
+    h.word("key 30 1", 15.1), h.word("key 56 1", 15.2);
+    check("typing leaving, the touch's Shift kept: the others come up", h.word("blur keep 42", 16) == "key 56 0 | key 30 0");
+    check("...and the kept one comes up its own way, once", h.word("key 42 0 touch", 16.1) == "key 42 0" && h.word("blur", 16.2) == "");
 }
 
 static void resting() {

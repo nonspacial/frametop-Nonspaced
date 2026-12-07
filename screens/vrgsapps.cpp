@@ -208,13 +208,13 @@ void GsStep() {
 void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data) {
     if (!g_gsControl) return;
     gsapps::Control &gs = *g_gsControl;
-    auto one = [&](const vr::VREvent_t &ev, int sub, int ox, int oy, int h) {
+    auto one = [&](const vr::VREvent_t &ev, vr::VROverlayHandle_t from, int sub, int ox, int oy, int h) {
         const int64_t now = NowMs();
         if (ev.eventType != vr::VREvent_FocusLeave) {
             s.inputMs = now;
             if (FromLaser(ev)) s.laserMs = now, s.laserDevice = ev.trackedDeviceIndex;
         }
-        MoveAllAim(index, ev);
+        MoveAllAim(index, from, ev);
         const int ours = OurPointer(ev.trackedDeviceIndex);
         if (ev.eventType == vr::VREvent_FocusLeave) {
             if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
@@ -263,9 +263,9 @@ void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *,
         }
     };
     vr::VREvent_t ev;
-    while (PollOverlay(s.overlay, &ev)) one(ev, 0, s.gsX, s.gsY, s.height);
+    while (PollOverlay(s.overlay, &ev)) one(ev, s.overlay, 0, s.gsX, s.gsY, s.height);
     for (const auto &[k, sub] : s.subs)
-        while (PollOverlay(sub.overlay, &ev)) one(ev, k, sub.x, sub.y, sub.h);
+        while (PollOverlay(sub.overlay, &ev)) one(ev, sub.overlay, k, sub.x, sub.y, sub.h);
 }
 
 void GsResize(int index, int w, int h) {

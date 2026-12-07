@@ -160,7 +160,7 @@ class Sock:
         self.sent.append((round(Clock.t, 2), data.decode()))
 
 
-def run(events, end, pad_at=None, wake=None, pad_then=()):
+def run(events, end, pad_at=None, wake=None, pad_then=(), gesture=True, faces=True, watch_out=None):
     """A session of the reader with the pause gesture set (so it reads from the start), gamepad
     mode from pad_at, then off and on as pad_then says ([(time, on)]). Returns (server, log lines,
     datagrams sent)."""
@@ -169,7 +169,11 @@ def run(events, end, pad_at=None, wake=None, pad_then=()):
     watch = gp.ControllerWatch(logs.append)
     watch.sock.close()
     watch.sock = sock
-    watch.set_gesture((("left/thumbstick", "right/thumbstick"), 2))
+    if watch_out is not None:
+        watch_out.append(watch)
+    if gesture:
+        watch.set_gesture((("left/thumbstick", "right/thumbstick"), 2))
+    watch.set_faces(faces)
     pad = ([(pad_at, True)] if pad_at is not None else []) + list(pad_then)
     server = Server(events + [(t, lambda s, on=on: watch.set_pad(on)) for t, on in pad], end)
     if wake:
@@ -304,6 +308,51 @@ check("...nor is the stick let go then still pushed", (32767 in sticks(sent, 1.6
 check("...each controller was asked for as the second mode started, and its d-pad arrives",
       (asks(server, L, 5.9), asks(server, R, 5.9), 0x0001 in pads(sent, 7.0)), ([6.0], [6.0], True))
 check("...and a squeeze in it leaves it", [8.0 + gp.GRIPS_HOLD <= t <= 8.0 + gp.GRIPS_HOLD + 0.1 for t in left[1:]], [True])
+
+
+# Council round 1, item 5: the right controller switched off with Y touched sends no last release, and
+# SteamVR keeps listing it, not connected. Its going silent has the controllers looked up soon, and Y
+# holds nothing; back on (its thumb off Y), it's asked for its whole state, and its touches count again.
+def faces(sent, after=-1.0):
+    return [m for t, m in sent if m.startswith("vrtouch") and t > after]
+
+
+def switched_off(s):
+    s.devices[R][1] = False
+
+
+def back_on(s):
+    s.devices[R][1] = True
+    s.devices[R][2]["/input/y/touch"] = False
+
+
+server, logs, sent = run([(1.0, lambda s: s.set(R, y_touch=True)), (3.0, switched_off), (10.0, back_on),
+                          (11.0, lambda s: s.set(R, a_touch=True))], 13.0)
+sent = [(t, m) for t, m in sent if t < 13.0]   # (the session's end says nothing's touched too)
+off_at = [t for t, m in sent if m == "vrtouch right" and t > 3.0]
+check("Y touched: the relay hears it", faces(sent, 0.0)[:1], ["vrtouch right y"])
+check("switched off silently with Y touched: within QUIET and a lookup gap, Y holds nothing",
+      (len(off_at), [t <= 3.0 + QUIET + gp.LOOKUP_GAP + 4 * STEP for t in off_at]), (1, [True]))
+check("...back on: asked for its whole state once as it talks again, and its touch counts",
+      (asks(server, R, 9.9), faces(sent, 10.0)), ([10.0], ["vrtouch right a"]))
+
+
+# Council round 1, item 11: paused or in a VR game, the face buttons hold nothing: with nothing else
+# reading the controllers (no pause gesture, touch feed or gamepad mode), the reader doesn't read; with
+# the gesture set it reads, but not the face buttons. Back, it asks for every controller's whole state.
+holder = []
+server, logs, sent = run([], 1.0, gesture=False, faces=False, watch_out=holder)
+check("paused, no gesture, no touch feed, no gamepad mode: the session ends at once, nothing asked",
+      (server.requests, sent), ([], []))
+check("...and run() would wait: nothing wants the controllers", holder[0].wanted(), False)
+
+holder = []
+server, logs, sent = run([(1.0, lambda s: s.set(R, a_touch=True)), (2.0, lambda s: holder[0].set_faces(True)),
+                          (4.0, lambda s: holder[0].set_faces(False))], 5.0, faces=False, watch_out=holder)
+check("paused with the gesture set: A's touch isn't read", [m for t, m in sent if t < 2.0], [])
+check("...resumed: every controller asked again, and A, still touched, is heard from its answer",
+      (asks(server, L, 1.9), asks(server, R, 1.9), faces(sent, 1.0)), ([2.0], [2.0], ["vrtouch right a", "vrtouch right"]))
+check("...paused again: the relay hears nothing's touched, once", [t >= 4.0 for t, m in sent if m == "vrtouch right"], [True])
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

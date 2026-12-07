@@ -8,9 +8,13 @@
 #include <linux/input-event-codes.h>
 
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace ftstream::streamkeys {
 
@@ -69,14 +73,11 @@ struct Keys {
         if (!vk) return;
         if (down) held.insert(code);
         else if (!held.erase(code)) return;  // never went down here
-        char m = 0;
-        switch (code) {
-            case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: m = kShift; break;
-            case KEY_LEFTALT: case KEY_RIGHTALT: m = kAlt; break;
-            case KEY_LEFTCTRL: case KEY_RIGHTCTRL: m = kCtrl; break;
-            case KEY_LEFTMETA: case KEY_RIGHTMETA: m = kMeta; break;
-        }
-        if (m) modifiers = down ? char(modifiers | m) : char(modifiers & ~m);
+        // each bit while either side's key is down: a touch's Left Shift let go with the keyboard's Right
+        // Shift held leaves Shift on
+        auto either = [&](unsigned left, unsigned right) { return held.count(left) || held.count(right); };
+        modifiers = char((either(KEY_LEFTSHIFT, KEY_RIGHTSHIFT) ? kShift : 0) | (either(KEY_LEFTCTRL, KEY_RIGHTCTRL) ? kCtrl : 0) |
+                         (either(KEY_LEFTALT, KEY_RIGHTALT) ? kAlt : 0) | (either(KEY_LEFTMETA, KEY_RIGHTMETA) ? kMeta : 0));
         put(vk, down, modifiers);
     }
 
@@ -88,6 +89,83 @@ struct Keys {
             const unsigned code = *it++;
             if (!keep.count(code)) Put(code, false);
         }
+    }
+};
+
+// A key word from ft-screens: "key CODE 1|0" (typing), or "key CODE 1|0 touch" (a touch modifier's key, or
+// its lone Alt's F24 guard: screens/remote.h's ft_remote_touch_key). Typing's press is the shared
+// clipboard's moment, sending the desktop's clipboard to the host (sharedclip.h); a touch's isn't (Clips):
+// the touch follows the right laser wherever typing goes, and its key there mustn't hand that host the
+// clipboard while typing is elsewhere.
+struct KeyWord {
+    unsigned code = 0;
+    bool down = false;
+    bool touch = false;
+    bool Clips() const { return down && !touch; }
+};
+inline bool ParseKey(const std::string &msg, KeyWord *k) {
+    unsigned code;
+    int down, end = 0;
+    if (std::sscanf(msg.c_str(), "key %u %d%n", &code, &down, &end) != 2) return false;
+    k->code = code, k->down = down != 0, k->touch = msg.compare(size_t(end), std::string::npos, " touch") == 0;
+    return true;
+}
+
+// "blur" or "blur keep 42 56": typing left, and the keys to keep (a touch modifier's the right laser still
+// holds there). False for any other word.
+inline bool ParseBlur(const std::string &msg, std::set<unsigned> *keep) {
+    keep->clear();
+    if (msg == "blur") return true;
+    if (msg.rfind("blur keep", 0) != 0) return false;
+    for (size_t at = 9; at < msg.size();) {
+        char *end = nullptr;
+        const unsigned long code = std::strtoul(msg.c_str() + at, &end, 10);
+        if (end == msg.c_str() + at) break;
+        if (code <= KEY_MAX) keep->insert(unsigned(code));
+        at = size_t(end - msg.c_str());
+    }
+    return true;
+}
+
+// KWin Window Stream's host (utrack's kwin-window-stream, window_host.py) knows "key C 1|0", "button B 1|0",
+// "move", "scroll" and "blur", and its blur lets go of every key and mouse button it holds for this panel.
+// It knows neither the touch's mark nor "blur keep", and a word it doesn't know ends the connection. So
+// ft-stream (kwin-window.h) passes ft-screens' words on through this: a touch's "key C V touch" as
+// "key C V", and "blur keep 42 56" as what its blur does but for those keys: each key it sent down and
+// not up, and each button, comes up. (Its clipboard and sound are untouched by a blur.)
+struct Forwarded {
+    std::set<unsigned> keys, buttons;   // sent down, not up yet
+
+    // The host's words for ft-screens' `msg` (input or a blur), in order.
+    std::vector<std::string> Words(const std::string &msg) {
+        KeyWord k;
+        std::set<unsigned> keep;
+        unsigned code;
+        int down;
+        if (ParseKey(msg, &k)) {
+            if (k.down) keys.insert(k.code);
+            else keys.erase(k.code);
+            return {"key " + std::to_string(k.code) + (k.down ? " 1" : " 0")};
+        }
+        if (std::sscanf(msg.c_str(), "button %u %d", &code, &down) == 2) {
+            if (down) buttons.insert(code);
+            else buttons.erase(code);
+            return {msg};
+        }
+        if (msg == "blur") {
+            keys.clear(), buttons.clear();
+            return {msg};
+        }
+        if (ParseBlur(msg, &keep)) {
+            std::vector<std::string> out;
+            for (auto it = keys.begin(); it != keys.end();)
+                if (keep.count(*it)) ++it;
+                else out.push_back("key " + std::to_string(*it) + " 0"), it = keys.erase(it);
+            for (const unsigned b : buttons) out.push_back("button " + std::to_string(b) + " 0");
+            buttons.clear();
+            return out;
+        }
+        return {msg};
     }
 };
 

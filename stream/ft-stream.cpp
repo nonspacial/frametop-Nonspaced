@@ -42,6 +42,8 @@
 //     button CODE 1|0       a linux BTN_* code, pressed or released
 //     scroll DX DY          wheel notches (positive DY: down)
 //     key CODE 1|0          a linux KEY_* code, pressed or released
+//     key CODE 1|0 touch    the same from a touch modifier (screens/touchmods.h), which follows the
+//                           right laser, not typing: the shared clipboard stays where it is
 //     peerkey CODE 1|0      the same from someone else of a Together room who was given this
 //                           window (screens/peerinput.h). Typing didn't come here for the
 //                           wearer, so the shared clipboard stays where it is
@@ -50,6 +52,8 @@
 //     blur                  typing went to another screen: the keys held here come up,
 //                           gamepad mode's pad goes, and the shared clipboard brings the host's
 //                           text back
+//     blur keep CODE...     the same, but those keys stay down (a touch modifier's, the right
+//                           laser still here: ft-screens lets go of them itself)
 //     pad B LT RT LX LY RX RY
 //                           gamepad mode (input/vrpad.py): the Frame controllers as an Xbox pad,
 //                           B its XInput buttons (hex), triggers 0-255, sticks -32767..32767 (up
@@ -1007,24 +1011,17 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
             } else if (std::sscanf(msg.c_str(), "scroll %lf %lf", &x, &y) == 2) {
                 if (y != 0) LiSendHighResScrollEvent(short(-y * 120));
                 if (x != 0) LiSendHighResHScrollEvent(short(x * 120));
-            } else if (std::sscanf(msg.c_str(), "key %u %d", &c, &down) == 2) {
-                if (down) g_clip.Focus();  // typing came back without a click (an older ft-screens says no "focus")
-                keys.Send(c, down != 0);
+            } else if (ftstream::streamkeys::KeyWord k; ftstream::streamkeys::ParseKey(msg, &k)) {
+                // typing came back without a click (an older ft-screens says no "focus"); not a touch's key
+                if (k.Clips()) g_clip.Focus();
+                keys.Send(k.code, k.down);
             } else if (std::sscanf(msg.c_str(), "peerkey %u %d", &c, &down) == 2) {
                 keys.Send(c, down != 0);
             } else if (msg == "focus") {
                 g_clip.Focus();
-            } else if (msg == "blur" || msg.rfind("blur keep ", 0) == 0) {
+            } else if (std::set<unsigned> keep; ftstream::streamkeys::ParseBlur(msg, &keep)) {
                 // typing left: every key comes up, but the touch modifiers' ("blur keep 42 56": the
                 // right laser is still here, and ft-screens lets go of them itself)
-                std::set<unsigned> keep;
-                for (size_t at = 9; at < msg.size();) {
-                    char *end = nullptr;
-                    const unsigned long code = std::strtoul(msg.c_str() + at, &end, 10);
-                    if (end == msg.c_str() + at) break;
-                    if (code <= KEY_MAX) keep.insert(unsigned(code));
-                    at = size_t(end - msg.c_str());
-                }
                 keys.Blur(keep);
                 pad.Off();
                 g_clip.Blur();

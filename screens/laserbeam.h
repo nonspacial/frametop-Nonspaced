@@ -22,9 +22,12 @@ namespace laserbeam {
 
 // SteamVR's own beam, at the default dashboard.laserRayWidthScale, is taken to be at most kSteamVrBeam
 // across (an assumption, not measured: scripts/update-check.py asks for it to be looked at after a SteamVR
-// update). The strip is opaque across all of it, so none of SteamVR's white or cyan shows at its sides.
+// update). The strip is opaque across all of it and kCoreMargin more each side, so none of SteamVR's
+// white or cyan shows at its sides, nor with a beam a little wider than assumed (a SteamVR update, or a
+// sweep's prediction a little off).
 constexpr double kSteamVrBeam = 0.004;
-constexpr double kWidth = 0.005;     // metres across: wider than SteamVR's beam, so it covers it
+constexpr double kCoreMargin = 0.0005;   // metres of opaque strip past SteamVR's beam on each side
+constexpr double kWidth = 0.006;     // metres across: wider than SteamVR's beam and the margins, so it covers them
 constexpr double kSegment = 0.05;    // a chord's colours take turns every this many metres
 constexpr double kShortest = 0.01;   // a hit nearer than this to the tip: no beam
 constexpr int kTexW = 16;            // texture pixels across...
