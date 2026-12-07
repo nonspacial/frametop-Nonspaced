@@ -205,7 +205,7 @@ void GsStep() {
 }
 
 // Laser events on an app's panel and its popups: the X pointer, buttons and wheel there.
-void GsPanelEvents(Screen &s, int index) {
+void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data) {
     if (!g_gsControl) return;
     gsapps::Control &gs = *g_gsControl;
     auto one = [&](const vr::VREvent_t &ev, int sub, int ox, int oy, int h) {
@@ -214,6 +214,7 @@ void GsPanelEvents(Screen &s, int index) {
             s.inputMs = now;
             if (FromLaser(ev)) s.laserMs = now, s.laserDevice = ev.trackedDeviceIndex;
         }
+        MoveAllAim(index, ev);
         const int ours = OurPointer(ev.trackedDeviceIndex);
         if (ev.eventType == vr::VREvent_FocusLeave) {
             if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
@@ -230,7 +231,7 @@ void GsPanelEvents(Screen &s, int index) {
                 break;
             case vr::VREvent_MouseButtonDown:
             case vr::VREvent_MouseButtonUp: {
-                if (CarryClick(ev)) return;
+                if (CarryClick(ev) || TouchMoveAll(s, index, ev, handle, data)) return;
                 const bool down = ev.eventType == vr::VREvent_MouseButtonDown;
                 const uint32_t button = LinuxButton(ev.data.mouse.button);
                 if (!down) {

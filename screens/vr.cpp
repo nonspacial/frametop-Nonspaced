@@ -4868,18 +4868,22 @@ int OurPointer(uint32_t d) {
     }
     return int(ours[d]);
 }
-// The right hand's controller (the touch modifiers' laser). Looked up every second: a role can move
-// (a controller switched off, the 3D mouse taking a hand's role).
-bool RightHand(uint32_t d) {
-    if (d >= vr::k_unMaxTrackedDeviceCount) return false;
-    static bool right[vr::k_unMaxTrackedDeviceCount];
+// Which hand's controller `d` is (touchmods.h's FT_HAND_RIGHT, the touch modifiers' laser, or
+// FT_HAND_LEFT; -1 neither). Looked up every second: a role can move (a controller switched off, the 3D
+// mouse taking a hand's role).
+int HandOf(uint32_t d) {
+    if (d >= vr::k_unMaxTrackedDeviceCount) return -1;
+    static int hand[vr::k_unMaxTrackedDeviceCount];
     static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
     if (!lookedMs[d] || NowMs() - lookedMs[d] > 1000) {
-        right[d] = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(d) == vr::TrackedControllerRole_RightHand;
+        const auto role = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(d);
+        hand[d] = role == vr::TrackedControllerRole_RightHand ? FT_HAND_RIGHT
+                  : role == vr::TrackedControllerRole_LeftHand ? FT_HAND_LEFT : -1;
         lookedMs[d] = NowMs();
     }
-    return right[d];
+    return hand[d];
 }
+bool RightHand(uint32_t d) { return HandOf(d) == FT_HAND_RIGHT; }
 // ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
 bool HandRay(uint32_t d) {
     return OurPointer(d) > 0 && NowMs() - g_rayWord.atMs < 3000 && (g_rayWord.side[0] || g_rayWord.side[1]);
@@ -6600,6 +6604,100 @@ int ftvr::ScreenIndex(const Screen &s) {
 }
 }
 
+// Move-all on Y's touch (#29, touchmods.h): the touch set in force and the touch gate's view, from
+// compositor.c's touch_step (each tick, and before a click on a panel), the triggers it used up, and the
+// panel each hand's laser is on (any of ours: MoveAllAim).
+static unsigned g_moveAllTouch;
+static ft_touch_view g_moveAllGate = {.panel = -1};
+static ft_touch_clicks g_touchClicks;
+struct HandAim {
+    int screen = -1;                          // the panel its laser went on last, -1 after it left
+    vr::TrackedDeviceIndex_t device = kNone;  // ...its controller
+};
+static HandAim g_handAim[FT_HANDS];
+
+void ft_vr_moveall_touch(unsigned touched, const struct ft_touch_view *gate) {
+    g_moveAllTouch = gate ? touched : 0;
+    if (gate) g_moveAllGate = *gate;
+}
+bool ft_vr_layout_carrying(void) { return g_vr && LayoutCarrying(); }
+
+extern "C++" {
+// Panel `index` is move-all's: Move All Windows can be held from it, as its bar's menu offers the row (not
+// one riding on the head, a wrist or the dashboard on its own), and it isn't glued to another.
+static bool MoveAllPanel(const Screen &s, int index) { return OffersMoveAll(s, index) && s.glueTo < 0; }
+
+void ftvr::MoveAllAim(int index, const vr::VREvent_t &ev) {
+    const int ours = OurPointer(ev.trackedDeviceIndex);
+    const int hand = ours < 0 ? HandOf(ev.trackedDeviceIndex) : -1;
+    if (ev.eventType == vr::VREvent_FocusLeave) {   // (its hand's leave, or one from no device)
+        for (int h = 0; h < FT_HANDS; ++h)
+            if ((hand == h || ours == 0) && g_handAim[h].screen == index) g_handAim[h].screen = -1;
+    } else if (hand >= 0 && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {
+        g_handAim[hand].screen = index, g_handAim[hand].device = ev.trackedDeviceIndex;
+    }
+}
+
+vr::TrackedDeviceIndex_t ftvr::HandAimDevice(int hand) {
+    return hand >= 0 && hand < FT_HANDS ? g_handAim[hand].device : kNone;
+}
+
+// A laser's press on panel `index` (its content or a popup), before anything else has it but a
+// carry_toggle carry's click: with Y touched, either hand's trigger on a move-all panel starts Move All
+// Windows there, held by that controller (ft_touch_press), and the app gets neither the press nor its
+// release (TouchTriggerUp, wherever it lands). The carry's release is the bar's catcher's (BarClaims), its
+// wheel pushes and pulls the set (CarryWheel). True if this event was used up.
+bool ftvr::TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *),
+                        void *data) {
+    if (ev.eventType != vr::VREvent_MouseButtonDown) return false;   // (its release: TouchTriggerUp's)
+    const vr::TrackedDeviceIndex_t dev = ev.trackedDeviceIndex;
+    const bool trigger = ev.data.mouse.button == vr::VRMouseButton_Left;
+    const ft_touch_trigger press = {.dev = dev,
+                                    .panel = s.visible && MoveAllPanel(s, index) ? index : -1,
+                                    .controller = IsHandController(dev),
+                                    .trigger = trigger,
+                                    .moving = s.drag != Drag::None};
+    switch (ft_touch_press(&g_touchClicks, g_moveAllTouch, &g_moveAllGate, &press)) {
+        case FT_PRESS_APP: return false;
+        case FT_PRESS_EATEN:
+            std::printf("screen %d: move-all (Y): it moves already; the click is used up\n", index + 1);
+            return true;
+        case FT_PRESS_MOVEALL:
+            std::printf("screen %d: move-all (Y): the trigger of the %s\n", index + 1, DeviceLabel(dev).c_str());
+            // (a window's press by this laser still held: its release was lost, and the carry's release is
+            // the catcher's, so KWin would keep the button; as the menu's row does)
+            ReleaseAwayBy(dev, ev.data.mouse.button, handle, data);
+            LayoutGrabStart(s, index, dev);
+            if (!s.layoutHeld) std::printf("screen %d: move-all (Y) didn't start; the click is used up\n", index + 1);
+            return true;
+    }
+    return false;
+}
+
+// Every laser event on our overlays, first (PollOverlay): a trigger's press, wherever it lands, ends its
+// device's claim on a release (a press move-all used up, whose release went where we don't see), and a
+// trigger's release, wherever it lands, is used up if move-all used up its press, however the carry ended
+// meanwhile (a reset or a pause lets go of it with the trigger still held: the catcher no longer takes
+// the release then). True if this event is used up.
+void ftvr::TouchTriggerDown(const vr::VREvent_t &ev) {
+    if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left)
+        ft_touch_trigger_down(&g_touchClicks, ev.trackedDeviceIndex);
+}
+bool ftvr::TouchTriggerUp(const vr::VREvent_t &ev) {
+    return ev.eventType == vr::VREvent_MouseButtonUp &&
+           ft_touch_release(&g_touchClicks, ev.trackedDeviceIndex, ev.data.mouse.button == vr::VRMouseButton_Left);
+}
+}
+
+int ft_vr_moveall_aim(int hand) {
+    if (!g_vr || g_paused || hand < 0 || hand >= FT_HANDS || g_handAim[hand].screen < 0) return -1;
+    const HandAim &a = g_handAim[hand];
+    const auto it = g_screens.find(a.screen);
+    if (it == g_screens.end() || !it->second.visible || !MoveAllPanel(it->second, a.screen)) return -1;
+    if (HandOf(a.device) != hand || LaserOnFullKeyboard(a.device, it->second.overlay)) return -1;
+    return a.screen;
+}
+
 void ft_vr_key(uint32_t code, int value) {
     if (value) g_keyMs = NowMs();
     static bool ctrl[2], alt[2], shift[2];  // left, right
@@ -7013,6 +7111,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             }
             // ...and the right controller's (the touch modifiers': ft_vr_right_laser_panel). The left
             // one's leaving doesn't take it away; a leave from no device does.
+            MoveAllAim(index, ev);   // (and each hand's, for move-all on Y's touch)
             const bool right = ours < 0 && RightHand(ev.trackedDeviceIndex);
             if (ev.eventType == vr::VREvent_FocusLeave) {
                 if ((right || ours == 0) && g_rightScreen == index) g_rightScreen = -1;
@@ -7054,7 +7153,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                     break;
                 case vr::VREvent_MouseButtonDown:
                 case vr::VREvent_MouseButtonUp:
-                    if (CarryClick(ev)) return;
+                    if (CarryClick(ev) || TouchMoveAll(s, index, ev, handle, data)) return;
                     if (ev.eventType == vr::VREvent_MouseButtonUp) EndDragsBy(ev.trackedDeviceIndex);
                     if (ev.eventType == vr::VREvent_MouseButtonUp && g_press.torn && ev.trackedDeviceIndex == g_press.device) {
                         // a torn-off window let go: KWin had its release at the tear
@@ -7125,9 +7224,9 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             handle(&e, data);
         };
         if (s.steamDash) {
-            SteamDashEvents(s, index);   // (Steam's display's)
+            SteamDashEvents(s, index, handle, data);   // (Steam's display's)
         } else if (s.gsapp) {
-            GsPanelEvents(s, index);   // (X's, not KWin's)
+            GsPanelEvents(s, index, handle, data);   // (X's, not KWin's)
         } else {
             while (PollOverlay(s.overlay, &ev)) panelEvent(ev, false);
             for (const auto &[k, sub] : s.subs)
@@ -7299,7 +7398,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
 // right laser's panel now: only after a whole poll (not a PIN-locked one, nor the first tick after it).
 void ft_vr_draw_touch_beam(void) {
     if (!g_vr || !std::exchange(g_beamDue, false)) return;
-    UpdateTouchBeam(ft_vr_right_laser_panel(), g_rightDevice);
+    UpdateTouchBeams(ft_vr_right_laser_panel(), g_rightDevice);
 }
 
 

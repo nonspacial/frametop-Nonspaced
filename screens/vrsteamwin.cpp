@@ -356,7 +356,7 @@ void SteamDashStep() {
 }
 
 // The laser on a tile: its page's mouse (steamcdp.h), at the window's pixels it points at.
-void SteamDashEvents(Screen &s, int index) {
+void SteamDashEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data) {
     vr::VREvent_t ev;
     while (PollOverlay(s.overlay, &ev)) {
         const steamwin::Tracker *t = s.gsWin ? g_fleet.Find(s.gsWin) : nullptr;
@@ -375,6 +375,7 @@ void SteamDashEvents(Screen &s, int index) {
                 g_glue.askAt = 0;
             }
         }
+        MoveAllAim(index, ev);
         const int ours = OurPointer(ev.trackedDeviceIndex);
         if (ev.eventType == vr::VREvent_FocusLeave) {
             if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
@@ -389,7 +390,7 @@ void SteamDashEvents(Screen &s, int index) {
                 break;
             case vr::VREvent_MouseButtonDown:
             case vr::VREvent_MouseButtonUp: {
-                if (CarryClick(ev)) break;
+                if (CarryClick(ev) || TouchMoveAll(s, index, ev, handle, data)) break;
                 const bool down = ev.eventType == vr::VREvent_MouseButtonDown;
                 const uint32_t button = LinuxButton(ev.data.mouse.button);
                 if (!down) {
