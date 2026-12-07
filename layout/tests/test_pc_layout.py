@@ -471,6 +471,20 @@ class WhenItIsSent(unittest.TestCase):
         self.m.remote_command(["pc-layout", "104"])
         self.assertEqual([a for _, _, a in self.pc.posted], ["192.0.2.7"])
 
+    def test_a_swap_or_slide_across_two_pcs_sends_to_each_once(self):
+        """A swap, a resize's slide or a tilt moves several panels at once: ft-screens names every
+        PC display panel it moved (`remote pc-layout N...`), and each of their PCs gets one layout."""
+        other = pc()
+        other.update(name="Other", address="192.0.2.8")
+        for k, d in enumerate(other["displays"]):
+            across, up, metres = PLACES[d["id"]]   # (placed: where the layout file keeps them)
+            a = math.radians(across)
+            d.update(id="o-" + d["id"], screen=111 + k, pos=[2 * math.sin(a), up, -2 * math.cos(a)], face=[-across, 0.0],
+                     roll=0.0, metres=metres)
+        self.m.save_layout({"hosts": [pc(), other]})
+        self.m.remote_command(["pc-layout", "103", "104", "112"])   # two of PC's panels, one of Other's
+        self.assertEqual(sorted(a for _, _, a in self.pc.posted), ["192.0.2.7", "192.0.2.8"])
+
     def test_sends_are_one_at_a_time_and_numbered(self):
         """Each send holds the PC layout lock for its POST, and a later one has a larger seq."""
         import fcntl

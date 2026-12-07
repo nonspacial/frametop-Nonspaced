@@ -47,12 +47,6 @@ std::vector<SnapPanel> Others(int index) {
     }
     return out;
 }
-bool HeadAt(double out[3]) {
-    Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
-    for (int k = 0; k < 3; ++k) out[k] = head.m[k][3];
-    return true;
-}
 // Panel `index` as it will be once dropped at p, snapped by `snapped` or not: curved at `fitted` (FitCurve's
 // radius there; the drop's own, once fitted) and put back on its snap (edgesnap::Dropped). The drop keeps
 // this, and its preview judges the joins to it on this, so they agree (Sol, #20 round 3).
@@ -64,6 +58,7 @@ SnapPanel DropPanel(const Screen &s, int index, const Mat &p, const edgesnap::Jo
     if (on) n = PanelOf(snapped.to, to->second, q);
     return edgesnap::Dropped(PanelOf(index, s, p), on ? &n : nullptr, snapped, head, fitted);
 }
+
 // A panel the layout file has an entry for: a desktop screen or a whole remote display (not a PC window's).
 bool InLayout(const Screen &s) { return s.Desktop() || (s.remote && !IsWindowPanel(s)); }
 void Log(int index, const char *what, const edgesnap::Join &j) {
@@ -71,6 +66,26 @@ void Log(int index, const char *what, const edgesnap::Join &j) {
     else std::printf("screen %d: %s\n", index + 1, what);
     std::fflush(stdout);
 }
+// After panels `moved` moved: each join to one of them (and, with `own`, each of theirs) still holds if
+// the panels are where it has them; one that doesn't is broken (logged `why`, added to *changed). The
+// drop's (SnapDropped, the joins to it) and a tilt's (JoinsAfterMove, both ways).
+void Loosen(const std::vector<int> &moved, bool own, const char *why, std::vector<int> *changed) {
+    auto in = [&](int i) { return std::find(moved.begin(), moved.end(), i) != moved.end(); };
+    double head[3];
+    if (!HeadPoint(head)) return;   // (no head pose: nothing to judge folding by, so nothing's broken)
+    for (auto &[i, o] : g_screens) {
+        if (!o.join.on() || !(in(o.join.to) || (own && in(i))) || (!own && in(i))) continue;
+        const auto to = g_screens.find(o.join.to);
+        Mat p, q;
+        if (to != g_screens.end() && ScreenPose(to->second, &p) && Snappable(i, o, &q) &&
+            edgesnap::Holds(PanelOf(i, o, q), PanelOf(o.join.to, to->second, p), o.join, head))
+            continue;
+        o.join = {};
+        Log(i, why, o.join);
+        changed->push_back(i);
+    }
+}
+
 // `ft-layout join N TO REL POINT` (or `N none`), for each panel the layout file has, one run for them all.
 void Keep(const std::vector<int> &changed) {
     if (g_keepHeld) return g_keepWaiting.insert(g_keepWaiting.end(), changed.begin(), changed.end()), void();
@@ -121,7 +136,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     if (a.sentMs < 0 && a.panel == index && a.join == j && moved < 0.01) return;   // (answered for this)
     Mat head;
     double eye[3];
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !HeadAt(eye)) return;
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !HeadPoint(eye)) return;
     const SnapPanel drop = DropPanel(s, index, p, j, FittedCurveAt(s, p, head), eye);   // (where and how it drops)
     char num[24];
     std::vector<std::string> args = {"kde-spot", std::to_string(index + 1)};
@@ -136,7 +151,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     for (auto &[i, o] : g_screens) {
         Mat q;
         if (i == index || o.join.to != index || !o.join.on()) continue;
-        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join)) broken.push_back(std::to_string(i + 1));
+        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join, eye)) broken.push_back(std::to_string(i + 1));
     }
     if (!broken.empty()) args.push_back("broken"), args.insert(args.end(), broken.begin(), broken.end());
     std::snprintf(num, sizeof num, "%.4f", drop.curve);
@@ -152,16 +167,20 @@ void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p) {
     const Mat raw = *p;
     s.snapNow = {};
     double head[3];
-    if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadAt(head)) {
+    // over another panel's middle (a swap: vrpanelswap.cpp), no edge snap: it stays where the hand has it
+    const bool overMiddle = SwapHover(s, index, how, raw), swapArmed = SwapArmed(index) >= 0;
+    if (edgesnap::Snaps(how) && s.pinned == kNone && s.glueTo < 0 && !TileAnchored(index) && HeadPoint(head)) {
         edgesnap::Snap<Mat> snap;
-        if (edgesnap::Find(PanelOf(index, s, *p), Others(index), head, &snap)) {
+        if (!overMiddle && edgesnap::Find(PanelOf(index, s, *p), Others(index), head, &snap)) {
             *p = snap.pose;
             s.snapNow = snap.join, s.snapRaw = raw;
         }
         // the desktop screen under a desktop screen (or a PC's display panel under one of its PC's): where
-        // the KDE layout puts it, asked (its answer stays till the next)
-        if (s.Desktop() || (s.remote && !IsWindowPanel(s))) AskKdeSpot(s, index, *p, s.snapNow);
+        // the KDE layout puts it, asked (its answer stays till the next); a swap armed: none (and an
+        // answer on its way is late)
+        if ((s.Desktop() || (s.remote && !IsWindowPanel(s))) && !swapArmed) AskKdeSpot(s, index, *p, s.snapNow);
         else s.kdeSpot = {};
+        if (swapArmed) KdeSpotForget();
     } else {
         s.kdeSpot = {};
     }
@@ -192,7 +211,7 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     Mat p, q;
     double head[3];
     const auto to = g_screens.find(snapped.to);
-    if (snapped.on() && to != g_screens.end() && Snappable(snapped.to, to->second, &q) && ScreenPose(s, &p) && HeadAt(head)) {
+    if (snapped.on() && to != g_screens.end() && Snappable(snapped.to, to->second, &q) && ScreenPose(s, &p) && HeadPoint(head)) {
         s.join = snapped;
         // on it again: the drop fitted its curve to the head's distance (FitCurve), which moves its corners
         // (DropPanel, as the preview judged it)
@@ -203,16 +222,7 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     }
     if (!(s.join == before)) changed.push_back(index);
     // the panels joined to it: still, if they're where the join has them
-    if (ScreenPose(s, &p)) {
-        const SnapPanel me = PanelOf(index, s, p);
-        for (auto &[i, o] : g_screens) {
-            if (i == index || o.join.to != index || !o.join.on()) continue;
-            if (Snappable(i, o, &q) && edgesnap::Holds(PanelOf(i, o, q), me, o.join)) continue;
-            o.join = {};
-            Log(i, "no longer joined: its neighbour moved", o.join);
-            changed.push_back(i);
-        }
-    }
+    Loosen({index}, false, "no longer joined: its neighbour moved", &changed);
     Keep(changed);
 }
 
@@ -296,6 +306,21 @@ std::string JoinsReply() {
 
 bool SetSnapGlowColor(const char *hex) { return barhit::Color(hex, &g_glowColor); }
 
+std::vector<SnapPanel> RoomPanels() { return Others(-1); }
+
+void JoinsAfterMove(const std::vector<int> &moved) {
+    std::vector<int> changed;
+    Loosen(moved, true, "no longer joined: moved off its neighbour", &changed);
+    Keep(changed);
+}
+
+// What a swap goes by (vrpanelswap.cpp): the panels a snap can go to, and how a snap sees one; the glow's colour
+// (a swap's target glows in it too), and the joins kept as one snap's are.
+std::vector<SnapPanel> SnapOthers(int index) { return Others(index); }
+SnapPanel SnapPanelAt(int index, const Screen &s, const Mat &p) { return PanelOf(index, s, p); }
+uint32_t SnapGlowColor() { return g_glowColor; }
+void KeepJoins(const std::vector<int> &changed) { Keep(changed); }
+
 // ---------------------------------------------------------------- the glow
 
 namespace {
@@ -373,6 +398,7 @@ void UpdateSnapGlow() {
         if (g.on >= 0) Place(g, k);
         if (g.alpha <= 0) g.on = -1;
     }
+    UpdateSwapGlow();   // (a swap's target: vrpanelswap.cpp)
 }
 
 }  // namespace ftvr
