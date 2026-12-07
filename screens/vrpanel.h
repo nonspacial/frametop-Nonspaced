@@ -558,8 +558,9 @@ void UpdateSwapGlow();
 // vrjoins.cpp: what a swap and a resize's slide share. HeadPoint, where the head is; FreePanels, the panels
 // a snap can go to but `index` (-1: all) that no hand has; CentrePanelsFor, the centre panels a swap or slide
 // from panel `index` goes by (centrepanel.h: its own, a PC's display panel's its PC's primary monitor's
-// panel, else Screen 1; -1 none in the room; with standIn, one hidden on its own stood in for by the shown
-// panel joined to it nearest its centre point, #23), its own's centre point in out (none: the head at eye);
+// panel, else Screen 1; -1 none in the room; with standIn, one hidden on its own stood in for by the panel
+// of its layout joined to it nearest its centre point, beside it first, #23), its own's centre point in out
+// (none: the head at eye);
 // TellCentre, PC host's display panels and their centre panel (`centre`, from ft-layout; -1: Screen 1;
 // centrepanel::kKeep: as it was); CentreLive, a PC's display panel's stream gone live (its PC's centre
 // asked again when unknown); JudgeLater, joins with an end hidden, judged once both are shown (JudgeDeferred, each
@@ -577,6 +578,8 @@ void SlideHidden(int index, bool shown);
 // vr.cpp: the remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden: its
 // stream stopped, so ft-screens keeps only its place), as a joined row's ghosts; their joins added to *joins.
 std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins);
+// vrjoins.cpp: ParkedHidden's that are still a PC's display panels (one removed since isn't): the ghosts.
+std::vector<edgesnap::Panel<Mat>> PutAwayPanels(std::map<int, edgesnap::Join> *joins);
 // vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
 // resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
 // true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);

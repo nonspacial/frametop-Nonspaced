@@ -50,7 +50,7 @@ void SlideHidden(int index, bool shown) {
         const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt, false);   // (a hidden centre panel itself)
         std::map<int, edgesnap::Join> joins = JoinsNow();
         std::vector<SnapPanel> hidden = HiddenPanels();
-        for (const SnapPanel &p : ParkedHidden(&joins)) hidden.push_back(p);   // (a PC monitor's, put away)
+        for (const SnapPanel &p : PutAwayPanels(&joins)) hidden.push_back(p);   // (a PC monitor's, put away)
         const auto r = joinslide::HideSlide(FreePanels(-1), hidden, joins, index, shown, centres, centreAt, eye);
         std::vector<int> changed;
         for (int i : r.changed) {
