@@ -129,6 +129,9 @@ int ft_vr_gamepad_screen(void);
 int ft_vr_mouse_screen(void);
 // The panel the 3D mouse's laser is on, held press or not (keys_update: Meta to a PC); -1 none.
 int ft_vr_mouse_panel(void);
+// The panel the right controller's laser is on (its content or a popup, showing, nothing paused),
+// for the touch modifiers (compositor.c's touch_target); -1 none.
+int ft_vr_right_laser_panel(void);
 // The relay's wheel in the ~100 ms before it hears ft_vr_mouse_screen() went -1 for a held press, a
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.

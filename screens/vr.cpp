@@ -6223,6 +6223,19 @@ int g_mouseScreen = -1;
 vr::TrackedDeviceIndex_t g_mouseDevice = kNone;  // the 3D mouse's device, from its last event there
 
 
+// The panel the right controller's laser went on last (its content or a popup), -1 after it left.
+// Set in ft_vr_poll from the panels' events (touch modifiers).
+int g_rightScreen = -1;
+vr::TrackedDeviceIndex_t g_rightDevice = kNone;
+
+int ft_vr_right_laser_panel(void) {
+    if (!g_vr || g_paused || g_rightScreen < 0) return -1;
+    const auto it = g_screens.find(g_rightScreen);
+    if (it == g_screens.end() || !it->second.visible) return -1;
+    if (LaserOnFullKeyboard(g_rightDevice, it->second.overlay)) return -1;   // (typing on the keyboard over it)
+    return g_rightScreen;
+}
+
 int ft_vr_mouse_panel(void) {
     if (!g_vr || g_paused || g_mouseScreen < 0) return -1;
     const auto it = g_screens.find(g_mouseScreen);
@@ -6859,7 +6872,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 std::fill(std::begin(s.hover), std::end(s.hover), false);
             }
             // Drop pointer ownership, but never terminate the compositor or apps.
-            g_mouseScreen = -1;
+            g_mouseScreen = g_rightScreen = -1;
             g_press.buttons = 0;
             g_ctrl = g_alt = false;
             for (uint32_t code : {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,
@@ -6935,6 +6948,15 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
             } else if (ours > 0) {
                 g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
+            }
+            // ...and the right controller's (the touch modifiers': ft_vr_right_laser_panel). The left
+            // one's leaving doesn't take it away; a leave from no device does.
+            const bool right = ours < 0 && vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(ev.trackedDeviceIndex) ==
+                                               vr::TrackedControllerRole_RightHand;
+            if (ev.eventType == vr::VREvent_FocusLeave) {
+                if ((right || ours == 0) && g_rightScreen == index) g_rightScreen = -1;
+            } else if (right && (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove)) {
+                g_rightScreen = index, g_rightDevice = ev.trackedDeviceIndex;
             }
             if (ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_ScrollDiscrete ||
                 ev.eventType == vr::VREvent_ScrollSmooth || g_press.buttons)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline test of the input relay's key combinations and modifier taps, of which keys and
 mouse buttons reach the desktop (ft-screens), of dictation (Frametop Voice): the keys that
-start and stop it, and the text it has the relay type, and of Full Keyboard's typing.
+start and stop it, and the text it has the relay type, of Full Keyboard's typing, and of the
+touch modifiers (the right controller's A, B and X touched: Shift, Ctrl and Alt).
 
 Runs the relay's main() against a fake pass-through keyboard, a fake mouse, and two fake nodes
 with volume keys, a keyboard's Consumer Control node and the headset's gpio-keys (pipes), with
@@ -2012,10 +2013,78 @@ def tests():
     check("a VR game runs: ft-screens' word doesn't start it", (reader(), pad_log()), ([], ["gamepad mode: not on (a VR game runs)"]))
     stub["pause"].game = False
     to_relay("keyboard steam")
+    touch_modifiers()
     use(None)
     print("FAILED: " + ", ".join(failures) if failures else "all passed", flush=True)
     shutil.rmtree(OUT, ignore_errors=True)
     os._exit(1 if failures else 0)
+
+
+def touch_modifiers():
+    """The touch modifiers (touchmods.py): the controller reader's "vrtouch right ..." in, keys for
+    ft-screens out, where ft-screens' "keyboard" word says the right laser is (its seventh word)."""
+    def touch(*buttons, wait=0.15):
+        to_relay(" ".join(["vrtouch", "right", *buttons]))
+        time.sleep(wait)
+
+    def laser(word, typing="steam"):
+        to_relay(f"keyboard {typing} 1 0 0 0 {word}")
+        time.sleep(0.05)
+
+    def keys(code, on="desktop"):  # a touch key's press, named for its target, and its release
+        return [f"key {code} 1 touch {on}", f"key {code} 0 touch"]
+    shift, ctrl, alt, f24 = keys(SHIFT), keys(CTRL), keys(ALT), keys(194)
+    typed()
+    laser("desktop")
+    touch("a")
+    check("touch: A held 80 ms on the desktop panel holds Shift there (typing going to Steam or not)", typed(), shift[:1])
+    touch()
+    check("touch: let go, Shift comes up at once", typed(), shift[1:])
+    for _ in range(3):
+        touch("a", wait=0.03)
+        touch(wait=0.03)
+    time.sleep(0.15)
+    check("touch: chatter, each touch shorter than 80 ms: nothing", typed(), [])
+    touch("a", "b")
+    check("touch: A and B, a chord: Shift and Ctrl", typed(), [shift[0], ctrl[0]])
+    touch()
+    check("touch: both let go", typed(), [ctrl[1], shift[1]])
+    touch("x")
+    touch()
+    check("touch: a lone Alt gets F24 before its release (no menu bar)", typed(), alt[:1] + f24 + alt[1:])
+    touch("x")
+    to_relay("notap")  # ft-screens: a laser clicked with a modifier held
+    time.sleep(0.05)
+    touch()
+    check("touch: Alt and a laser's click (Alt+click): no F24", typed(), alt)
+    touch("y")
+    to_relay("vrtouch left a b x")
+    time.sleep(0.15)
+    check("touch: Y holds no key, nor does the left hand", typed(), [])
+    touch()
+    laser("none")
+    touch("a")
+    check("touch: off Frametop's panels (Steam's, a VR game's): nothing", typed(), [])
+    laser("desktop")
+    check("touch: the laser comes onto a panel, A still touched: Shift there", typed(), shift[:1])
+    laser("remote2")
+    check("touch: the laser goes to a remote display: up on the desktop, down on the remote", typed(),
+          [shift[1], keys(SHIFT, "remote2")[0]])
+    pause("on")
+    check("touch: paused: up", typed(), shift[1:])
+    laser("remote2")  # (ft-screens says "none" while paused; the relay holds nothing anyway)
+    check("touch: ...and nothing while paused", typed(), [])
+    pause("off")
+    check("touch: resumed, still touched: down again", typed(), keys(SHIFT, "remote2")[:1])
+    touch()
+    typed()
+    touch("x")
+    laser("desktop")
+    check("touch: a lone Alt moved to another target: F24 there before it comes up, then down on the new one",
+          typed(), keys(ALT, "remote2")[:1] + keys(194, "remote2") + alt[1:] + alt[:1])
+    touch()
+    typed()
+    laser("none")
 
 
 RELAYS = []  # the relay main() makes, for the tests that set its state

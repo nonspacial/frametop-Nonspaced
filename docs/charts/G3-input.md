@@ -7,7 +7,7 @@ Covers the input relay (device roles, grabs, bindings, the typing target, the fd
 
 Models:
 
-- `G3-input-Keys.tla` (module `G3Keys`): every key and button that goes down comes up on the target it went down on. Configs: `Buttons`, `ButtonsRestart`, `Host`, `Keys`, `Mods`, `Stay`.
+- `G3-input-Keys.tla` (module `G3Keys`): every key and button that goes down comes up on the target it went down on. Configs: `Buttons`, `ButtonsRestart`, `Host`, `Keys`, `Mods`, `Stay`, `Touch`.
 - `G3-input-Laser.tla` (module `G3Laser`): one owner for each hand's laser, and one holder of the trigger. Configs: `Code`, and `Waits` (let-go waits for a touch to end).
 
 Results at `78e93b1`:
@@ -26,6 +26,8 @@ Results at `78e93b1`:
 The DEE-222 stuck-keys fix (`956ed81`) is drawn green.
 
 Results with the fixes (`4606ad0`): every rule holds in every config, 34 runs. States per run: Keys 52 (Buttons) to 252 (Host); Laser 82 (Code) and 70 (Waits). The models now describe the fixed code. To see the old breaks, check out `f85dff9` and run its copy of the models. Undoing K4 and K5 in the Laser model, or K6 and K7 in the Keys model, brings the old counts and breaks back, so the rules aren't vacuous.
+
+Touch modifiers (#27; `input/touchmods.py`, `screens/touchmods.h`) are the Keys model's `Touch` config: a modifier held while the right controller's A, B or X is touched, on the panel the right laser is on (the desktop or a remote display), let go and pressed again when the target changes, and let go while paused. Two rules of its own beside the four: `TouchWhereItWentDown` (a touch key is down only where ft-screens noted it went, so its release goes there) and `TouchFollowsLaser` (with the relay caught up, it's down exactly while touched on a panel, on that panel). All six hold (2736 states, 2026-12-07). The first design let ft-screens put a press on the target it saw then, not the one the relay named; a laser that moved twice before the relay heard left the key on a panel the relay never let go of until the touch ended (`TouchFollowsLaser`, Next -> Hear -> LaserMoves -> RelayHold -> LaserMoves). So the relay names the target with each press.
 
 The Laser model's `Waits` config (let-go paths wait for a touch) was the other way to fix K5. The fix took the code's way instead: the touch goes, with its trigger up. Both configs hold.
 
