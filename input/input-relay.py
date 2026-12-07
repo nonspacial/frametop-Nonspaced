@@ -1621,17 +1621,12 @@ class Relay:
             else:
                 self.reply(addr, {"t": "event", "id": VR_DEVICE, "path": "", "name": "Steam Frame controllers",
                              "type": "vr", "code": button, "value": value})
-        side, _, name = button.partition("/")
-        if value == 1 and side == "right" and name in touchmods.FACE:
-            # A touched face button pressed: its touch modifier comes up first (ft-screens processes
-            # its datagrams in order), so the press does what its mapping does, without Shift.
-            self.touch.press(name)
-            self.touch_tell(now)
-        if self.touch_after.hold(button, value, self.touch.waiting()):
-            # ft-screens' socket had no room for that touch set: the mapping goes once it has, and the
-            # right hand's buttons after it too, so their order holds (touch_tell); the left's don't wait
-            return
-        self.vr_action(button, value, now)
+        # A touched face button's press takes its touch modifier out first, so the press does what its mapping
+        # does, without Shift; a set ft-screens' socket had no room for holds the right hand's mappings back,
+        # in order, until it has gone (the left's don't wait): touchmods.button
+        self.touch.block(self.pause.paused or self.pause.game)
+        touchmods.button(self.touch, self.touch_after, button, value, now, self.touch_send,
+                         lambda b, v: self.vr_action(b, v, now))
 
     def vr_action(self, button, value, now):
         """A Frame controller button's mapping (controller_buttons), if it has one."""
@@ -2184,20 +2179,18 @@ class Relay:
         """ft-screens hears the touch set (touchmods.TouchSet), when it's due: empty while paused or
         while a VR game runs."""
         self.touch.block(self.pause.paused or self.pause.game)
-        msg = self.touch.due(now)
-        if msg is not None:
-            try:
-                self.screens_sock.sendto(msg.encode(), SCREENS)
-            except BlockingIOError:
-                self.touch.failed(now)  # its socket is full: due again after touchmods.RETRY, a let-go included
-                return
-            except OSError:
-                pass  # ft-screens not running: nothing of theirs is down there
-            self.touch.delivered(now)
-        # The mapped buttons that waited behind a touch set (a press's cancel), in order, once ft-screens
-        # has what's wanted: just sent, or had already (the set that didn't go was taken back).
-        for button, value in self.touch_after.take(self.touch.waiting()):
-            self.vr_action(button, value, now)
+        # (the mapped buttons that waited behind a set go once it has: touchmods.tell)
+        touchmods.tell(self.touch, self.touch_after, now, self.touch_send, lambda b, v: self.vr_action(b, v, now))
+
+    def touch_send(self, msg):
+        """A touch set to ft-screens: False if its socket had no room (touchmods.tell)."""
+        try:
+            self.screens_sock.sendto(msg.encode(), SCREENS)
+        except BlockingIOError:
+            return False
+        except OSError:
+            pass  # ft-screens not running: nothing of theirs is down there
+        return True
 
     def to_here(self, code, value):
         """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>

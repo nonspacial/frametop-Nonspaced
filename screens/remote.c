@@ -9,7 +9,8 @@
 // much of it you see ("attention") go the other way; the protocol is in ft-stream.cpp. A
 // room's panel also hears "leave" when the pointer has left it (pointer_on, below). Key and
 // pointer input waits for a stream to take it (ft-stream's "input": ready, below), and a key's or
-// a button's press or release its socket has no room for waits there, in order (say_ordered).
+// a button's press or release its socket has no room for waits there, in order (say_ordered), each
+// press its host has down keeping a place for its release.
 //
 // Commands (on @ft_screens, from ft-layout):
 //   remote <N> start <client> <host> <app> <W>x<H> <fps> <kbit/s> <metres> [key=APP] [label]
@@ -62,13 +63,20 @@
 #define WLR_USE_UNSTABLE
 #include <wlr/util/log.h>
 
-// An ordered message is at most this long ("blur keep" with its codes), and at most this many wait. A press
-// waits only while half of them are free: the other half is for releases, so a press that waits never
-// loses its release (one for each key and button held, at most).
+// An ordered message is at most this long ("blur keep" with its codes), and at most this many wait. Each
+// press its host has down from here keeps a place among them for its release (struct remote's down), so
+// a press is taken only while its release would find room too (council round 3, R1: a half for presses
+// and a half for releases let a release take the place of one held from before the socket filled).
 #define FT_REMOTE_QUEUED 176
 #ifndef FT_REMOTE_QUEUE
 #define FT_REMOTE_QUEUE 64
 #endif
+// What a host has down from here, in struct remote's down: a key's code (a key, a touch's key and someone
+// else's are one key there: ft-stream's Keys), a mouse button's with FT_REMOTE_BUTTON, typing's focus (the
+// shared clipboard went there: "blur" brings it back) and gamepad mode's pad ("pad off").
+#define FT_REMOTE_BUTTON 0x10000u
+#define FT_REMOTE_FOCUS 0x20000u
+#define FT_REMOTE_PAD 0x20001u
 
 struct remote {
     bool used;
@@ -97,6 +105,15 @@ struct remote {
     // socket had no room for, oldest first: they go as it has room (writable), and with the connection.
     char queue[FT_REMOTE_QUEUE][FT_REMOTE_QUEUED];
     unsigned queue_at, queued;
+    // What its host has down from here (FT_REMOTE_BUTTON above): each press its socket took, sent or waiting,
+    // whose release it hasn't taken yet (one for each press). Each keeps a place in the queue for that release (queued + n_down
+    // never passes FT_REMOTE_QUEUE); a release of anything else goes nowhere (its press didn't either).
+    uint32_t down[FT_REMOTE_QUEUE];
+    unsigned n_down;
+    // Ring buffers taken off the panel whose "release" its socket had no room for: they go as it has room,
+    // after what waits in order (council round 3, R3: dropped, a KWin window's stream ran out of its three
+    // and its picture stopped). Forgotten with the ring and the connection.
+    bool owed[3];
 };
 
 // How long an ft-stream asked to end gets before SIGKILL: its way out stops the connection, then
@@ -142,41 +159,99 @@ static bool say(struct remote *r, const char *fmt, ...) {
     return n > 0 && n < (int)sizeof msg && send(r->fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) == n;
 }
 
-// The ordered messages that waited go, oldest first, while the socket has room; with none left it's
-// no longer watched for room (issue #36: a key-up the socket had no room for was lost, and the key stayed
-// down on the host).
+// Its socket is watched for room while something waits for it.
+static void watch(struct remote *r) {
+    const bool owed = r->owed[0] || r->owed[1] || r->owed[2];
+    if (r->source) wl_event_source_fd_update(r->source, WL_EVENT_READABLE | (r->queued || owed ? WL_EVENT_WRITABLE : 0));
+}
+
+// Ring buffer i is off the panel: it goes back to the stream, now or as its socket has room.
+static void give_back(struct remote *r, int i) {
+    r->owed[i] = !say(r, "release %d", i);
+    if (r->owed[i]) watch(r);
+}
+
+// The ordered messages that waited go, oldest first, while the socket has room, then the ring buffers owed
+// back; with none left it's no longer watched for room (issue #36: a key-up the socket had no room for was
+// lost, and the key stayed down on the host).
 static void flush(struct remote *r) {
     while (r->queued && r->fd >= 0) {
         const char *m = r->queue[r->queue_at];
         if (send(r->fd, m, strlen(m), MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
         r->queue_at = (r->queue_at + 1) % FT_REMOTE_QUEUE, --r->queued;   // (gone, or the stream is: it closes)
     }
-    if (r->source) wl_event_source_fd_update(r->source, WL_EVENT_READABLE | (r->queued ? WL_EVENT_WRITABLE : 0));
+    for (int i = 0; i < 3; ++i)
+        if (r->owed[i] && say(r, "release %d", i)) r->owed[i] = false;
+    watch(r);
 }
 
-// A message whose order matters: a key's or a button's press or release (press: true for a press), a
-// button's move, focus, blur. It goes now, or waits behind those before it until the socket has room.
-static void say_ordered(struct remote *r, bool press, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-static void say_ordered(struct remote *r, bool press, const char *fmt, ...) {
-    if (r->fd < 0) return;
+// The places in the queue no press keeps for its release.
+static unsigned room(const struct remote *r) { return FT_REMOTE_QUEUE - r->queued - r->n_down; }
+
+// Where `id` is in what its host has down (-1: it isn't).
+static int down_at(const struct remote *r, uint32_t id) {
+    for (unsigned i = 0; i < r->n_down; ++i)
+        if (r->down[i] == id) return (int)i;
+    return -1;
+}
+
+static void forget_down(struct remote *r, unsigned i) { r->down[i] = r->down[--r->n_down]; }
+
+// msg goes now, or waits behind those before it; `keep`: the places it leaves free besides its own (a
+// press's: one, for its release). False if there's no room for it.
+static bool put(struct remote *r, const char *msg, int n, unsigned keep) {
+    if (!r->queued && room(r) >= keep &&
+        (send(r->fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) == n || (errno != EAGAIN && errno != EWOULDBLOCK)))
+        return true;   // (it went, or the stream is gone: its socket closes)
+    if (room(r) < keep + 1) return false;
+    memcpy(r->queue[(r->queue_at + r->queued++) % FT_REMOTE_QUEUE], msg, (size_t)n + 1);
+    watch(r);
+    return true;
+}
+
+// A message whose order matters, and what it is to what the host has down:
+//   FT_SAY_PRESS    `id` goes down there: it's taken only while its release would find room too, so a
+//                   press that went is never left without its release; one that finds none goes nowhere
+//   FT_SAY_RELEASE  `id` comes up there: it goes (in its press's place) if its press went, and nowhere if not
+//   FT_SAY_OTHER    a button's move: it goes if there's a place nobody keeps
+// A press of what's down there already keeps a place of its own: each release goes (the wearer's and someone
+// else's button on one host are one button there, and each lets go of it).
+// It goes now, or waits behind those before it until the socket has room. A press that also brings the
+// shared clipboard there (a typing key's: `focus`) keeps a place for the blur that brings it back too.
+// True if it went or waits.
+enum say_is { FT_SAY_PRESS, FT_SAY_RELEASE, FT_SAY_OTHER };
+static bool ordered(struct remote *r, enum say_is is, uint32_t id, bool focus, const char *msg, int n) {
+    if (r->fd < 0 || n <= 0 || n >= FT_REMOTE_QUEUED) return false;
+    const int at = down_at(r, id);
+    if (is == FT_SAY_RELEASE) {
+        if (at < 0) {
+            wlr_log(WLR_DEBUG, "remote %d: \"%s\" goes nowhere: its press didn't go", r->index + 1, msg);
+            return false;
+        }
+        forget_down(r, (unsigned)at);
+    }
+    focus = focus && is == FT_SAY_PRESS && down_at(r, FT_REMOTE_FOCUS) < 0;
+    if (!put(r, msg, n, (is == FT_SAY_PRESS) + focus)) {
+        wlr_log(WLR_ERROR, "remote %d: its socket has had no room for %u messages, \"%s\" dropped", r->index + 1, r->queued, msg);
+        return false;
+    }
+    if (is == FT_SAY_PRESS) r->down[r->n_down++] = id;
+    if (focus) r->down[r->n_down++] = FT_REMOTE_FOCUS;
+    return true;
+}
+static void say_ordered(struct remote *r, enum say_is is, uint32_t id, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static void say_ordered(struct remote *r, enum say_is is, uint32_t id, const char *fmt, ...) {
     char msg[FT_REMOTE_QUEUED];
     va_list a;
     va_start(a, fmt);
     const int n = vsnprintf(msg, sizeof msg, fmt, a);
     va_end(a);
-    if (n <= 0 || n >= (int)sizeof msg) return;
-    if (!r->queued && (send(r->fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) == n || (errno != EAGAIN && errno != EWOULDBLOCK)))
-        return;   // (it went, or the stream is gone: its socket closes)
-    if (r->queued >= (press ? FT_REMOTE_QUEUE / 2 : FT_REMOTE_QUEUE)) {
-        wlr_log(WLR_ERROR, "remote %d: its socket has had no room for %u messages, \"%s\" dropped", r->index + 1, r->queued, msg);
-        return;
-    }
-    memcpy(r->queue[(r->queue_at + r->queued++) % FT_REMOTE_QUEUE], msg, (size_t)n + 1);
-    if (r->queued == 1 && r->source) wl_event_source_fd_update(r->source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
+    ordered(r, is, id, false, msg, n);
 }
 
 // Drops the ring's imports and closes its buffers (a new ring came, or the screen went).
 static void forget_ring(struct remote *r) {
+    memset(r->owed, 0, sizeof r->owed);   // (none of these is the new ring's)
     if (!r->have_ring) return;
     for (int i = 0; i < 3; ++i) {
         ft_vr_forget(&r->ring[i]);
@@ -193,6 +268,8 @@ static void disconnect(struct remote *r) {
     r->fd = -1;
     r->ready = false;
     r->queue_at = r->queued = 0;   // (what waited goes nowhere: the host lets go of what came before)
+    r->n_down = 0;
+    memset(r->owed, 0, sizeof r->owed);
 }
 
 // It takes input from here on: nothing ft-screens held there reached its host (what was said before went
@@ -233,11 +310,12 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
         wlr_log(WLR_INFO, "remote %d: %ux%u buffers, modifier 0x%llx", r->index + 1, w, h, modifier);
         return;  // the fds are the ring's now
     } else if (sscanf(msg, "frame %d", &i) == 1 && r->have_ring && i >= 0 && i < 3) {
+        r->owed[i] = false;   // (it's the stream's again)
         if (ft_vr_screen_present(r->index, &r->ring[i], &r->ring[i])) {
-            if (r->shown >= 0 && r->shown != i) say(r, "release %d", r->shown);
+            if (r->shown >= 0 && r->shown != i) give_back(r, r->shown);
             r->shown = i;
         } else {
-            say(r, "release %d", i);
+            give_back(r, i);
         }
     }
     for (int k = 0; k < nfds; ++k) close(fds[k]);
@@ -453,30 +531,39 @@ void ft_remote_event(const struct ft_event *e) {
         return;
     }
     if (e->type == FT_MOTION || e->type == FT_BUTTON || e->type == FT_SCROLL) pointer_on(r->index);
-    if (!r->ready) return;   // (its connection isn't up: nothing reaches its host)
+    // A button's release goes through the stream its press went down on, whether or not the one under the
+    // laser takes input yet (council round 3, R2: a press on a live panel released over one still connecting
+    // went nowhere, and the button stayed down on the first host).
+    struct remote *by = r;
+    const int b = (int)e->button - BTN_LEFT;
+    if (e->type == FT_BUTTON && b >= 0 && b < 8) {
+        if (e->pressed) {
+            if (r->ready) g_pressed_on[b] = r->index;
+        } else if (g_pressed_on[b] >= 0) {
+            by = find(g_pressed_on[b]);   // (NULL: that stream went, and its host let go of the button)
+            g_pressed_on[b] = -1;
+        }
+    }
     const int w = r->have_ring ? r->ring[0].width : r->width, h = r->have_ring ? r->ring[0].height : r->height;
+    const bool inside = e->x >= 0 && e->y >= 0 && e->x < w && e->y < h;
+    if (e->type == FT_BUTTON && !e->pressed && by != r) {
+        if (r->ready && inside) say(r, "move %.1f %.1f", e->x, e->y);
+        if (by) say_ordered(by, FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button, "button %u 0", e->button);
+        wlr_log(WLR_INFO, "remote %d: button %u up at %.0f,%.0f (through the stream it went down on, %s)", r->index + 1,
+                e->button, e->x, e->y, by ? "remote" : "gone");
+        return;
+    }
+    if (!r->ready) return;   // (its connection isn't up: nothing reaches its host)
     switch (e->type) {
         case FT_MOTION:
             say(r, "move %.1f %.1f", e->x, e->y);
             break;
-        case FT_BUTTON: {
-            struct remote *by = r;
-            const int b = (int)e->button - BTN_LEFT;
-            if (b >= 0 && b < 8) {
-                if (e->pressed) {
-                    g_pressed_on[b] = r->index;
-                } else {
-                    struct remote *p = input_to(g_pressed_on[b]);
-                    if (p && p->fd >= 0) by = p;
-                    g_pressed_on[b] = -1;
-                }
-            }
-            if (e->x >= 0 && e->y >= 0 && e->x < w && e->y < h) say_ordered(r, e->pressed, "move %.1f %.1f", e->x, e->y);
-            say_ordered(by, e->pressed, "button %u %d", e->button, e->pressed ? 1 : 0);
-            wlr_log(WLR_INFO, "remote %d: button %u %s at %.0f,%.0f%s", r->index + 1, e->button, e->pressed ? "down" : "up",
-                    e->x, e->y, by != r ? " (through the stream it went down on)" : "");
+        case FT_BUTTON:
+            if (inside) say_ordered(r, FT_SAY_OTHER, 0, "move %.1f %.1f", e->x, e->y);
+            say_ordered(r, e->pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button, "button %u %d", e->button,
+                        e->pressed ? 1 : 0);
+            wlr_log(WLR_INFO, "remote %d: button %u %s at %.0f,%.0f", r->index + 1, e->button, e->pressed ? "down" : "up", e->x, e->y);
             break;
-        }
         case FT_SCROLL:
             say(r, "scroll %.3f %.3f", e->dx, e->dy);
             break;
@@ -485,39 +572,58 @@ void ft_remote_event(const struct ft_event *e) {
     }
 }
 
+// A press goes to a stream that takes input; a release goes wherever its press went (say_ordered).
+static struct remote *key_to(int index, bool pressed) { return pressed ? input_to(index) : find(index); }
+
+// A typing key's press brings the shared clipboard there, as "focus" does (ft-stream's g_clip.Focus): it
+// keeps a place for the blur that brings it back too. A touch's key and someone else's don't.
 void ft_remote_key(int index, uint32_t code, bool pressed) {
-    struct remote *r = input_to(index);
-    if (r) say_ordered(r, pressed, "key %u %d", code, pressed ? 1 : 0);
+    struct remote *r = key_to(index, pressed);
+    if (!r) return;
+    char msg[32];
+    ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, true, msg, snprintf(msg, sizeof msg, "key %u %d", code, pressed ? 1 : 0));
 }
 
 void ft_remote_touch_key(int index, uint32_t code, bool pressed) {
-    struct remote *r = input_to(index);
-    if (r) say_ordered(r, pressed, "key %u %d touch", code, pressed ? 1 : 0);
+    struct remote *r = key_to(index, pressed);
+    if (r) say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "key %u %d touch", code, pressed ? 1 : 0);
 }
 
 void ft_remote_focus(int index) {
     struct remote *r = find(index);
-    if (r) say_ordered(r, true, "focus");
+    if (r) say_ordered(r, FT_SAY_PRESS, FT_REMOTE_FOCUS, "focus");
 }
 
+// Every key there comes up but those kept, the pad goes and the clipboard comes back: their places in the
+// queue are the blur's (a blur that lets go of nothing needs one nobody keeps).
 void ft_remote_blur(int index, const uint32_t *keep, unsigned n) {
     struct remote *r = find(index);
-    if (!r) return;
-    char words[160] = "";
-    for (unsigned i = 0, at = 0; i < n && at < sizeof words - 12; ++i)
-        at += (unsigned)snprintf(words + at, sizeof words - at, " %u", keep[i]);
-    if (n) say_ordered(r, false, "blur keep%s", words);
-    else say_ordered(r, false, "blur");
+    if (!r || r->fd < 0) return;
+    char msg[FT_REMOTE_QUEUED] = "blur";
+    for (unsigned i = 0, at = 4; i < n && at < sizeof msg - 12; ++i)
+        at += (unsigned)snprintf(msg + at, sizeof msg - at, "%s %u", i ? "" : " keep", keep[i]);
+    for (unsigned i = r->n_down; i-- > 0;) {
+        bool kept = (r->down[i] & FT_REMOTE_BUTTON) != 0;   // (ft-stream's buttons stay down)
+        for (unsigned k = 0; k < n && !kept; ++k) kept = r->down[i] == keep[k];
+        if (!kept) forget_down(r, i);
+    }
+    if (!put(r, msg, (int)strlen(msg), 0))
+        wlr_log(WLR_ERROR, "remote %d: its socket has had no room for %u messages, \"%s\" dropped", r->index + 1, r->queued, msg);
 }
 
 void ft_remote_pad(int index, const char *msg) {
-    struct remote *r = input_to(index);
+    struct remote *r = key_to(index, strcmp(msg, "pad off") != 0);
     if (!r) return;
     unsigned b;
     int lt, rt, lx, ly, rx, ry;
-    if (strcmp(msg, "pad off") == 0) say_ordered(r, false, "pad off");
-    else if (sscanf(msg, "pad %x %d %d %d %d %d %d", &b, &lt, &rt, &lx, &ly, &rx, &ry) == 7)
-        say(r, "pad %x %d %d %d %d %d %d", b, lt, rt, lx, ly, rx, ry);
+    if (strcmp(msg, "pad off") == 0) {
+        say_ordered(r, FT_SAY_RELEASE, FT_REMOTE_PAD, "pad off");
+    } else if (sscanf(msg, "pad %x %d %d %d %d %d %d", &b, &lt, &rt, &lx, &ly, &rx, &ry) == 7) {
+        // the host gets a pad with the first, and keeps it till "pad off": that keeps a place for it
+        const bool had = down_at(r, FT_REMOTE_PAD) >= 0;
+        if ((had || room(r) >= 1) && say(r, "pad %x %d %d %d %d %d %d", b, lt, rt, lx, ly, rx, ry) && !had)
+            r->down[r->n_down++] = FT_REMOTE_PAD;
+    }
 }
 
 // --- input from someone else of a Together room (remote.h)
@@ -526,9 +632,9 @@ static struct remote *peer_stream(int index) {
     struct remote *r = find(index);
     return r && !is_peer(r) && r->fd >= 0 ? r : NULL;
 }
-static struct remote *peer_input(int index) {
+static struct remote *peer_input(int index, bool pressed) {
     struct remote *r = peer_stream(index);
-    return r && r->ready ? r : NULL;
+    return r && (r->ready || !pressed) ? r : NULL;   // (a release goes where its press went: say_ordered)
 }
 
 bool ft_remote_peer_size(int index, int *width, int *height) {
@@ -539,12 +645,13 @@ bool ft_remote_peer_size(int index, int *width, int *height) {
 }
 
 void ft_remote_peer_event(const struct ft_event *e) {
-    struct remote *r = peer_input(e->screen);
+    struct remote *r = peer_input(e->screen, e->type != FT_BUTTON || e->pressed);
     if (!r) return;
     if (e->type == FT_MOTION) say(r, "move %.1f %.1f", e->x, e->y);
     if (e->type == FT_BUTTON) {
-        say_ordered(r, e->pressed, "move %.1f %.1f", e->x, e->y);
-        say_ordered(r, e->pressed, "button %u %d", e->button, e->pressed ? 1 : 0);
+        if (r->ready) say_ordered(r, FT_SAY_OTHER, 0, "move %.1f %.1f", e->x, e->y);
+        say_ordered(r, e->pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, FT_REMOTE_BUTTON | e->button, "button %u %d", e->button,
+                    e->pressed ? 1 : 0);
         wlr_log(WLR_INFO, "remote %d: someone else's button %u %s at %.0f,%.0f", r->index + 1, e->button, e->pressed ? "down" : "up", e->x, e->y);
     } else if (e->type == FT_SCROLL) {
         say(r, "scroll %.3f %.3f", e->dx, e->dy);
@@ -552,8 +659,8 @@ void ft_remote_peer_event(const struct ft_event *e) {
 }
 
 void ft_remote_peer_key(int index, uint32_t code, bool pressed) {
-    struct remote *r = peer_input(index);
-    if (r) say_ordered(r, pressed, "peerkey %u %d", code, pressed ? 1 : 0);
+    struct remote *r = peer_input(index, pressed);
+    if (r) say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "peerkey %u %d", code, pressed ? 1 : 0);
 }
 
 bool ft_remote_held(void) {

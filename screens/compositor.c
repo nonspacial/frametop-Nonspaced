@@ -156,7 +156,6 @@ struct server {
     bool touch_armed;        // ...Y touched, the gate open: move-all armed (logged as it changes)
     bool touch_idle;         // ...nothing touched nor down, and the beams and move-all told so: nothing to step
     struct ft_holds holds;   // who holds each modifier where: the relay's keys, a touch (touchmods.h)
-    bool f24_dropped;        // the relay's F24 went nowhere (a touch modifier was down there): so does its release
     struct wlr_xdg_shell *xdg_shell;
     struct wlr_xdg_decoration_manager_v1 *decoration;
     struct wl_listener new_toplevel, new_decoration, new_surface;
@@ -989,7 +988,6 @@ static void schedule(struct server *s) {
 
 // Each tick: SteamVR events, and frame callbacks for screens that committed and are due.
 static void release_all_keys(struct server *s, char *reply, int size);
-static void touch_step(struct server *s);
 static int tick(int fd, uint32_t mask, void *data) {
     struct server *s = data;
     const bool denied = s->vr && !ft_pin_allowed();
@@ -1112,10 +1110,15 @@ static void keyboard_enter(struct server *s, struct wlr_surface *surface) {
     wlr_seat_keyboard_notify_modifiers(s->seat, &s->keyboard.modifiers);
 }
 
-// Every key ft-screens holds comes up, on the focused screen (or with the next focus).
-static void touch_forget(struct server *s, int target);
+// Every key ft-screens holds comes up, on the focused screen (or with the next focus). The touch modifiers
+// there first, their own way (touchmods.h's ft_touch_target_letgo: a lone Alt's F24 first; council round 3,
+// R5: a bare Alt-up with the rest opened an app's menu bar); still touched, they go down again.
+static void touch_send(struct server *s, const struct ft_touch_key *k);
 static void release_keys(struct server *s, const char *why) {
-    touch_forget(s, FT_TOUCH_DESKTOP);   // (the touch modifiers there come up with the rest, and go down again if still wanted)
+    const struct ft_touch_step up = ft_touch_target_letgo(&s->touch, FT_TOUCH_DESKTOP,
+                                                          ft_holds_other_mods(&s->holds, FT_TOUCH_DESKTOP, FT_BY_TOUCH));
+    for (unsigned i = 0; i < up.n; ++i) touch_send(s, &up.key[i]);
+    s->touch_idle = false;
     ft_holds_drop(&s->holds, FT_TOUCH_DESKTOP);
     if (!remote_index(s->peer.screen)) ft_peer_keys_gone(&s->peer);  // someone else's in a Together room are among them
     for (size_t n = s->keyboard.num_keycodes; n && s->keyboard.num_keycodes; --n) {
@@ -1131,7 +1134,6 @@ static void release_keys(struct server *s, const char *why) {
 // FT_MODIFIER_RELEASES times, in ft-screens' state and in KWin, whether ft-screens holds it or
 // not (KWin can hold one ft-screens let go, or count one press twice); then the focused screen
 // gets the keyboard again, which KWin takes as a fresh start.
-static void touch_send(struct server *s, const struct ft_touch_key *k);
 static void release_all_keys(struct server *s, char *reply, int size) {
     const size_t held = s->keyboard.num_keycodes;
     const uint32_t stuck = s->keyboard.modifiers.depressed;
@@ -1144,7 +1146,6 @@ static void release_all_keys(struct server *s, char *reply, int size) {
     if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) remote_blur(s, s->key_remote);
     s->waiting.n = 0;  // (nothing has them down: there is nothing to let go)
     ft_holds_clear(&s->holds);
-    s->f24_dropped = false;
     release_keys(s, "release all keys");
     // ...and ft-screens' own idea of them (window drag's Super, a carry's Ctrl and Alt): a relay that
     // restarted with one held never sends its release
@@ -1341,23 +1342,15 @@ void ft_screens_remote_reset(int index) {
 // Typing leaves remote screen `index` (ft-stream's "blur"): every key the relay's keys hold there comes
 // up, but not a touch modifier's on a Moonlight stream, which the right laser may still hold there: it
 // comes up only the touch's way (the laser leaving, the gate closing, the thumb lifting), with its F24
-// guard (a KWin window and a Together panel know "blur keep" too); a Mac lets go of every key (ft_touch_blur).
-static void touch_forget(struct server *s, int target) { ft_touch_forget(&s->touch, target); }
+// guard (a KWin window and a Together panel know "blur keep" too); a Mac lets go of every key, and the touch
+// presses its own again (touchmods.h's ft_touch_blur_at).
 static void remote_blur(struct server *s, int index) {
     uint32_t keep[FT_HOLDS_MAX];
-    const unsigned n = ft_holds_codes(&s->holds, index, FT_BY_TOUCH, keep);
+    unsigned n;
     const char *app = ft_remote_app(index);
-    switch (ft_touch_blur(app ? app : "", n)) {
-        case FT_BLUR_KEEP:   // the backend lets go of every key but the touch's
-            ft_remote_blur(index, keep, n);
-            ft_holds_drop_by(&s->holds, index, FT_BY_KEYS);
-            break;
-        case FT_BLUR_PLAIN:  // every key comes up there (a Mac, or none of the touch's): it presses its own again
-            ft_remote_blur(index, NULL, 0);
-            touch_forget(s, index);
-            ft_holds_drop(&s->holds, index);
-            break;
-    }
+    ft_touch_blur_at(&s->touch, &s->holds, index, app ? app : "", keep, &n);
+    ft_remote_blur(index, keep, n);
+    s->touch_idle = false;
 }
 
 // A touch modifier's key (ft_touch_apply, ft_touch_letgo_keys) to its target, as touchmods.h's
@@ -1368,13 +1361,9 @@ static void remote_blur(struct server *s, int index) {
 // the wearer's hand there first, on a PC someone of a Together room is at too (own_hand). To a remote
 // display it goes marked as the touch's (ft_remote_touch_key: no clipboard moment there, as typing has).
 static void touch_send(struct server *s, const struct ft_touch_key *k) {
-    const bool remote = k->target >= 0;
-    if (remote && !ft_remote_is(k->target)) {  // its stream went: nothing is down there
-        if (ft_touch_own_mod(k->code)) ft_holds_drop(&s->holds, k->target);
-        return;
-    }
-    const struct ft_touch_route r =
-        ft_touch_route_of(&s->touch, &s->holds, k, ft_vr_carry_active(), remote && peer_at_host(s, k->target));
+    const bool remote = k->target >= 0, gone = remote && !ft_remote_is(k->target);   // (gone: nothing is down there)
+    const struct ft_touch_route r = ft_touch_route_of(&s->touch, &s->holds, k, ft_vr_carry_active(),
+                                                      remote && !gone && peer_at_host(s, k->target), gone);
     if (!r.go) return;
     if (r.own) own_hand(s);
     if (remote) ft_remote_touch_key(k->target, k->code, k->value != 0);
@@ -1411,6 +1400,9 @@ static void touch_step(struct server *s) {
         ft_touch_heard(&s->touch, 0);
         wlr_log(WLR_INFO, "touch modifiers: no touch set from the input relay for %d s", TOUCH_QUIET_MS / 1000);
     }
+    // The 3D mouse's carry over: what it took as its mode, which never went down on the desktop, goes down
+    // there now if still wanted (touchmods.h's ft_touch_carry_over; council round 3, Opus F1)
+    if (s->touch.n && !ft_vr_carry_active()) ft_touch_carry_over(&s->touch);
     // Nothing touched nor down (or Steam's PIN lock): no beam, nothing armed, and nothing to look up each
     // tick (the laser's panel and Full Keyboard over it, each hand's aim): said once as it goes so.
     if (ft_touch_idle(&s->touch) || (s->vr && !ft_pin_allowed())) {
@@ -1479,20 +1471,11 @@ static void handle_key(struct server *s, uint32_t code, int value, enum ft_key_t
     if (kind == FT_RELAY_DROP) return (void)snprintf(reply, size, "ok not a key or mouse button");
     const bool remote = to != FT_KEY_HERE && s->key_remote >= 0 && ft_remote_is(s->key_remote);
     // The relay's guard F24 (before a bound Meta tap's release, "key 194 1 guard") goes nowhere where
-    // a touch modifier is down (touchmods.h): that already keeps the tap from being one, and a terminal
-    // would type it. Nor its release. A real F24, or a keys: mapping's, goes as any key.
-    if (to == FT_KEY_GUARD && code == KEY_F24 && value &&
-        !ft_touch_f24_ok(&s->touch, remote ? s->key_remote : FT_TOUCH_DESKTOP)) {
-        s->f24_dropped = true;
+    // a touch modifier is down, nor then its release (touchmods.h's ft_touch_guard_drops).
+    if (ft_touch_guard_drops(&s->touch, code, value, to == FT_KEY_GUARD, remote ? s->key_remote : FT_TOUCH_DESKTOP))
         return (void)snprintf(reply, size, "ok F24 not needed: a touch modifier is down there");
-    }
-    if (to == FT_KEY_GUARD && code == KEY_F24 && !value && s->f24_dropped) {
-        s->f24_dropped = false;
-        return (void)snprintf(reply, size, "ok F24 not needed");
-    }
-    // A key the desktop has down for the relay's keys, not only for a touch (touchmods.h's holds).
-    const bool desk = key_held(&s->keyboard, code) && (!ft_holds_by(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_TOUCH) ||
-                                                       ft_holds_by(&s->holds, FT_TOUCH_DESKTOP, code, FT_BY_KEYS));
+    // A key the desktop has down for the relay's keys, not only for a touch (touchmods.h's ft_touch_desk_has).
+    const bool desk = ft_touch_desk_has(&s->holds, code, key_held(&s->keyboard, code));
     // Frunner's search has the typing, except for the release of a key the desktop holds.
     if (spot_open(s) && (value || !desk)) {
         char msg[32];

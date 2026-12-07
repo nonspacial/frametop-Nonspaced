@@ -256,6 +256,48 @@ check("the set went: every press it took, each with its release, and nothing of 
 check("...the last ones in order", got[-3:], [("right/x", 1), ("right/b", 0), ("right/x", 0)])
 check("Y pressed again later: it goes", q.hold("right/y", 1, False), False)
 
+# Council round 3, R4: what ft-screens hears, and when a mapping acts (the relay's keys of A's mapping go to
+# ft-screens too), through touchmods.button and tell as the relay calls them. A touched A pressed while
+# ft-screens' socket is full: its cancel ("touch") is owed. A let go and touched again, past DEBOUNCE, the set
+# is back to what ft-screens had ("touch a"), but the cancel still goes first, then A's mapping, then the
+# newer set: before, the mapping went with Shift still held there, and no cancel ever went.
+wire, room = [], [True]
+ts, aq = tm.TouchSet(), tm.AfterTouch()
+
+
+def send(msg):
+    if room[0]:
+        wire.append(msg)
+    return room[0]
+
+
+def act(name, value):
+    wire.append(f"{name} {value}")
+
+
+def reader(touched, down, at):
+    """The controller reader's "vrtouch right ...", as the relay takes it."""
+    ts.touch(set(touched), at)
+    ts.held(set(down))
+    tm.tell(ts, aq, at, send, act)
+
+
+reader("a", "", 0.0)
+tm.tell(ts, aq, tm.DEBOUNCE, send, act)
+room[0] = False                                   # ft-screens' socket fills
+tm.button(ts, aq, "right/a", 1, 0.2, send, act)   # A's press: its cancel can't go, the mapping waits
+reader("a", "a", 0.2)
+tm.button(ts, aq, "right/a", 0, 0.3, send, act)
+reader("a", "", 0.3)
+reader("", "", 0.4)                               # let go...
+reader("a", "", 0.5)                              # ...and touched again
+tm.tell(ts, aq, 0.5 + tm.DEBOUNCE, send, act)
+room[0] = True                                    # room again
+tm.tell(ts, aq, 0.5 + tm.DEBOUNCE + tm.RETRY, send, act)
+check("R4: the owed cancel, then A's mapping, then the newer set",
+      wire, ["touch a", "touch", "right/a 1", "right/a 0", "touch a"])
+check("...and nothing waits after", (ts.due(1.0), ts.waiting(), aq.queue), (None, False, []))
+
 if failures:
     print(f"{len(failures)} failed")
     sys.exit(1)
