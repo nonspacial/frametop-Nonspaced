@@ -2,10 +2,12 @@
 // rests on a touch modifier and the right laser is on one of Frametop's panels, a thin beam in its colour
 // (a chord's colours in turn along it) runs over SteamVR's laser from the right controller's tip to where
 // that laser hits the panel. SteamVR's laser itself is never changed: with nothing touched there's no
-// beam, and it's as it always was.
-//   The colours are compositor.c's (touchmods.h's decision, ft_vr_touch_beam each tick); the shape is
-// laserbeam.h's. One overlay ("frametop.guide.beam": the pointer helper's cursor and rays pass through
-// guides; no input method, so SteamVR's laser passes through it too), made the first time a beam shows
+// beam, and it's as it always was. With right Y touched (move-all, #29) it's fuchsia over either hand's
+// laser on a panel move-all can be held from, so the left laser has a beam of its own then.
+//   The colours are compositor.c's (touchmods.h's ft_touch_beam_of, ft_vr_touch_beam each tick); the shape
+// is laserbeam.h's. One overlay a hand ("frametop.guide.beam" and "frametop.guide.beam.left": the pointer
+// helper's cursor and rays pass through guides; no input method, so SteamVR's laser passes through it
+// too), made the first time a beam shows
 // and hidden, not destroyed, after: shown, a frame costs the laser's hit test on the panel and its
 // popups (ComputeOverlayIntersection, SteamVR's own, so it ends where SteamVR's laser does, curved
 // panels too) from the controller's predicted pose, its pose on the controller (SteamVR carries it with
@@ -33,15 +35,16 @@ namespace {
 struct TouchBeam {
     vr::VROverlayHandle_t overlay = vr::k_ulOverlayHandleInvalid;
     std::vector<uint32_t> want;    // the colours, from compositor.c (none: no beam)
-    int panel = -1;                // ...for the right laser on this panel
+    int panel = -1;                // ...for its hand's laser on this panel
     std::vector<uint32_t> drawn;   // ...the ones its texture has
     bool shown = false;
     float vMax = -1, aspect = -1;  // as last set
 };
-TouchBeam g_beam;
+TouchBeam g_beams[FT_HANDS];
+const char *const kBeamKey[FT_HANDS] = {"frametop.guide.beam", "frametop.guide.beam.left"};
 
-void HideTouchBeam() {
-    if (g_beam.shown) PinHide(g_beam.overlay), g_beam.shown = false;
+void HideTouchBeam(TouchBeam &b) {
+    if (b.shown) PinHide(b.overlay), b.shown = false;
 }
 
 // Where the laser from `l` (its tip, pointing down -z) meets panel `s`: its content or a popup, the
@@ -64,11 +67,11 @@ bool LaserHit(const Screen &s, const Mat &l, double hit[3]) {
     return found;
 }
 
-}  // namespace
-
-void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev) {
+// Hand `h`'s beam, over its laser (`dev`) on `panel` (-1: none) now.
+void UpdateBeam(int h, int panel, vr::TrackedDeviceIndex_t dev) {
+    TouchBeam &beam = g_beams[h];
     // (the laser moved on since the colours were decided, onto a panel that may have none: none until the next)
-    if (g_beam.want.empty() || panel < 0 || panel != g_beam.panel) return HideTouchBeam();
+    if (beam.want.empty() || panel < 0 || panel != beam.panel) return HideTouchBeam(beam);
     const auto it = g_screens.find(panel);
     // From the controller's pose predicted for when the frame shows, as SteamVR draws the beam on it: its
     // laser's hit from there too, so it ends on the panel through a sweep (the tick's pose left it short).
@@ -76,61 +79,80 @@ void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev) {
     double hit[3];
     if (it == g_screens.end() || !it->second.visible || !PredictedPose(dev, &device) ||
         !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head))
-        return HideTouchBeam();
+        return HideTouchBeam(beam);
     const Mat tipOffset = TipOffset(dev);
-    if (!LaserHit(it->second, Mul(device, tipOffset), hit)) return HideTouchBeam();
+    if (!LaserHit(it->second, Mul(device, tipOffset), hit)) return HideTouchBeam(beam);
     const double eye[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
     const laserbeam::Placed<Mat> p = laserbeam::OnLaser<Mat>(device, tipOffset, hit, eye);
-    if (!p.ok) return HideTouchBeam();
-    if (g_beam.overlay == vr::k_ulOverlayHandleInvalid) {
-        if (vr::VROverlay()->CreateOverlay("frametop.guide.beam", "Frametop: touch modifier beam", &g_beam.overlay) !=
+    if (!p.ok) return HideTouchBeam(beam);
+    if (beam.overlay == vr::k_ulOverlayHandleInvalid) {
+        if (vr::VROverlay()->CreateOverlay(kBeamKey[h], "Frametop: touch modifier beam", &beam.overlay) !=
             vr::VROverlayError_None)
-            return (void)(g_beam.overlay = vr::k_ulOverlayHandleInvalid);
-        vr::VROverlay()->SetOverlayWidthInMeters(g_beam.overlay, float(laserbeam::kWidth));
-        vr::VROverlay()->SetOverlaySortOrder(g_beam.overlay, 30);   // (over the panels, their controls and glows)
-        g_beam.drawn.clear(), g_beam.vMax = g_beam.aspect = -1;
+            return (void)(beam.overlay = vr::k_ulOverlayHandleInvalid);
+        vr::VROverlay()->SetOverlayWidthInMeters(beam.overlay, float(laserbeam::kWidth));
+        vr::VROverlay()->SetOverlaySortOrder(beam.overlay, 30);   // (over the panels, their controls and glows)
+        beam.drawn.clear(), beam.vMax = beam.aspect = -1;
     }
-    if (g_beam.drawn != g_beam.want) {
-        const std::vector<uint8_t> px = laserbeam::Texture(g_beam.want.data(), unsigned(g_beam.want.size()));
-        if (overlaytex::Set(g_beam.overlay, px.data(), laserbeam::kTexW, laserbeam::kTexH) != vr::VROverlayError_None) {
-            g_beam.drawn.clear();   // (no texture, or the last colours': none shown, and again next tick)
-            return HideTouchBeam();
+    if (beam.drawn != beam.want) {
+        const std::vector<uint8_t> px = laserbeam::Texture(beam.want.data(), unsigned(beam.want.size()));
+        if (overlaytex::Set(beam.overlay, px.data(), laserbeam::kTexW, laserbeam::kTexH) != vr::VROverlayError_None) {
+            beam.drawn.clear();   // (no texture, or the last colours': none shown, and again next tick)
+            return HideTouchBeam(beam);
         }
-        g_beam.drawn = g_beam.want;
+        beam.drawn = beam.want;
     }
-    if (std::fabs(p.vMax - g_beam.vMax) > 1e-6f) {
+    if (std::fabs(p.vMax - beam.vMax) > 1e-6f) {
         const vr::VRTextureBounds_t b = {0, 0, 1, p.vMax};
-        vr::VROverlay()->SetOverlayTextureBounds(g_beam.overlay, &b);
-        g_beam.vMax = p.vMax;
+        vr::VROverlay()->SetOverlayTextureBounds(beam.overlay, &b);
+        beam.vMax = p.vMax;
     }
-    if (std::fabs(p.aspect - g_beam.aspect) > 1e-6f * p.aspect) {
-        vr::VROverlay()->SetOverlayTexelAspect(g_beam.overlay, p.aspect);
-        g_beam.aspect = p.aspect;
+    if (std::fabs(p.aspect - beam.aspect) > 1e-6f * p.aspect) {
+        vr::VROverlay()->SetOverlayTexelAspect(beam.overlay, p.aspect);
+        beam.aspect = p.aspect;
     }
     // on the controller, not in the room: SteamVR draws it with the controller's predicted pose, as its laser
     // (in the room, from this tick's poses, it trailed SteamVR's laser by centimetres through a sweep)
-    vr::VROverlay()->SetOverlayTransformTrackedDeviceRelative(g_beam.overlay, dev, &p.pose);
-    if (!g_beam.shown) PinShow(g_beam.overlay), g_beam.shown = true;
+    vr::VROverlay()->SetOverlayTransformTrackedDeviceRelative(beam.overlay, dev, &p.pose);
+    if (!beam.shown) PinShow(beam.overlay), beam.shown = true;
+}
+
+}  // namespace
+
+// Each hand's beam where its laser is now: the right's on its touch panel (`rightPanel`, `rightDev`) or on
+// a move-all panel, the left's on a move-all panel (ft_vr_moveall_aim), if that's the panel its colours
+// were decided for this tick.
+void UpdateTouchBeams(int rightPanel, vr::TrackedDeviceIndex_t rightDev) {
+    for (int h = 0; h < FT_HANDS; ++h) {
+        const int want = g_beams[h].panel;
+        if (h == FT_HAND_RIGHT && want >= 0 && want == rightPanel) UpdateBeam(h, want, rightDev);
+        else if (want >= 0 && want == ft_vr_moveall_aim(h)) UpdateBeam(h, want, HandAimDevice(h));
+        else UpdateBeam(h, -1, kNone);
+    }
 }
 
 // Steam's PIN lock hides every overlay (ft_vr_poll): the beam is put away for good then, so the unlock
 // doesn't show its last place and colours again before the next tick decides.
 void TouchBeamLocked() {
-    if (g_beam.overlay != vr::k_ulOverlayHandleInvalid) PinHide(g_beam.overlay);
-    g_beam.shown = false;
-    g_beam.want.clear(), g_beam.panel = -1;
+    for (TouchBeam &b : g_beams) {
+        if (b.overlay != vr::k_ulOverlayHandleInvalid) PinHide(b.overlay);
+        b.shown = false;
+        b.want.clear(), b.panel = -1;
+    }
 }
 
 void DestroyTouchBeam() {
-    if (g_beam.overlay != vr::k_ulOverlayHandleInvalid)
-        overlaytex::Forget(g_beam.overlay), vr::VROverlay()->DestroyOverlay(g_beam.overlay);
-    g_beam = TouchBeam{};
+    for (TouchBeam &b : g_beams) {
+        if (b.overlay != vr::k_ulOverlayHandleInvalid) overlaytex::Forget(b.overlay), vr::VROverlay()->DestroyOverlay(b.overlay);
+        b = TouchBeam{};
+    }
 }
 
 }  // namespace ftvr
 
-extern "C" void ft_vr_touch_beam(const uint32_t *rgb, unsigned n, int panel) {
-    if (n && rgb) ftvr::g_beam.want.assign(rgb, rgb + n);
-    else ftvr::g_beam.want.clear();
-    ftvr::g_beam.panel = panel;
+extern "C" void ft_vr_touch_beam(int hand, const uint32_t *rgb, unsigned n, int panel) {
+    if (hand < 0 || hand >= FT_HANDS) return;
+    ftvr::TouchBeam &b = ftvr::g_beams[hand];
+    if (n && rgb) b.want.assign(rgb, rgb + n);
+    else b.want.clear();
+    b.panel = panel;
 }

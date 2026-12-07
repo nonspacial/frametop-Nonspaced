@@ -307,9 +307,16 @@ bool CtrlOn(int index);
 bool AltOn(int index);
 bool ModsOn(int index);
 int ScreenIndex(const Screen &s);   // its g_screens key (-1: not there)
-// A laser's button on panel `index`: with Y touched, either hand's trigger is move-all's (Move All Windows
-// from there) and the app gets neither it nor its release. True if used up (touchmods.h, #29).
-bool TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev);
+// A laser's button on panel `index`: with Y touched, either hand's trigger on a move-all panel is
+// move-all's (Move All Windows from there) and the app gets neither it nor its release. True if used up
+// (touchmods.h, #29).
+bool TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *), void *data);
+// Each of panel `index`'s laser events (its content or a popup, any kind of panel): which panel each hand's
+// laser is on, for move-all (ft_vr_moveall_aim) and its beam.
+void MoveAllAim(int index, const vr::VREvent_t &ev);
+vr::TrackedDeviceIndex_t HandAimDevice(int hand);   // ...that hand's controller, last seen there (kNone: none)
+int HandOf(uint32_t d);   // touchmods.h's FT_HAND_RIGHT or FT_HAND_LEFT for a hand's controller; -1 neither
+bool OffersMoveAll(const Screen &s, int i);   // its bar's menu offers Move All Windows (vrbarmenu.cpp's KindOf)
 extern bool g_manual;   // the hide key's switch
 extern bool g_paused;   // Frametop paused for a VR game: everything hidden
 extern bool g_quickOnly;   // Quick Access alone, the desktop closed (--quick-only)
@@ -512,11 +519,12 @@ void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
 
 // ---------------------------------------------------------------- vrbeam.cpp's
 
-// The touch modifiers' tinted beam (#28): each tick (ft_vr_draw_touch_beam), over the right laser (`dev`)
-// on panel `panel` (-1: none) in the colours ft_vr_touch_beam gave this tick; hidden with none. Its
-// overlay goes at shutdown.
-void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev);
-void TouchBeamLocked();   // Steam's PIN lock hid every overlay: the beam stays hidden through the unlock
+// The touch modifiers' tinted beams (#28, #29): each tick (ft_vr_draw_touch_beam), over each hand's laser
+// in the colours ft_vr_touch_beam gave this tick for the panel it's on: the right's touch panel
+// `rightPanel` (by `rightDev`), or a move-all panel (ft_vr_moveall_aim); hidden with none. Their overlays
+// go at shutdown.
+void UpdateTouchBeams(int rightPanel, vr::TrackedDeviceIndex_t rightDev);
+void TouchBeamLocked();   // Steam's PIN lock hid every overlay: the beams stay hidden through the unlock
 void DestroyTouchBeam();
 
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's
@@ -605,7 +613,7 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data);
 
 void GsGeometry(Screen &s, int index, const gsforward::Window &w);
 void GsStep();
-void GsPanelEvents(Screen &s, int index);
+void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data);
 void GsResize(int index, int w, int h);
 void GsSwitch(bool on, const char *why);   // (why: the setting, or the stream that holds it off)
 void GsShutdown();
@@ -626,7 +634,7 @@ int SteamDashIndex();   // Steam's window's panel index while Steam's windows ar
 // tile is that much wider. 0: none.
 int GluedPx(int index);
 void SteamDashStep();
-void SteamDashEvents(Screen &s, int index);
+void SteamDashEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data);
 void SteamDashSwitch(bool on, const char *why);
 // Steam's page in SteamVR's theater or not (ft-dashpatch's "steamvrmode", its fourth number).
 void SteamDashTheater(bool on);

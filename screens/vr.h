@@ -138,15 +138,20 @@ int ft_vr_right_laser_panel(void);
 // a laser action on that target's panels counts it as held (Alt+click carries a window, a carry's Ctrl
 // and Alt modes), beside a keyboard's (ft_vr_key). A gamescope app's keys never get it.
 void ft_vr_touch_key(uint32_t code, int value, int target);
-// The touch modifiers' tinted beam (vrbeam.cpp): its colours now (0xRRGGBB, in order from the controller;
-// n 0: none), touchmods.h's decision for the touch set and the right laser on `panel`, from compositor.c's
-// touch_step. Drawn by ft_vr_draw_touch_beam, over SteamVR's laser while that is still on that panel.
-void ft_vr_touch_beam(const uint32_t *rgb, unsigned n, int panel);
-// The touch set in force (touchmods.h's ft_touch_set) and the touch gate's view (its panel aside), from
-// compositor.c's touch_step each tick and before each click: a laser's trigger on a panel with Y touched
-// is move-all's (ft_touch_press). gate NULL: nothing is touched (Steam's PIN lock).
+// The touch modifiers' tinted beam over hand `hand`'s laser (touchmods.h's FT_HAND_RIGHT, FT_HAND_LEFT;
+// vrbeam.cpp): its colours now (0xRRGGBB, in order from the controller; n 0: none), touchmods.h's
+// ft_touch_beam_of for the touch set and that laser on `panel`, from compositor.c's touch_step. Drawn by
+// ft_vr_draw_touch_beam, over SteamVR's laser while that is still on that panel.
+void ft_vr_touch_beam(int hand, const uint32_t *rgb, unsigned n, int panel);
+// The panel hand `hand`'s controller's laser is on (its content or a popup), if Move All Windows can be
+// held from it (move-all's panel, touchmods.h: any of ours that offers the menu row, not glued); -1 none.
+int ft_vr_moveall_aim(int hand);
+// For move-all on Y's touch (#29): the touch set in force (touchmods.h's ft_touch_set) and the touch
+// gate's view (its panel aside), from compositor.c's touch_step each tick and before each click: a
+// laser's trigger on a move-all panel with Y touched is move-all's (ft_touch_press). gate NULL: nothing is
+// touched (Steam's PIN lock).
 struct ft_touch_view;
-void ft_vr_touch_set(unsigned touched, const struct ft_touch_view *gate);
+void ft_vr_moveall_touch(unsigned touched, const struct ft_touch_view *gate);
 // Move All Windows carries the room (Y's touch or the bar menu's row): the touch holds no modifier.
 bool ft_vr_layout_carrying(void);
 // Draw the beam, each tick after ft_vr_poll and the tick's touch_step, so its colours and panel are this

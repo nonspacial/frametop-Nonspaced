@@ -153,7 +153,7 @@ struct server {
     struct ft_waiting_keys waiting;  // modifiers held that nothing has down yet (waiting-keys.h)
     struct ft_touch touch;   // the touch modifiers: the relay's touch set, and what it holds where (touchmods.h)
     uint32_t touch_heard_ms; // ...when that set came
-    bool touch_armed;        // ...Y touched with the right laser on a panel: move-all armed (logged as it changes)
+    bool touch_armed;        // ...Y touched, the gate open: move-all armed (logged as it changes)
     struct ft_holds holds;   // who holds each modifier where: the relay's keys, a touch (touchmods.h)
     bool f24_dropped;        // the relay's F24 went nowhere (a touch modifier was down there): so does its release
     struct wlr_xdg_shell *xdg_shell;
@@ -1415,16 +1415,21 @@ static void touch_step(struct server *s) {
         wlr_log(WLR_INFO, "touch modifiers: no touch set from the input relay for %d s", TOUCH_QUIET_MS / 1000);
     }
     if (s->vr && !ft_pin_allowed()) {
-        ft_vr_touch_beam(NULL, 0, -1);
-        ft_vr_touch_set(0, NULL);
+        for (int h = 0; h < FT_HANDS; ++h) ft_vr_touch_beam(h, NULL, 0, -1);
+        ft_vr_moveall_touch(0, NULL);
         return;
     }
     const struct ft_touch_view v = touch_view(s);
-    ft_vr_touch_set(ft_touch_set(&s->touch), &v);   // (either laser's trigger with Y touched: move-all, vr.cpp)
+    const unsigned set = ft_touch_set(&s->touch);
+    ft_vr_moveall_touch(set, &v);   // (either laser's trigger on a panel with Y touched: move-all, vr.cpp)
     const struct ft_touch_decision d = ft_touch_now(&s->touch, &v);
-    if (d.armed != s->touch_armed)
-        wlr_log(WLR_INFO, "touch: move-all %s", (s->touch_armed = d.armed) ? "armed (Y, the right laser on a panel)" : "disarmed");
-    ft_vr_touch_beam(d.beam, d.beams, v.panel);   // (the tinted beam over the right laser: vrbeam.cpp)
+    const bool armed = (set & FT_TOUCH_Y) && ft_touch_open(&v);
+    if (armed != s->touch_armed)
+        wlr_log(WLR_INFO, "touch: move-all %s", (s->touch_armed = armed) ? "armed (Y touched)" : "disarmed");
+    // the tinted beams: the modifiers' over the right laser, Y's over either laser on a move-all panel (vrbeam.cpp)
+    const int aim[FT_HANDS] = {ft_vr_moveall_aim(FT_HAND_RIGHT), ft_vr_moveall_aim(FT_HAND_LEFT)};
+    const struct ft_touch_beams b = ft_touch_beam_of(set, &v, &d, aim);
+    for (int h = 0; h < FT_HANDS; ++h) ft_vr_touch_beam(h, b.rgb[h], b.n[h], b.panel[h]);
     const struct ft_touch_step st = ft_touch_update(&s->touch, &v, ft_holds_other_mods(&s->holds, s->touch.on, FT_BY_TOUCH));
     for (unsigned i = 0; i < st.n; ++i) touch_send(s, &st.key[i]);
 }
