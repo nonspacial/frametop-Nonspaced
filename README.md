@@ -86,7 +86,7 @@ Restart SteamVR (or reboot the headset). Then open **Launch a program → Deskto
 | --- | --- |
 | Point near a panel's edge or corner | Grab bar and resize corner/edge indicators appear |
 | Drag the grab bar | Move the panel (scroll to push/pull; right-drag with mouse to tilt) |
-| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
+| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Tilt** (rows above or below the centre row), **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
 | Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
 | Drag a corner / desktop edge | Corners scale any panel; dragging a desktop screen's edge changes its pixel resolution. Dragging the gap between two adjacent panels resizes both together |
 | Sweep grab-bar laser across other controller's ring | Pin or unpin the panel to that wrist |

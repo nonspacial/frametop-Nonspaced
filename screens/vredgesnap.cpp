@@ -64,6 +64,7 @@ SnapPanel DropPanel(const Screen &s, int index, const Mat &p, const edgesnap::Jo
     if (on) n = PanelOf(snapped.to, to->second, q);
     return edgesnap::Dropped(PanelOf(index, s, p), on ? &n : nullptr, snapped, head, fitted);
 }
+
 // A panel the layout file has an entry for: a desktop screen or a whole remote display (not a PC window's).
 bool InLayout(const Screen &s) { return s.Desktop() || (s.remote && !IsWindowPanel(s)); }
 void Log(int index, const char *what, const edgesnap::Join &j) {
@@ -71,6 +72,26 @@ void Log(int index, const char *what, const edgesnap::Join &j) {
     else std::printf("screen %d: %s\n", index + 1, what);
     std::fflush(stdout);
 }
+// After panels `moved` moved: each join to one of them (and, with `own`, each of theirs) still holds if
+// the panels are where it has them; one that doesn't is broken (logged `why`, added to *changed). The
+// drop's (SnapDropped, the joins to it) and a tilt's (JoinsAfterMove, both ways).
+void Loosen(const std::vector<int> &moved, bool own, const char *why, std::vector<int> *changed) {
+    auto in = [&](int i) { return std::find(moved.begin(), moved.end(), i) != moved.end(); };
+    double head[3];
+    if (!HeadAt(head)) return;   // (no head pose: nothing to judge folding by, so nothing's broken)
+    for (auto &[i, o] : g_screens) {
+        if (!o.join.on() || !(in(o.join.to) || (own && in(i))) || (!own && in(i))) continue;
+        const auto to = g_screens.find(o.join.to);
+        Mat p, q;
+        if (to != g_screens.end() && ScreenPose(to->second, &p) && Snappable(i, o, &q) &&
+            edgesnap::Holds(PanelOf(i, o, q), PanelOf(o.join.to, to->second, p), o.join, head))
+            continue;
+        o.join = {};
+        Log(i, why, o.join);
+        changed->push_back(i);
+    }
+}
+
 // `ft-layout join N TO REL POINT` (or `N none`), for each panel the layout file has, one run for them all.
 void Keep(const std::vector<int> &changed) {
     if (g_keepHeld) return g_keepWaiting.insert(g_keepWaiting.end(), changed.begin(), changed.end()), void();
@@ -134,7 +155,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     for (auto &[i, o] : g_screens) {
         Mat q;
         if (i == index || o.join.to != index || !o.join.on()) continue;
-        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join)) broken.push_back(std::to_string(i + 1));
+        if (!Snappable(i, o, &q) || !edgesnap::Holds(PanelOf(i, o, q), drop, o.join, eye)) broken.push_back(std::to_string(i + 1));
     }
     if (!broken.empty()) args.push_back("broken"), args.insert(args.end(), broken.begin(), broken.end());
     std::snprintf(num, sizeof num, "%.4f", drop.curve);
@@ -204,16 +225,7 @@ void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped) {
     }
     if (!(s.join == before)) changed.push_back(index);
     // the panels joined to it: still, if they're where the join has them
-    if (ScreenPose(s, &p)) {
-        const SnapPanel me = PanelOf(index, s, p);
-        for (auto &[i, o] : g_screens) {
-            if (i == index || o.join.to != index || !o.join.on()) continue;
-            if (Snappable(i, o, &q) && edgesnap::Holds(PanelOf(i, o, q), me, o.join)) continue;
-            o.join = {};
-            Log(i, "no longer joined: its neighbour moved", o.join);
-            changed.push_back(i);
-        }
-    }
+    Loosen({index}, false, "no longer joined: its neighbour moved", &changed);
     Keep(changed);
 }
 
@@ -296,6 +308,14 @@ std::string JoinsReply() {
 }
 
 bool SetSnapGlowColor(const char *hex) { return barhit::Color(hex, &g_glowColor); }
+
+std::vector<SnapPanel> RoomPanels() { return Others(-1); }
+
+void JoinsAfterMove(const std::vector<int> &moved) {
+    std::vector<int> changed;
+    Loosen(moved, true, "no longer joined: moved off its neighbour", &changed);
+    Keep(changed);
+}
 
 // What a swap goes by (vrpanelswap.cpp): the panels a snap can go to, and how a snap sees one; the glow's colour
 // (a swap's target glows in it too), and the joins kept as one snap's are.

@@ -59,7 +59,7 @@ inline Mat PanelPose(double x, double y, double z, double yawDeg, double pitchDe
     return posemath::PanelPose<Mat>(x, y, z, yawDeg, pitchDeg, rollDeg);
 }
 
-enum class Drag { None, Move, Resize, Roll };
+enum class Drag { None, Move, Resize, Roll, Tilt };   // (Tilt: a row tilted from the bar menu, vrtilt.cpp)
 enum class Mode { Always, Dashboard, Gesture, Toggle };
 enum class Lasers { Always, OutsideGames, Dashboard };
 enum class InGames { Visible, Hide };
@@ -71,7 +71,7 @@ constexpr double kMinWidth = 0.15;
 constexpr double kFade = 10;         // degrees over which a pinned screen fades out
 constexpr double kRollSnap = 2.5;    // degrees from level where rolling snaps level
 constexpr double kRollTap = 3;       // degrees: Rotate pressed and turned less than this is a click (levels it),
-constexpr double kRollTapM = 0.015;  // ...or less than this far round (metres, at its lever: RollLever)
+constexpr double kRollTapM = posemath::kLeverTapM;  // ...or less than this far round (metres, at its lever: RollLever)
 constexpr float kChromeIdle = 0.55f; // the controls' opacity without a laser on them
 constexpr long kControlsLinger = 35; // ticks (~0.4 s) the controls stay after a laser leaves
 constexpr long kAimLinger = 25;      // ticks (~0.3 s) a panel keeps the laser on after the aim leaves it
@@ -511,6 +511,22 @@ bool SetKdeSpot(int index, const edgesnap::Join &j, int gen);   // `kdespot`, ft
 void KdeSpotForget();   // a question waiting for it is forgotten: its answer is late (a drop, a two-hand turn)
 std::string JoinsReply();                           // `joins`
 bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
+// The panels a snap can go to (in the room, shown, not tiles or glued or pinned), as the snap sees them;
+// and after panels moved without a hand (a tilt): their joins kept where they still hold, broken where
+// not, and the layout file told.
+std::vector<edgesnap::Panel<Mat>> RoomPanels();
+void JoinsAfterMove(const std::vector<int> &moved);
+// vrtilt.cpp: the bar menu's Tilt (tiltrow.h). TiltOffered: panel i's row can tilt (not the centre row).
+// TiltBegin, from StartDrag's Drag::Tilt: false, it can't (why printed). UpdateTilt each tick while held;
+// TiltClick: let go without turning it; TiltEnded, from EndDrag: its joins kept or broken. TiltFace (a
+// click, a fingertip's tap, `tilt N face`) and TiltBy (`tilt N DEGREES`): at once; false, it can't (*why).
+bool TiltOffered(int i);
+bool TiltBegin(Screen &s, int i, vr::TrackedDeviceIndex_t dev);
+void UpdateTilt(Screen &s, int i);
+bool TiltClick(int i);
+void TiltEnded(int i);
+bool TiltFace(int i, const char *by, std::string *why = nullptr);
+bool TiltBy(int i, double towardDeg, const char *by, std::string *why = nullptr);
 uint32_t SnapGlowColor();
 // ...for a swap: the panels a snap can go to but panel `index`, how a snap sees panel `index` at p, and
 // the joins of `changed` to ft-layout, in one run.
@@ -617,7 +633,7 @@ void ArrangedFromFollows(const universefix::Switch &sw, universefix::Kind from);
 void BarPressed(Screen &s, vr::TrackedDeviceIndex_t dev, double along);   // its bar pressed: it waits (BarHold)
 void BarCarry(Screen &s, const char *why);   // its waiting press becomes a move now
 void BarHold(Screen &s);   // each tick: a waiting press held or moved enough starts the move
-vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting or carrying (kNone: none)
+vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting or carrying, or a Tilt held (kNone: none)
 bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // The next event on one of our overlays (false: none), a bar's press seen first: a carry's wheel pushes
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and

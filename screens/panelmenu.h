@@ -42,6 +42,8 @@ enum class Item {
     LockSize,      // its size locked: no resize handle, corner or edge (checked when on; vrsizelock.cpp)
     CurveRadius,   // a curved display's radius: a slider, dragged or tapped along (not a click: it stays open)
     CurveAuto,     // ...automatic, its distance from the head each time it's moved (checked when it is)
+    Tilt,          // held: tilt its joined row toward you or away, on the edge nearest the centre row; tapped:
+                   // facing you again (a tile, beside Rotate; not in the centre row: tiltrow.h)
 };
 
 struct Row {
@@ -64,6 +66,7 @@ struct Kind {
     bool tiled = false;      // a dashboard tile: flat, or the centre display on the tiles' arc (no curve of its own)
     bool centres = false;    // a tile that can be the centre display (on the grid, not Steam's page)
     bool curved = false;     // curved now with a curve of its own (not a tile's: tiles are flat, the centre the arc's)
+    bool tilts = false;      // in a row above or below the centre row, in the room (tiltrow.h): Tilt
 };
 
 // Desktop screens and remote displays have the layout's own rows (in view, reset).
@@ -75,12 +78,13 @@ inline bool LayoutRows(const Kind &k) { return !k.floating && !k.gsapp; }
 enum class Page { Main, Placement, Edges, Scale };
 
 // Quick tiles: the toggles and actions flipped often, in a strip across the top of the main page.
-inline bool Tile(Item i) { return i == Item::Curve || i == Item::Rotate || i == Item::Dock || i == Item::Close; }
+inline bool Tile(Item i) { return i == Item::Curve || i == Item::Rotate || i == Item::Tilt || i == Item::Dock || i == Item::Close; }
 
 inline std::vector<Row> Main(const Kind &k) {
     std::vector<Row> r;  // (reserved, then pushed: GCC 16's -O2 -Warray-bounds misreads growing an initializer list)
-    r.reserve(14);
+    r.reserve(15);
     r.push_back({Item::Curve}), r.push_back({Item::Rotate});
+    if (k.tilts) r.push_back({Item::Tilt});   // (#24: "a Tilt row beside Rotate")
     if (k.floating) r.push_back({Item::Dock}), r.push_back({Item::Close});
     // (user, 2026-11-29: "if the user selectes curve on the display it should display the curve radius
     // as a slider on the menu and hide it when curve is not selected"; any panel's, an app window's too:
@@ -163,6 +167,7 @@ inline std::string Label(const Row &r) {
         case Item::LockSize: return "Lock Size";
         case Item::CurveRadius: return "Curve Radius";
         case Item::CurveAuto: return "Automatic Radius";
+        case Item::Tilt: return "Tilt";
     }
     return "";
 }
@@ -181,7 +186,7 @@ inline bool Toggle(Item i) {
 inline bool Opens(Item i) { return i == Item::Placement || i == Item::BarPosition || i == Item::Scale; }
 
 // Pressed and held, not clicked: these start on the press and end on the release, as their buttons did.
-inline bool Held(Item i) { return i == Item::Rotate || i == Item::MoveAll; }
+inline bool Held(Item i) { return i == Item::Rotate || i == Item::Tilt || i == Item::MoveAll; }
 
 // A rule above it: the start of a group (the tiles' own rule is the layout's).
 inline bool RuleAbove(const std::vector<Row> &rows, size_t at) {

@@ -24,6 +24,7 @@
 # vrrecentre.cpp is the quick reset (recentre.h), vrarrangedfrom.cpp where the screens were last arranged from (arrangedfrom.h). vrdeskedge.cpp: a desktop screen's edge sets its resolution.
 # vrsizelock.cpp is a panel's size lock (Lock Size in its bar's menu). vrcurveradius.cpp keeps a panel's curve radius set by hand.
 # vredgesnap.cpp snaps a panel moved by hand to its neighbour's edge, with the snap point's glow (edgesnap.h).
+# vrtilt.cpp is the bar menu's Tilt: a joined row tilted on its edge nearest the centre row (tiltrow.h).
 # vrpanelswap.cpp swaps two panels, one dropped on the other's middle, with the target's glow (panelswap.h).
 # vrbandroom.cpp keeps a panel's resize band and its bar off the panels near it (bandclear.h); vrresizeboth.cpp: a grab between two panels resizes both.
 # vrcarry.cpp is carry and carry-all (the carry toggle and its keys); vrcommand.cpp is ft_vr_command, the control
@@ -71,6 +72,7 @@ obj $cxx -c -o build/vrdeskedge.o vrdeskedge.cpp
 obj $cxx -c -o build/vrsizelock.o vrsizelock.cpp
 obj $cxx -c -o build/vrbandroom.o vrbandroom.cpp
 obj $cxx -c -o build/vredgesnap.o vredgesnap.cpp
+obj $cxx -c -o build/vrtilt.o vrtilt.cpp
 obj $cxx -c -o build/vrpanelswap.o vrpanelswap.cpp
 obj $cxx -c -o build/vrresizeboth.o vrresizeboth.cpp
 obj $cxx -c -o build/vrcurveradius.o vrcurveradius.cpp
@@ -125,7 +127,7 @@ for f in micear ownface; do   # the face of the avatar you wear: its mouth from 
 done
 objs_done
 vrlibs="$(pkg-config --libs egl glesv2 gbm) $OPENVR_LIBS"
-g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrarrangedfrom.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrbandroom.o build/vredgesnap.o build/vrpanelswap.o build/vrresizeboth.o build/vrcurveradius.o build/vrresetask.o build/vrvoice.o build/vrgamepad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
+g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrarrangedfrom.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrbandroom.o build/vredgesnap.o build/vrtilt.o build/vrpanelswap.o build/vrresizeboth.o build/vrcurveradius.o build/vrresetask.o build/vrvoice.o build/vrgamepad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
   $(pkg-config --libs wlroots-0.20 wayland-server xkbcommon pixman-1 xcb xcb-xtest xcb-icccm) $vrlibs -pthread
 g++ -o build/ft-handtest build/handtest.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs
 g++ -o build/ft-handview build/handview.o build/vroutput.o build/handmesh.o build/handskin.o build/handmodels.o build/modelfile.o build/handasset.o build/handrobot.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs

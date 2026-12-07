@@ -319,6 +319,7 @@ const char *DragName(Drag d) {
         case Drag::Move: return "move";
         case Drag::Resize: return "resize";
         case Drag::Roll: return "roll";
+        case Drag::Tilt: return "tilt";
         default: return "none";
     }
 }
@@ -1358,7 +1359,7 @@ bool ModeVisible() {
 void ApplyAlpha(const Screen &s) {
     vr::VROverlay()->SetOverlayAlpha(s.overlay, s.alpha);
     for (const auto &[k, sub] : s.subs) vr::VROverlay()->SetOverlayAlpha(sub.overlay, s.alpha);
-    bool active[kControls] = {s.hover[kBarPart] || s.barPressMs >= 0 || s.drag == Drag::Move || s.drag == Drag::Roll || BarMenuOn(ScreenIndexOf(s)),
+    bool active[kControls] = {s.hover[kBarPart] || s.barPressMs >= 0 || s.drag == Drag::Move || s.drag == Drag::Roll || s.drag == Drag::Tilt || BarMenuOn(ScreenIndexOf(s)),
                               s.hover[kResizePart] || s.drag == Drag::Resize};
     for (const auto &[k, kind] : kHandControls) active[k] = active[k] || (s.handHover >> int(kind) & 1);
     const auto controls = s.Controls();
@@ -1772,20 +1773,7 @@ void AnnounceOverlay(const char *key) { SendPointer(std::string("overlay ") + ke
 
 // Where a device's ray meets the screen's plane, in the screen's x (right) and y (up),
 // metres from its centre.
-bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y) {
-    const double o[3] = {d.m[0][3], d.m[1][3], d.m[2][3]}, dir[3] = {-d.m[0][2], -d.m[1][2], -d.m[2][2]};
-    const double c[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-    double n[3], ax[3], ay[3];
-    Column(p, 2, n), Column(p, 0, ax), Column(p, 1, ay);
-    const double denom = Dot3(dir, n);
-    if (std::fabs(denom) < 1e-4) return false;
-    const double co[3] = {c[0] - o[0], c[1] - o[1], c[2] - o[2]};
-    const double t = Dot3(co, n) / denom;
-    if (t <= 0) return false;
-    const double rel[3] = {o[0] + dir[0] * t - c[0], o[1] + dir[1] * t - c[1], o[2] + dir[2] * t - c[2]};
-    *x = Dot3(rel, ax), *y = Dot3(rel, ay);
-    return true;
-}
+bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y) { return posemath::RayOnPlane(p, d, x, y); }
 
 // Roll: a rotation about the screen's own front axis (counterclockwise as you see it).
 Mat RollZ(double rad) { return posemath::RollZ<Mat>(rad); }
@@ -1941,6 +1929,8 @@ void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
         if (!LaserPose(dev, &l) || !RollLever(s, l) || !RollLaserAngle(s, l, &s.rollAngle, &s.rollRadius))
             s.drag = Drag::None, s.dragDevice = kNone;
     }
+    // the bar menu's Tilt: its row about the edge nearest the centre row (vrtilt.cpp)
+    if (mode == Drag::Tilt && !TiltBegin(s, ScreenIndexOf(s), dev)) s.drag = Drag::None, s.dragDevice = kNone;
     if (s.drag != Drag::None)
         std::printf("screen %d: %s by the %s%s\n", ScreenIndexOf(s) + 1, DragName(mode), DeviceLabel(dev).c_str(),
                     vr::VROverlay()->IsDashboardVisible() ? " (Steam menu open)" : "");
@@ -2037,7 +2027,8 @@ void SendStretch(Screen &s) {
 // Stop moving where it is (a command took over).
 void EndDrag(Screen &s) {
     if (s.drag != Drag::None) std::printf("screen %d: %s ended\n", ScreenIndexOf(s) + 1, DragName(s.drag));
-    const bool moved = s.drag != Drag::None;
+    // (a tilt keeps its curve: fitting it again would move the corners its hinge holds)
+    const bool moved = s.drag != Drag::None && s.drag != Drag::Tilt, tilted = s.drag == Drag::Tilt;
     // (a floating window's last resize may be answered after the release: its corner stays kept a while)
     if (s.drag == Drag::Resize) s.keepUntil = g_tick + 45;
     else s.keepX = -1, s.keepY = 1;
@@ -2054,6 +2045,7 @@ void EndDrag(Screen &s) {
     SwapForget(ScreenIndexOf(s));   // (a swap it was over: FinishDrag took it first)
     LightBar(s, false);
     ApplyAlpha(s);
+    if (tilted) TiltEnded(ScreenIndexOf(s));
     if (moved) FitCurve(s);
 }
 
@@ -2595,6 +2587,7 @@ void UpdateDrag(Screen &s, int index) {
         CheckWristAim(s, d, raw);
         return;
     }
+    if (s.drag == Drag::Tilt) return UpdateTilt(s, index);   // (vrtilt.cpp)
     if (s.drag == Drag::Roll) {
         // Like turning a knob: the screen turns as far as the laser has gone around its centre.
         double a;

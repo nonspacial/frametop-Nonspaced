@@ -62,7 +62,7 @@ static Join JoinAfter(const Swapped<M> &r, int id) {
     return it == r.joins.end() ? Join{} : it->second;
 }
 static bool Holding(const Swapped<M> &r, const P &owner, const P &to) {
-    return edgesnap::Holds(With(owner, PoseAfter(r, owner)), With(to, PoseAfter(r, to)), JoinAfter(r, owner.id));
+    return edgesnap::Holds(With(owner, PoseAfter(r, owner)), With(to, PoseAfter(r, to)), JoinAfter(r, owner.id), kHead);
 }
 
 static void over() {
@@ -292,17 +292,17 @@ static void revealed() {
                                                                  r.deferred.count(3) && r.deferred.at(3) == JoinAfter(r, 3));
     std::map<int, Join> deferred = r.deferred;
     const P b2 = With(b, PoseAfter(r, b));
-    check("still hidden: not judged yet", Judge(std::vector<P>{b2}, r.joins, deferred).empty() && deferred.count(3));
-    check("shown again: it doesn't hold, broken", Judge(std::vector<P>{b2, n}, r.joins, deferred) == std::vector<int>{3} && deferred.empty());
+    check("still hidden: not judged yet", Judge(std::vector<P>{b2}, r.joins, deferred, kHead).empty() && deferred.count(3));
+    check("shown again: it doesn't hold, broken", Judge(std::vector<P>{b2, n}, r.joins, deferred, kHead) == std::vector<int>{3} && deferred.empty());
     // the same size: it holds, kept
     const P c = Facing(4, 50, 2, 0.8, 1.6, 0.9);
     const Swapped<M> q = Swap(std::vector<P>{a, c}, joins, 4, 1, 1, at, kHead);
     std::map<int, Join> d2 = q.deferred;
-    check("the same size: shown again, it holds", Judge(std::vector<P>{With(c, PoseAfter(q, c)), n}, q.joins, d2).empty() && d2.empty());
+    check("the same size: shown again, it holds", Judge(std::vector<P>{With(c, PoseAfter(q, c)), n}, q.joins, d2, kHead).empty() && d2.empty());
     // its join changed meanwhile (a drop, a profile): not this swap's to judge
     std::map<int, Join> d3 = r.deferred, now = r.joins;
     now[3] = {2, Rel::Left, Point::Top};
-    check("its join changed since: dropped from the judging, not broken", Judge(std::vector<P>{b2, n}, now, d3).empty() && d3.empty());
+    check("its join changed since: dropped from the judging, not broken", Judge(std::vector<P>{b2, n}, now, d3, kHead).empty() && d3.empty());
 }
 
 static void face() {

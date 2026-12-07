@@ -161,8 +161,9 @@ namespace {
 // A panel shown again: the joins a swap left to judge with it, judged now by the drop's rule (Holds), the
 // ones that don't hold broken and told to ft-layout once (Sol, #21 round 2). Each tick while any wait.
 void JudgeDeferred() {
-    if (g_deferred.empty()) return;
-    const std::vector<int> broken = panelswap::Judge(Swappable(-1), JoinsNow(), g_deferred);
+    double eye[3];
+    if (g_deferred.empty() || !HeadAt(eye)) return;   // (no head pose: judged once there is one, as edgesnap::Holds needs it)
+    const std::vector<int> broken = panelswap::Judge(Swappable(-1), JoinsNow(), g_deferred, eye);
     bool desktop = false;
     for (int i : broken) {
         Screen &s = g_screens.at(i);

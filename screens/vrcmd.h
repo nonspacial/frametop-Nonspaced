@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "posemath.h"   // (kTiltMaxDeg)
+
 namespace vrcmd {
 
 enum Verb {
@@ -22,7 +24,7 @@ enum Verb {
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet, Tilt,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
@@ -63,7 +65,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 inline Group GroupOf(Verb v) {
     switch (v) {
     case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock:
-    case Join: case Joins: case KdeSpotSet:
+    case Join: case Joins: case KdeSpotSet: case Tilt:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -109,6 +111,11 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "join %d %d %15s %15s", &c.n, &c.to, c.word, c.hand) == 4) return Join;
     if (std::sscanf(cmd, "join %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "none")) return c.to = -1, Join;
     if (std::strcmp(cmd, "joins") == 0) return Joins;
+    // "tilt N DEGREES": N's row tilted that far toward you (negative: away) about its hinge, as the bar
+    // menu's Tilt would; "tilt N face": facing you again (tiltrow.h). `word` is "face" or empty.
+    if (std::sscanf(cmd, "tilt %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "face")) return Tilt;
+    if (char more; std::sscanf(cmd, "tilt %d %lf %c", &c.n, &c.pitch, &more) == 2 && std::fabs(c.pitch) <= posemath::kTiltMaxDeg)
+        return c.word[0] = 0, Tilt;
     // "kdespot N TO REL POINT [gen G]" or "kdespot N none [gen G]": ft-layout kde-spot's answer (the KDE
     // layout's snap point) to the question of generation G (seq; -1 without one: no question's)
     if (!std::strncmp(cmd, "kdespot ", 8)) {

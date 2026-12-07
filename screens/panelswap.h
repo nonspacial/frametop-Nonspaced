@@ -175,10 +175,10 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
                 Join j;
                 bool holds = false;
                 if (jv != out.joins.end() && jv->second.to == u) {   // v joined to u
-                    j = jv->second, holds = edgesnap::Holds(panels[at[v]], panels[at[u]], j);
+                    j = jv->second, holds = edgesnap::Holds(panels[at[v]], panels[at[u]], j, head);
                 } else if (ju != out.joins.end() && ju->second.to == v) {
                     j = {u, edgesnap::Opposite(ju->second.rel), ju->second.point};
-                    holds = edgesnap::Holds(panels[at[u]], panels[at[v]], ju->second);
+                    holds = edgesnap::Holds(panels[at[u]], panels[at[v]], ju->second, head);
                 } else {
                     continue;
                 }
@@ -201,7 +201,7 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
         const bool touched = moved[owner] || moved[j.to] || owner == a || owner == b || j.to == a || j.to == b;
         const bool unseen = !at.count(owner) || !at.count(j.to);
         if (touched && unseen) out.deferred[owner] = j;
-        const bool holds = unseen || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
+        const bool holds = unseen || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j, head);
         it = touched && !holds ? out.joins.erase(it) : std::next(it);
     }
     // which panels' joins changed
@@ -219,11 +219,12 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
 }
 
 // The joins a swap left to judge (Swapped::deferred), judged once both their ends are in `shown` by the
-// same rule (edgesnap::Holds): those that don't hold are returned, to break; each judged leaves `deferred`.
-// One whose join in `joins` isn't the one deferred any more (a drop, a profile since) leaves it unjudged.
+// same rule (edgesnap::Holds, seen from `head`): those that don't hold are returned, to break; each judged
+// leaves `deferred`. One whose join in `joins` isn't the one deferred any more (a drop, a profile since)
+// leaves it unjudged.
 template <class M>
 std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::map<int, edgesnap::Join> &joins,
-                       std::map<int, edgesnap::Join> &deferred) {
+                       std::map<int, edgesnap::Join> &deferred, const double head[3]) {
     std::map<int, const edgesnap::Panel<M> *> by;
     for (const auto &p : shown) by[p.id] = &p;
     std::vector<int> broken;
@@ -238,7 +239,7 @@ std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::
             ++it;
             continue;
         }
-        if (!edgesnap::Holds(*o->second, *t->second, it->second)) broken.push_back(it->first);
+        if (!edgesnap::Holds(*o->second, *t->second, it->second, head)) broken.push_back(it->first);
         it = deferred.erase(it);
     }
     return broken;
