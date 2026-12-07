@@ -63,6 +63,17 @@ int main() {
     u.Tell("a", -1, {100, 101});
     check("its primary with no panel here: Screen 1, known", u.Of(100) == 0 && u.Known(100));
 
+    // S4 (Sol, #50 round 2): the PC asleep, its primary's panel set to another app: `keep` leaves it out, and
+    // the centre with it: unknown, so the PC's next stream going live asks again
+    Table v;
+    v.Tell("a", 101, {100, 101, 102});
+    check("the centre panel left out with keep: changed", v.Tell("a", kKeep, {100, 102}));
+    check("...its centre unknown, Screen 1 meanwhile", !v.Known(100) && !v.Known(102) && v.Of(100) == 0 && v.Of(101) == 0);
+    check("...not anyone's centre", v.For(1, [](int) { return true; }).others.empty());
+    v.Tell("a", 101, {100, 101, 102});
+    v.Tell("b", 111, {111, 101});
+    check("the centre panel taken by another PC's word: the old PC's centre unknown", !v.Known(100) && v.Of(100) == 0 && v.Of(101) == 111);
+
     t.Tell("b", 111, {111, 102});
     t.Tell("a", 101, {100, 101});
     check("a panel another PC's word took isn't dropped by its old PC's", t.Of(102) == 111);

@@ -20,6 +20,7 @@ import ft_hostmonitors as hm  # noqa: E402
 import ft_pclayout  # noqa: E402
 
 SEQ = 1000
+KEY = "PC.36f780fd"   # ft-layout's name for the PC in ft-screens' `centre` (ft_layout.pc_key): "PC" and its hash
 
 EYE = (0.0, 1.2, 0.0)
 UHD = {"width": 3840, "height": 2160, "refresh_mhz": 60000}
@@ -501,7 +502,7 @@ class WhenItIsSent(unittest.TestCase):
         """With the layout, ft-screens hears which panel is the PC's centre panel (the S90D's, 102) and
         which panels go by it, before a swap or a slide needs it (#50)."""
         self.m.remote_command(["pc-layout", "104"])
-        self.assertEqual(self.screens.told, ["centre 192.0.2.7:0 102 101 102 103 104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} 102 101 102 103 104"])
         self.assertEqual(self.sent(), [unnumbered(USERS)])
 
     def test_a_pc_without_its_primarys_panel_is_told_screen_1(self):
@@ -509,7 +510,7 @@ class WhenItIsSent(unittest.TestCase):
         layout["hosts"][0]["displays"][1]["off"] = True
         self.m.save_layout(layout)
         self.m.remote_command(["pc-layout"])
-        self.assertEqual(self.screens.told, ["centre 192.0.2.7:0 none 101 103 104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} none 101 103 104"])
 
     def test_an_older_ft_screens_holds_up_nothing(self):
         ask = self.screens.ask
@@ -528,7 +529,7 @@ class WhenItIsSent(unittest.TestCase):
         Hyprland PC's panels go from it too, though it gets no KDE layout."""
         self.pc.reply = dict(answer(), backend="hyprland")
         self.m.remote_command(["pc-layout", "104"])
-        self.assertEqual(self.screens.told, ["centre 192.0.2.7:0 102 101 102 103 104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} 102 101 102 103 104"])
         self.assertEqual(self.sent(), [])
 
     def test_s2_a_pc_asleep_keeps_its_panels_centre_untold(self):
@@ -536,14 +537,14 @@ class WhenItIsSent(unittest.TestCase):
         centre it had stays, or stays unknown until a stream goes live (Sol, #50 round 1)."""
         self.pc.status = 0
         self.m.remote_command(["pc-layout", "104"])
-        self.assertEqual(self.screens.told, ["centre 192.0.2.7:0 keep 101 102 103 104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} keep 101 102 103 104"])
         self.assertEqual(self.sent(), [])
 
     def test_s2_a_stream_going_live_asks_the_pcs_centre_again(self):
         """ft-screens runs `ft-layout remote pc-centre N` when a display panel whose PC's centre it doesn't
         know goes live (the PC awake now): the PC's primary asked and told, and nothing else sent."""
         self.m.remote_command(["pc-centre", "103"])
-        self.assertEqual(self.screens.told, ["centre 192.0.2.7:0 102 101 102 103 104"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} 102 101 102 103 104"])
         self.assertEqual(self.sent(), [])
         self.assertEqual(self.events, [], "no plan, no stream, no layout")
 
@@ -551,7 +552,7 @@ class WhenItIsSent(unittest.TestCase):
         """`remote set ID app=APP` makes a display panel an app's (a regular streamed app): its PC's next
         word leaves it out, so ft-screens drops it from the PC (Sol, #50 round 1)."""
         self.m.remote_command(["set", "pc-v2", "app=Desktop"])
-        self.assertEqual(self.screens.told[-1], "centre 192.0.2.7:0 102 101 102 103")
+        self.assertEqual(self.screens.told[-1], f"centre {KEY} 102 101 102 103")
 
     def test_s3_the_pcs_last_display_panel_set_to_another_app(self):
         """With no display panel of its monitors left, the PC gets no layout, but ft-screens still hears
@@ -560,8 +561,44 @@ class WhenItIsSent(unittest.TestCase):
         layout["hosts"][0]["displays"] = [dict(layout["hosts"][0]["displays"][3], app="Desktop")]
         self.m.save_layout(layout)
         self.m.remote_command(["pc-layout"])
-        self.assertEqual(self.screens.told, ["centre 192.0.2.7:0 keep"])
+        self.assertEqual(self.screens.told, [f"centre {KEY} keep"])
         self.assertEqual(self.pc.asked, [])
+
+    def test_s3_the_pcs_key_is_its_own_whatever_its_displays(self):
+        """ft-screens knows a PC by one name, whatever displays it has left: a custom port on its
+        last display, the display set to another app, or none at all (Sol, #50 round 2)."""
+        host = pc()
+        for d in host["displays"]:
+            d["port"] = 48089
+        self.assertEqual(self.m.pc_key(host), KEY)
+        host["displays"] = [dict(host["displays"][0], app="Desktop")]
+        self.assertEqual(self.m.pc_key(host), KEY)
+        host["displays"] = []
+        self.assertEqual(self.m.pc_key(host), KEY)
+        other = dict(pc(), name="PC 2")
+        self.assertNotEqual(self.m.pc_key(other), KEY, "another PC, another name")
+
+    def test_s3_the_last_display_on_a_custom_port_set_to_an_app(self):
+        """Its PC's last display panel (on a custom port) set to another app: ft-screens hears the PC has
+        no display panels, under the name it registered them by."""
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"] = [dict(layout["hosts"][0]["displays"][1], port=48089)]
+        self.m.save_layout(layout)
+        self.m.remote_command(["pc-layout"])
+        self.assertTrue(self.screens.told[0].startswith(f"centre {KEY} "), self.screens.told)
+        self.m.remote_command(["set", "pc-s90d", "app=Desktop"])
+        self.assertEqual(self.screens.told[-1], f"centre {KEY} keep")
+
+    def test_s3_the_last_display_removed(self):
+        """Its PC's last display panel removed: ft-screens hears the PC has none, so a panel made at its
+        number later doesn't go by the old PC's centre."""
+        layout = {"hosts": [pc()]}
+        layout["hosts"][0]["displays"] = layout["hosts"][0]["displays"][1:2]
+        self.m.save_layout(layout)
+        self.m.run_stream = lambda *a, **kw: (0, "unpaired", "")
+        with mock.patch.object(self.m.time, "sleep"):
+            self.m.remote_command(["remove", "pc-s90d"])
+        self.assertEqual(self.screens.told[-1], f"centre {KEY} keep")
 
     def test_a_drop_goes_only_to_that_panels_pc(self):
         other = pc()

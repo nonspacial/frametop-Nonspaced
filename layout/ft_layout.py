@@ -221,6 +221,7 @@ Usage (on the Frame host; Frametop Settings calls it too):
 """
 import concurrent.futures
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -1382,9 +1383,11 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room):
 
 
 def pc_key(host):
-    """The name ft-screens' `centre` knows a PC by: its address and its Vibepollo's port."""
-    import ft_hostmonitors
-    return re.sub(r"[^A-Za-z0-9._:-]", "_", f"{host.get('address')}:{ft_hostmonitors.port_of(host)}")[:63]
+    """The one name ft-screens' `centre` knows a PC by, from the PC alone, never its displays (their
+    ports, apps or none: Sol, #50 round 2): its name (unique in the layout file) made plain, and a hash
+    of it, so two names made plain alike stay apart."""
+    raw = str(host.get("name") or host.get("address") or "")
+    return f"{re.sub(r'[^A-Za-z0-9._-]', '_', raw)[:48]}.{hashlib.sha1(raw.encode()).hexdigest()[:8]}"
 
 
 def pc_centre_word(host, answer):
@@ -1392,13 +1395,13 @@ def pc_centre_word(host, answer):
     screen numbers of its primary monitor's panel (none: Screen 1 is their centre) and of all its
     display panels, so a swap or a resize's slide among them goes out from its primary monitor's panel
     (#50), and a panel left out isn't the PC's any more. `answer` None (the PC didn't answer): C is
-    "keep", the centre ft-screens had. None: not such a PC, or none of its panels was ever on a screen."""
+    "keep", the centre ft-screens had. A PC with no display panel left (the last set to another app,
+    or removed) gets `centre PC keep`, so none of its old panels' numbers goes by its centre. None:
+    not such a PC."""
     import ft_pclayout
     if host.get("kind", "vibepollo") != "vibepollo":
         return None
     screen = {d["id"]: d.get("screen") for d in host.get("displays", []) if isinstance(d.get("screen"), int)}
-    if not screen:
-        return None
     centre, ids = ft_pclayout.centre_panel(host, answer or {})
     members = [screen[i] for i in ids if i in screen]
     c = "keep" if answer is None else screen.get(centre) or "none"

@@ -4,8 +4,8 @@
 // (`centre`, ft_pclayout.centre_panel, #50); every other panel's (the Frame's desktop screens, a floating
 // window, a PC's window or app panel, the panels of a PC with no primary monitor's panel here) is Screen 1.
 //   Each word names its PC and replaces that PC's panels whole: one left out (set to another app, removed)
-// isn't the PC's any more. A word that couldn't ask the PC (asleep) keeps the centre it had, or leaves it
-// unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
+// isn't the PC's any more, and a centre panel that isn't leaves its PC's centre unknown. A word that
+// couldn't ask the PC (asleep) keeps the centre it had, or leaves it unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
 // pc-centre). Nothing else changes them: a panel stopped and made again at its number (a route change,
 // new settings) is still its PC's, with the same centre (Sol, #50 round 1).
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
@@ -61,6 +61,15 @@ public:
             const auto c = centre_.find(host);
             changed = changed || c == centre_.end() || c->second != centre;
             centre_[host] = centre;
+        }
+        // a centre panel no longer its PC's (left out with keep: set to another app while the PC slept; or
+        // another PC's now): that PC's centre unknown, asked again when one of its panels goes live (Sol,
+        // #50 round 2)
+        for (auto it = centre_.begin(); it != centre_.end();) {
+            const auto p = it->second >= 0 ? pc_.find(it->second) : pc_.end();
+            const bool gone = it->second >= 0 && (p == pc_.end() || p->second != it->first);
+            changed = changed || gone;
+            it = gone ? centre_.erase(it) : std::next(it);
         }
         return changed;
     }
