@@ -519,6 +519,35 @@ class Desktopless(unittest.TestCase):
         self.assertFalse(host["displays"][0].get("hidden"))
         self.assertIs(host["displays"][1].get("hidden"), True)
 
+    def test_opting_a_pc_in_hides_its_displays_as_the_modes(self):
+        """A PC switched into the mode while it's on (Sol, #23 S7): its displays hidden as the mode's
+        ("desktopless"), so its monitors stay on; one the user had hidden stays the user's."""
+        import ft_hostmonitors
+        layout = self.m.load_layout()
+        layout["hosts"][0].pop("desktopless")
+        layout["hosts"][0]["monitors"] = True
+        self.m.save_layout(layout)
+        self.d.command(["on"])
+        self.d.command(["host", "linuxpc", "on"])
+        host = self.m.load_layout()["hosts"][0]
+        self.assertEqual(host["displays"][0]["hidden"], "desktopless")
+        self.assertFalse(ft_hostmonitors.put_away(host, host["displays"][0]))
+
+    def test_an_older_layout_in_the_mode_is_migrated_before_streams_start(self):
+        """Saved with the mode on by a build before the marker (Sol, #23 S7): the mode's `hidden: true` on
+        a held PC's display, not the user's (before.remotes), becomes the mode's before any stream is
+        decided on, so its monitor isn't put away at startup; the user's stays."""
+        layout = self.m.load_layout()
+        host = layout["hosts"][0]
+        host["monitors"] = True
+        host["displays"].append({"id": "linuxpc-hdmi", "client": "c", "app": "display:HDMI-A-1", "size": [1920, 1080], "hidden": True})
+        host["displays"][0]["hidden"] = True
+        layout["desktopless"] = {"on": True, "places": {}, "before": {"screens": [], "remotes": ["linuxpc-hdmi"], "hosts": ["linuxpc"]}}
+        self.m.save_layout(layout)
+        self.assertTrue(self.d.migrate(layout))
+        self.assertEqual([d["hidden"] for d in host["displays"]], ["desktopless", True])
+        self.assertFalse(self.d.migrate(layout), "once")
+
     def test_on_records_the_pcs_it_holds(self):
         self.d.command(["on"])
         self.assertEqual(self.m.load_layout()["desktopless"]["before"]["hosts"], ["linuxpc"])

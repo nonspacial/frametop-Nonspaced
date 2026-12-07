@@ -80,6 +80,22 @@ def frame_on(layout):
 MODE_HIDDEN = "desktopless"
 
 
+def migrate(layout):
+    """A layout saved with the mode on by a build before MODE_HIDDEN (Sol, #23 S7): each held PC's
+    display the mode hid (`hidden: true`, not the user's: before.remotes) gets the mode's marker, so
+    its monitor isn't put away. True when it changed anything (the caller saves)."""
+    s = state(layout)
+    if not s.get("on"):
+        return False
+    mine = set(s.get("before", {}).get("remotes", []))
+    changed = False
+    for _, d in displays_of(layout, held_hosts(layout)):
+        if d.get("hidden") is True and d.get("id") not in mine:
+            d["hidden"] = MODE_HIDDEN
+            changed = True
+    return changed
+
+
 def pulled_hosts(layout):
     """[(host, port)]: the PCs in the mode (window_hosts that opted in): their displays hide and
     their windows open as panels. None by default."""
@@ -750,7 +766,8 @@ def set_host(layout, name, on):
                              [d["id"] for _, d in displays_of(layout, mine) if d.get("hidden")])
         numbers = []
         for k, d in displays_of(layout, mine):
-            d["hidden"] = True
+            if not d.get("hidden"):
+                d["hidden"] = MODE_HIDDEN   # (the mode's: its monitor stays on, Sol #23 S7)
             numbers.append(k)
         L.save_layout(layout)
         conceal(sock, numbers, True)

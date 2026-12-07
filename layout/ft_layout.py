@@ -1671,6 +1671,9 @@ def start_remotes(sock, layout, only=None):
             log("remote displays: this ft-screens can't show them (build it again)")
         return False
     import ft_hostmonitors
+    import ft_desktopless
+    if ft_desktopless.migrate(layout):   # (an older layout's mode-made hidden isn't the user's: Sol, #23 S7)
+        save_layout(layout)
     streams = ft_hostmonitors.streams   # (connected, and not put away while hidden: #23)
     stopped = set(running) - {n for n, h, d in displays if streams(h, d)} if only is None else set()
     for n in stopped:
