@@ -201,8 +201,10 @@ void Hinge(const Panel<M> &p, Side side, double out[3]) {
 
 // The centre panel a tilt pressed on a panel goes by, of the panels `ps` in the room (#52): `own`, that
 // panel's own centre panel (vrjoins.cpp's CentrePanelsFor, as a swap and a slide go by: its PC's primary
-// monitor's panel for a PC's display panel, else Screen 1; -1: none). Not in the room (hidden), Screen 1;
-// with Screen 1 not in it either, the first desktop screen that is (`desktop(id)`), then the first panel.
+// monitor's panel for a PC's display panel, else Screen 1; -1: none). Not in the room (hidden, or held by
+// another hand or laser), tilt's fallback from before #52: Screen 1, then the first desktop screen that is
+// (`desktop(id)`), then the first panel. (Not the other layouts' centre panels a swap's joined group goes
+// on to: with Screen 1 hidden, a desktop screen's row would tilt about some PC's primary.)
 template <class M, class Desktop>
 int CentreOf(const std::vector<Panel<M>> &ps, int own, Desktop desktop) {
     if (own >= 0 && Get(ps, own)) return own;

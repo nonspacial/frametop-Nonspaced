@@ -407,25 +407,29 @@ static void pcCentre() {
     s.ps.push_back(JoinedTo(12, p, s.joins[12], 1.6, 0.9));
     s.ps.push_back(JoinedTo(13, p, s.joins[13], 1.6, 0.9));
     const auto desktop = [](int id) { return id < 10; };
-    const int pc = CentreOf(s.ps, 10, desktop), frame = CentreOf(s.ps, centrepanel::kScreen1, desktop);
-    check("pc centre: a PC's panel goes by its primary's panel", pc == 10);
-    check("pc centre: the Frame's desktop by Screen 1", frame == 0);
-    check("pc centre: its primary's panel never tilts", !Make(s.ps, s.joins, pc, 10, kHead).ok && !Offered(s.ps, s.joins, pc, 10, kHead));
-    check("pc centre: nor its row", !Make(s.ps, s.joins, pc, 11, kHead).ok && !Offered(s.ps, s.joins, pc, 11, kHead));
-    const Plan<M> below = Make(s.ps, s.joins, pc, 12, kHead);
+    // as ft-layout tells ft-screens (`centre PC 11 11 12 13 14`), read as CentrePanelsFor reads it
+    centrepanel::Table told;
+    told.Tell("pc", 10, {10, 11, 12, 13});
+    const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
+    const int centreOfPc = CentreOf(s.ps, told.For(12, in).own, desktop), centreOfFrame = CentreOf(s.ps, told.For(1, in).own, desktop);
+    check("pc centre: a PC's panel goes by its primary's panel", centreOfPc == 10 && CentreOf(s.ps, told.For(13, in).own, desktop) == 10);
+    check("pc centre: the Frame's desktop by Screen 1", centreOfFrame == 0);
+    check("pc centre: its primary's panel never tilts", !Make(s.ps, s.joins, centreOfPc, 10, kHead).ok && !Offered(s.ps, s.joins, centreOfPc, 10, kHead));
+    check("pc centre: nor its row", !Make(s.ps, s.joins, centreOfPc, 11, kHead).ok && !Offered(s.ps, s.joins, centreOfPc, 11, kHead));
+    const Plan<M> below = Make(s.ps, s.joins, centreOfPc, 12, kHead);
     check("pc centre: the row under its primary is below, hinged on its own top edge",
           below.ok && below.side == Side::Below && below.hingePanel == 12 && below.Ids().size() == 1);
     const P w = s.at(12), tilted = below.ok ? With(w, Poses(below, Toward(below.side, 20)).at(12)) : w;
     check("pc centre: tilted, its top edge stays on the primary's bottom edge",
           below.ok && Moved(w, tilted, -0.8, 0.45) < 1e-3 && Moved(w, tilted, 0.8, 0.45) < 1e-3 && Moved(w, tilted, 0, -0.45) > 0.1);
-    const Plan<M> above = Make(s.ps, s.joins, pc, 13, kHead);
+    const Plan<M> above = Make(s.ps, s.joins, centreOfPc, 13, kHead);
     check("pc centre: the row over its primary is above, hinged on its bottom edge, nothing else moving",
           above.ok && above.side == Side::Above && above.hingePanel == 13 && above.Ids().size() == 1);
     // the Frame's own desktop: as before, about Screen 1's row
-    check("pc centre: the Frame's centre row still doesn't tilt", !Make(s.ps, s.joins, frame, 0, kHead).ok && !Make(s.ps, s.joins, frame, 6, kHead).ok);
-    const Plan<M> a = Make(s.ps, s.joins, frame, 1, kHead);
+    check("pc centre: the Frame's centre row still doesn't tilt", !Make(s.ps, s.joins, centreOfFrame, 0, kHead).ok && !Make(s.ps, s.joins, centreOfFrame, 6, kHead).ok);
+    const Plan<M> a = Make(s.ps, s.joins, centreOfFrame, 1, kHead);
     check("pc centre: the Frame's row over Screen 1 still tilts on its bottom edge", a.ok && a.side == Side::Above && a.hingePanel == 1);
-    // its primary's panel not in the room (hidden): Screen 1's, as before #52
+    // its primary's panel not in the room (hidden, or held): Screen 1's, as before #52
     std::vector<P> without;
     for (const P &q : s.ps)
         if (q.id != 10) without.push_back(q);

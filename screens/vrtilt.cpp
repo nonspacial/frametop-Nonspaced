@@ -4,8 +4,8 @@
 // again. The centre row has no Tilt row (TiltOffered, vrbarmenu.cpp's KindOf).
 //   The centre panel is the pressed panel's own (GLOSSARY.md; CentrePanelsFor, vrjoins.cpp, as a swap and a
 // slide go by, #52): a PC's display panel's, its PC's primary monitor's panel; the Frame's desktop screens'
-// and every other's, Screen 1 (ft_layout.py's kde_arranged). Not in the room, Screen 1, then the first
-// desktop screen that is, then the first panel that is (tiltrow::CentreOf).
+// and every other's, Screen 1 (ft_layout.py's kde_arranged). Not in the room (hidden, or held by another
+// hand), Screen 1, then the first desktop screen that is, then the first panel that is (tiltrow::CentreOf).
 //   Like Rotate (vr.cpp's RollLever, ApplyRoll), the laser is read on the pressed panel's plane as it
 // was at the press, so the panels turning under it never feed back into the angle (DEE-336). The
 // poses go where any panel's do (`get`, so profiles and named layouts keep them); the KDE layout isn't
@@ -70,7 +70,7 @@ void PcLayoutsAfterTilt(const std::vector<int> &moved) {
 
 // Panel i's centre panel among the panels `ps` in the room, the head at `eye`.
 int CentrePanel(int i, const double eye[3], const std::vector<TiltPanel> &ps) {
-    double at[3];
+    double at[3];   // (its centre point: a swap's and a slide's, not a tilt's)
     const int own = CentrePanelsFor(i, eye, at).own;
     return tiltrow::CentreOf(ps, own, [](int id) {
         const auto it = g_screens.find(id);
