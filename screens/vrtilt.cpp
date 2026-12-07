@@ -132,9 +132,9 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
         std::printf("screen %d: no tilt (%s): %s\n", i + 1, by, plan.why);
         return Refused(why, plan.why);
     }
-    if (!face && plan.faceOnly) {   // (in the centre row now: only facing you again, Sol #24 round 1)
-        std::printf("screen %d: no tilt (%s): in the centre row, it only faces you again\n", i + 1, by);
-        return Refused(why, "in the centre row: only `tilt N face`");
+    if (!face && plan.faceOnly) {   // (in or joined to a centre row now: only facing you again, Sol #24 round 1, #52 round 2)
+        std::printf("screen %d: no tilt (%s): in or joined to a centre row, it only faces you again\n", i + 1, by);
+        return Refused(why, "in or joined to a centre row: only `tilt N face`");
     }
     const double facing = tiltrow::FaceAngle(plan);
     a = tiltrow::Turn(plan, face ? facing : tiltrow::Toward(plan.side, a), facing);

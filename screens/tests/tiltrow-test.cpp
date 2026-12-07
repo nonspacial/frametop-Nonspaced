@@ -498,6 +498,44 @@ static void centreRows() {
     check("centre rows: and only faces you", back.ok && Turn(back, Rad(30), FaceAngle(back)) == 0);
 }
 
+// (Sol, #52 round 2) Facing a tilted panel to you again is never refused for a centre row joined to it.
+// Sol's scene: a Frame panel F (1) joined above Screen 1 (0) is tilted 20 degrees, then a PC's primary P
+// (10) is snapped to its outer (top) edge. Its row tilting would turn P, so a tilt isn't offered, but a
+// click still faces F to you, alone, P staying where it is; the menu and the command agree.
+static void faceAgain() {
+    Scene s;
+    const P c = Facing(0, 0, 2, 0, 1.6, 0.9);
+    s.joins[1] = {0, Rel::Above, Point::Centre};
+    s.ps = {c, JoinedTo(1, c, s.joins[1], 1.6, 0.9)};
+    s.Set(Poses(Make(s.ps, s.joins, 0, 1, kHead), Rad(20)));   // F tilted toward you
+    s.joins[10] = {1, Rel::Above, Point::Centre};
+    s.ps.push_back(JoinedTo(10, s.at(1), s.joins[10], 1.6, 0.9));   // P snapped on its top edge
+    check("face again: P's join on F holds", edgesnap::Holds(s.at(10), s.at(1), s.joins[10], kHead));
+    centrepanel::Table told;
+    told.Tell("pc", 10, {10});
+    const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
+    const auto desktop = [](int id) { return id < 10; };
+    const auto plan = [&](int pressed, const Tilted &tilted) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Make(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const auto offered = [&](int pressed, const Tilted &tilted) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Offered(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const Tilted left = {{1, Side::Above}};   // (vrtilt.cpp: where the tilt left it)
+    const Plan<M> back = plan(1, left);
+    check("face again: a tilted panel under a PC's primary still faces you, alone", back.ok && back.faceOnly && back.Ids() == std::vector<int>{1});
+    check("face again: Tilt offered for it", offered(1, left));
+    const P faced = back.ok ? With(s.at(1), Poses(back, FaceAngle(back)).at(1)) : s.at(1);
+    check("face again: facing you on its hinge, P not in what moves", back.ok && std::fabs(Across(faced.pose, 1)) < 2e-3 &&
+                                                                       Moved(s.at(1), faced, 0, -0.45) < 1e-3 && !Poses(back, FaceAngle(back)).count(10));
+    check("face again: only faces you, no further tilt", back.ok && Turn(back, Rad(30), FaceAngle(back)) == 0);
+    check("face again: not left tilted by a tilt, no Tilt (it would turn P)", !plan(1, {}).ok && !offered(1, {}));
+    check("face again: the menu and the command agree", offered(1, left) == plan(1, left).ok && offered(1, {}) == plan(1, {}).ok);
+    check("face again: P itself, never", !plan(10, {{10, Side::Above}}).ok && !offered(10, {{10, Side::Above}}));
+}
+
 static void turnAbout() {
     const M p = Facing(0, 30, 2, 0.5, 1, 1).pose;
     const double h[3] = {0.2, -0.5, 0.1};
@@ -522,6 +560,7 @@ int main() {
     limits();
     pcCentre();
     centreRows();
+    faceAgain();
     turnAbout();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed ? 1 : 0;

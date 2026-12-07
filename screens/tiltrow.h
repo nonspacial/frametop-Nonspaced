@@ -256,8 +256,8 @@ double FaceAngle(const Plan<M> &plan) {
 // Panels a tilt left tilted, and on which edge (vrtilt.cpp keeps them while they stay where it left them).
 using Tilted = std::map<int, Side>;
 
-// Panel `pressed`, in the centre row now but left tilted by a tilt on edge `side` (its row changed since,
-// a neighbour snapped to it): it alone, to face you again on that edge. A reset is never refused for a
+// Panel `pressed`, in a centre row now or joined to one so its row's tilt would turn it, but left tilted by
+// a tilt on edge `side` (its row changed since, a neighbour snapped to it; Sol, #52 round 2): it alone, to face you again on that edge. A reset is never refused for a
 // panel that's tilted (#24 review). False: it isn't (within kSnapDeg of facing you), or it's the centre panel.
 template <class M>
 bool TiltedAlone(const std::vector<Panel<M>> &ps, int centre, int pressed, const Tilted &tilted, Plan<M> *plan) {
@@ -290,7 +290,8 @@ std::set<int> CentreRows(const std::vector<Panel<M>> &ps, const std::map<int, in
 // `joins`, `centre` the centre panel's id it goes by, the head at `head`; `tilted`, the panels a tilt left
 // tilted; `centres`, every layout's centre panel (CentrePanelsFor's). No panel of a centre row turns, its own
 // or another layout's, the rows that would ride along included: a tilt that would turn one is refused (and
-// not offered: Offered is Make's ok), but a panel a tilt left tilted in one may still face you again, alone.
+// not offered: Offered is Make's ok), but a panel a tilt left tilted, in one or joined to one, may still face
+// you again, alone.
 template <class M>
 Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {},
              const centrepanel::Centres &centres = {}) {
@@ -303,15 +304,16 @@ Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, in
     const std::map<int, int> row = Rows(ps, joins);
     const std::set<int> flat = CentreRows(ps, row, centre, centres);
     const int mine = row.at(pressed);
-    const auto refused = [head](const char *why) {   // (a fresh plan: nothing half worked out kept)
+    // A tilt that would turn a centre row: none, but a panel a tilt left tilted (not a centre panel) still
+    // faces you again, alone, whatever centre row it's in or joined to (Sol, #52 round 2). Each on a fresh
+    // plan: nothing half worked out kept.
+    const auto refused = [&](const char *why) {
         Plan<M> no;
         for (int i = 0; i < 3; ++i) no.head[i] = head[i];
+        if (!IsCentre(pressed, centre, centres) && TiltedAlone(ps, centre, pressed, tilted, &no)) return no;
         return no.why = why, no;
     };
-    if (plan.side == Side::Centre || flat.count(mine)) {
-        if (!IsCentre(pressed, centre, centres) && TiltedAlone(ps, centre, pressed, tilted, &plan)) return plan;
-        return refused("the centre row doesn't tilt");
-    }
+    if (plan.side == Side::Centre || flat.count(mine)) return refused("the centre row doesn't tilt");
     const bool up = plan.side == Side::Above;
     // The hinge panel: joined above (below) a panel of a row nearer the centre row, or else nearest the centre
     // panel round the head; then the lower id.
@@ -400,7 +402,7 @@ inline double Angle(const Lever &l, double y) { return (y - l.y0) / l.length; }
 // it): one limit for a hold, however many, and the command (#24 review: holds added up past 75 degrees).
 inline double Limit(double a, double face) { return std::clamp(a, face - Rad(kMaxDeg), face + Rad(kMaxDeg)); }
 // The turn a hold or `tilt N DEGREES` asking for `a` gets: Limit's, or none at all for a panel that may
-// only face you again (Plan::faceOnly: in the centre row now, Sol #24 round 1); facing you (a == face)
+// only face you again (Plan::faceOnly: in or joined to a centre row now, Sol #24 round 1, #52 round 2); facing you (a == face)
 // it always gets.
 template <class M>
 double Turn(const Plan<M> &plan, double a, double face) {
