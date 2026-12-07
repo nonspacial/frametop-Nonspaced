@@ -183,6 +183,14 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     case vrcmd::Joins:
         std::snprintf(reply, size, "%s", JoinsReply().c_str());
         return;
+    case vrcmd::Tilt: {
+        // the bar menu's Tilt, at once (vrtilt.cpp): refused in the centre row
+        std::string why;
+        const bool ok = word[0] ? TiltFace(n - 1, "command", &why) : TiltBy(n - 1, pitch, "command", &why);
+        if (!ok) return (void)std::snprintf(reply, size, "error %s", why.c_str());
+        std::snprintf(reply, size, "ok");
+        return;
+    }
     case vrcmd::KdeSpotSet: {
         edgesnap::Join j;
         if (parsed.to >= 0) {
@@ -465,6 +473,9 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   kdespot <screen> <screen> above|below left|centre|right [gen G], or kdespot <screen> none [gen G]   (ft-layout
 //                    kde-spot's answer to question G) where the KDE layout rule puts a dragged desktop screen: its
 //                    glow on the one under it. Only the answer to the question waiting now is taken
+//   tilt <screen> <degrees>|face   its joined row tilted that far toward you (negative: away), about its
+//                    edge nearest the centre row, the rows further out riding along, or facing you again:
+//                    the bar menu's Tilt at once (vrtilt.cpp, tiltrow.h). "error ..." in the centre row
 //   joins         -> "ok N:TO:REL:POINT ... glow N:TO:REL:POINT kde TO:REL:POINT"   each join; the snap a hand
 //                    has now and the KDE layout's snap point on the desktop screen under it ("-": none)
 //   get <screen>  -> "ok x y z  xx xy xz  yx yy yz  zx zy zz  width height curve pin

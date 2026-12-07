@@ -58,7 +58,7 @@ static Join JoinAfter(const R &r, int id) {
     return it == r.joins.end() ? Join{} : it->second;
 }
 static bool Holding(const R &r, const P &owner, const P &to) {
-    return edgesnap::Holds(After(r, owner), After(r, to), JoinAfter(r, owner.id));
+    return edgesnap::Holds(After(r, owner), After(r, to), JoinAfter(r, owner.id), kHead);
 }
 static double FromCentre(const M &p, const P &c) {
     return std::hypot(p.m[0][3] - c.pose.m[0][3], p.m[1][3] - c.pose.m[1][3], p.m[2][3] - c.pose.m[2][3]);
@@ -107,7 +107,7 @@ static void growRight() {
     check("A grown right of the centre panel: done", r.ok);
     check("...C, L and LL stay", !r.poses.count(1) && !r.poses.count(4) && !r.poses.count(5));
     check("...A back on its join to C, at C's right edge's middle", Holding(r, big, w.c) && CornerGap(a2, -1.0, 0, w.c, 0.8, 0) < 1e-3);
-    check("...D slid out to stay joined, onto A's new right edge", edgesnap::Holds(d2, a2, JoinAfter(r, 3)) &&
+    check("...D slid out to stay joined, onto A's new right edge", edgesnap::Holds(d2, a2, JoinAfter(r, 3), kHead) &&
                                                                       CornerGap(d2, -0.6, 0, a2, 1.0, 0) < 1e-3);
     const double out = FromCentre(d2.pose, w.c) - FromCentre(w.d.pose, w.c);
     check("...away from the centre panel, by about the 0.4 m A grew", out > 0.3 && out < 0.45);
@@ -119,7 +119,7 @@ static void growRight() {
     const R s = w.resized(inner);
     const P a3 = After(s, inner), d3 = After(s, w.d);
     check("grown toward C: A back out on C's edge", CornerGap(a3, -1.0, 0, w.c, 0.8, 0) < 1e-3);
-    check("...D out past it, joined", edgesnap::Holds(d3, a3, JoinAfter(s, 3)) && FromCentre(d3.pose, w.c) > FromCentre(w.d.pose, w.c) + 0.3);
+    check("...D out past it, joined", edgesnap::Holds(d3, a3, JoinAfter(s, 3), kHead) && FromCentre(d3.pose, w.c) > FromCentre(w.d.pose, w.c) + 0.3);
 }
 
 static void shrinkRight() {
@@ -129,7 +129,7 @@ static void shrinkRight() {
     const R r = w.resized(small);
     const P a2 = After(r, small), d2 = After(r, w.d);
     check("A shrunk right of C: back on C's edge, closing the gap", CornerGap(a2, -0.6, 0, w.c, 0.8, 0) < 1e-3);
-    check("...D slid in toward the centre panel, still joined", edgesnap::Holds(d2, a2, JoinAfter(r, 3)) &&
+    check("...D slid in toward the centre panel, still joined", edgesnap::Holds(d2, a2, JoinAfter(r, 3), kHead) &&
                                                                    FromCentre(d2.pose, w.c) < FromCentre(w.d.pose, w.c) - 0.3);
     check("...C and the left side stay", !r.poses.count(1) && !r.poses.count(4) && !r.poses.count(5) && r.changed.empty());
 }
@@ -141,7 +141,7 @@ static void leftSide() {
     const R r = w.resized(big);
     const P l2 = After(r, big), ll2 = After(r, w.ll);
     check("L grown left of C: on C's left edge's middle", CornerGap(l2, 0.8, 0, w.c, -0.8, 0) < 1e-3);
-    check("...LL slid left, away from the centre panel, joined", edgesnap::Holds(ll2, l2, JoinAfter(r, 5)) &&
+    check("...LL slid left, away from the centre panel, joined", edgesnap::Holds(ll2, l2, JoinAfter(r, 5), kHead) &&
                                                                      FromCentre(ll2.pose, w.c) > FromCentre(w.ll.pose, w.c) + 0.3);
     check("...the right side stays", !r.poses.count(1) && !r.poses.count(2) && !r.poses.count(3));
     // L shrunk 1.2 -> 0.8 m by its bottom right corner (its top left kept): off C's edge
@@ -149,7 +149,7 @@ static void leftSide() {
     const R s = w.resized(small);
     const P l3 = After(s, small), ll3 = After(s, w.ll);
     check("L shrunk: back on C's edge", CornerGap(l3, 0.4, 0, w.c, -0.8, 0) < 1e-3);
-    check("...LL slid in toward the centre panel, joined", edgesnap::Holds(ll3, l3, JoinAfter(s, 5)) &&
+    check("...LL slid in toward the centre panel, joined", edgesnap::Holds(ll3, l3, JoinAfter(s, 5), kHead) &&
                                                                FromCentre(ll3.pose, w.c) < FromCentre(w.ll.pose, w.c) - 0.15);
 }
 
@@ -161,11 +161,11 @@ static void centreResized() {
     const R r = w.resized(big);
     check("the centre panel resized: it stays as the resize left it", !r.poses.count(1));
     const P a2 = After(r, w.a), l2 = After(r, w.l), d2 = After(r, w.d), ll2 = After(r, w.ll);
-    check("...A slid right onto its right edge, D with it", CornerGap(a2, -0.8, 0, big, 1.0, 0) < 1e-3 && edgesnap::Holds(d2, a2, JoinAfter(r, 3)) &&
+    check("...A slid right onto its right edge, D with it", CornerGap(a2, -0.8, 0, big, 1.0, 0) < 1e-3 && edgesnap::Holds(d2, a2, JoinAfter(r, 3), kHead) &&
                                                                FromCentre(d2.pose, w.c) > FromCentre(w.d.pose, w.c) + 0.1);
     check("...L up onto its left edge's middle (its bottom left stayed: the middle rose)", CornerGap(l2, 0.6, 0, big, -1.0, 0) < 1e-3 &&
                                                                                                 l2.pose.m[1][3] > w.l.pose.m[1][3] + 0.1);
-    check("...LL with L", edgesnap::Holds(ll2, l2, JoinAfter(r, 5)));
+    check("...LL with L", edgesnap::Holds(ll2, l2, JoinAfter(r, 5), kHead));
     check("...every join kept", r.changed.empty() && r.joins.size() == 4);
 }
 
@@ -185,10 +185,10 @@ static void stacked() {
     room.insert(room.end(), {u, t, wb});
     const R r = Resized(room, joins, 2, 1, at, kHead);
     const P d2 = After(r, w.d), u2 = After(r, u), t2 = After(r, t), w2 = After(r, wb);
-    check("the row above rides along with D, joined at its left edge", r.poses.count(6) && edgesnap::Holds(u2, d2, JoinAfter(r, 6)) &&
+    check("the row above rides along with D, joined at its left edge", r.poses.count(6) && edgesnap::Holds(u2, d2, JoinAfter(r, 6), kHead) &&
                                                                           CornerGap(u2, -0.5, -0.28125, d2, -0.6, 0.3375) < 1e-3);
-    check("...and the row above that", r.poses.count(7) && edgesnap::Holds(t2, u2, JoinAfter(r, 7)));
-    check("the row below rides along too", r.poses.count(8) && edgesnap::Holds(w2, d2, JoinAfter(r, 8)));
+    check("...and the row above that", r.poses.count(7) && edgesnap::Holds(t2, u2, JoinAfter(r, 7), kHead));
+    check("the row below rides along too", r.poses.count(8) && edgesnap::Holds(w2, d2, JoinAfter(r, 8), kHead));
     check("...no join changed, none stayed", r.changed.empty() && r.stayed.empty());
 
     // V (1.0 m) on its own just right of U, touching it: U riding right would go over it; no room, so U
@@ -255,7 +255,7 @@ static void moverAbove() {
     const R r = Resized(std::vector<P>{c, big, u2, z}, joins, 2, 1, at, kHead);
     const P b2 = After(r, big);
     check("resized in the row above: back on C's centre", r.poses.count(2) && Holding(r, big, c) && CornerGap(b2, 0, -0.39375, c, 0, 0.45) < 1e-3);
-    check("...its own row goes, though it now lies over Z", r.stayed.empty() && edgesnap::Holds(After(r, u2), b2, JoinAfter(r, 3)));
+    check("...its own row goes, though it now lies over Z", r.stayed.empty() && edgesnap::Holds(After(r, u2), b2, JoinAfter(r, 3), kHead));
     check("...C and Z stay", !r.poses.count(1) && !r.poses.count(4));
 }
 
@@ -275,7 +275,7 @@ static void curved() {
         const bool grew = width > 1.6;
         char what[96];
         std::snprintf(what, sizeof what, "curved, A %s: every join holds, corner to corner", grew ? "grown" : "shrunk");
-        check(what, edgesnap::Holds(a2, c, JoinAfter(r, 2)) && edgesnap::Holds(d2, a2, JoinAfter(r, 3)) && edgesnap::Holds(u2, d2, JoinAfter(r, 4)) &&
+        check(what, edgesnap::Holds(a2, c, JoinAfter(r, 2), kHead) && edgesnap::Holds(d2, a2, JoinAfter(r, 3), kHead) && edgesnap::Holds(u2, d2, JoinAfter(r, 4), kHead) &&
                         CornerGap(d2, -0.6, -0.3375, a2, width / 2, -a2.height / 2) < 2e-3);
         std::snprintf(what, sizeof what, "...D and U slid %s the centre panel", grew ? "away from" : "toward");
         const double moved = FromCentre(d2.pose, c) - FromCentre(d.pose, c);

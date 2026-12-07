@@ -139,7 +139,7 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     // (the dropped one always moves: it's where the hand let it go, not at was[a]); joins that don't hold
     // where they are now break, one with an end not in the room (hidden) is kept re-pointed, to be judged
     // once both are shown (Sol, #21)
-    return joinslide::Settle(panels, was, joins, std::move(after), {a}, {a, b});
+    return joinslide::Settle(panels, was, joins, std::move(after), {a}, {a, b}, head);
 }
 
 // The joins a swap left to judge, judged once both ends are shown (joinslide.h's, which a resize's use too).

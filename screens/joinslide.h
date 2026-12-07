@@ -34,6 +34,10 @@ constexpr double kTouch = 0.02;
 // ...and they collide only where their surfaces are this near along the line from the head (metres): a
 // panel further out or nearer in than that only lines up with the other.
 constexpr double kDepth = 0.3;
+// A join a re-placing leaves as it is: lined up this near (metres). Judging whether a join still holds
+// after takes the drop's looser edgesnap::kTouch; placing takes this, so a resize of a few millimetres
+// isn't left as a gap (Sol, #22).
+constexpr double kAlign = 0.001;
 
 // Each panel's place in `panels` by its id.
 template <class M>
@@ -172,12 +176,12 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
     const auto link = [&](int u, int v, Join *j, bool *holds) {
         const auto jv = joins.find(v), ju = joins.find(u);
         if (jv != joins.end() && jv->second.on() && jv->second.to == u) {
-            *j = jv->second, *holds = edgesnap::Holds(panels[at[v]], panels[at[u]], *j);
+            *j = jv->second, *holds = edgesnap::Holds(panels[at[v]], panels[at[u]], *j, head, kAlign);
             return true;
         }
         if (ju != joins.end() && ju->second.on() && ju->second.to == v) {
             *j = {u, edgesnap::Opposite(ju->second.rel), ju->second.point};
-            *holds = edgesnap::Holds(panels[at[u]], panels[at[v]], ju->second);
+            *holds = edgesnap::Holds(panels[at[u]], panels[at[v]], ju->second, head, kAlign);
             return true;
         }
         return false;
@@ -287,11 +291,12 @@ struct Placed {
 };
 
 // Which panels moved (from `was`; those in `always` whatever), and the joins judged: `after`'s joins of a
-// panel that moved (or in `touched`), or to one, that don't hold where they are now break; one with an end
-// not in the room is kept, to judge once both are shown (deferred); `changed`, against `before`.
+// panel that moved (or in `touched`), or to one, that don't hold where they are now (edgesnap::Holds, seen
+// from `head`) break; one with an end not in the room is kept, to judge once both are shown (deferred);
+// `changed`, against `before`.
 template <class M>
 Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<int, M> &was, const std::map<int, Join> &before,
-                 std::map<int, Join> after, const std::vector<int> &always, const std::vector<int> &touched) {
+                 std::map<int, Join> after, const std::vector<int> &always, const std::vector<int> &touched, const double head[3]) {
     Placed<M> out;
     std::map<int, size_t> at = IndexOf(panels);
     std::map<int, bool> moved;
@@ -305,7 +310,7 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
         const bool touch = moved[owner] || moved[j.to] || Has(touched, owner) || Has(touched, j.to);
         const bool unseen = !at.count(owner) || !at.count(j.to);
         if (touch && unseen) out.deferred[owner] = j;
-        const bool holds = unseen || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j);
+        const bool holds = unseen || edgesnap::Holds(panels[at[owner]], panels[at[j.to]], j, head);
         it = touch && !holds ? after.erase(it) : std::next(it);
     }
     out.joins = std::move(after);
@@ -344,17 +349,18 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
     Options o;
     o.mover = mover, o.needRoom = true;
     const std::vector<int> stayed = Outward(panels, on, {mover}, centre, c, head, o);
-    Placed<M> out = Settle(panels, was, joins, on, {}, {mover});
+    Placed<M> out = Settle(panels, was, joins, on, {}, {mover}, head);
     out.stayed = stayed;
     return out;
 }
 
 // The joins a swap or a resize left to judge (Placed::deferred), judged once both their ends are in
-// `shown` by the same rule (edgesnap::Holds): those that don't hold are returned, to break; each judged
+// `shown` by the same rule (edgesnap::Holds, seen from `head`): those that don't hold are returned, to break; each judged
 // leaves `deferred`. One whose join in `joins` isn't the one deferred any more (a drop, a profile since)
 // leaves it unjudged.
 template <class M>
-std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::map<int, Join> &joins, std::map<int, Join> &deferred) {
+std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::map<int, Join> &joins, std::map<int, Join> &deferred,
+                       const double head[3]) {
     std::map<int, const edgesnap::Panel<M> *> by;
     for (const auto &p : shown) by[p.id] = &p;
     std::vector<int> broken;
@@ -369,7 +375,7 @@ std::vector<int> Judge(const std::vector<edgesnap::Panel<M>> &shown, const std::
             ++it;
             continue;
         }
-        if (!edgesnap::Holds(*o->second, *t->second, it->second)) broken.push_back(it->first);
+        if (!edgesnap::Holds(*o->second, *t->second, it->second, head)) broken.push_back(it->first);
         it = deferred.erase(it);
     }
     return broken;
