@@ -5,7 +5,8 @@
 // window, a PC's window or app panel, the panels of a PC with no primary monitor's panel here) is Screen 1.
 //   Each word names its PC and replaces that PC's panels whole: one left out (set to another app, removed)
 // isn't the PC's any more, and a centre panel that isn't leaves its PC's centre unknown. A word that
-// couldn't ask the PC (asleep) keeps the centre it had, or leaves it unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
+// couldn't ask the PC (asleep) keeps the centre it had while its panels are the same, else leaves it
+// unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
 // pc-centre). Nothing else changes them: a panel stopped and made again at its number (a route change,
 // new settings) is still its PC's, with the same centre (Sol, #50 round 1).
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
@@ -44,19 +45,24 @@ class Table {
 public:
     // PC `host`'s display panels are `members` (ft-screens' indices), replacing those it had (but one another
     // PC has taken since), centred on `centre`, one of them (-1: no primary monitor's panel here, so Screen
-    // 1; kKeep: the centre it had, unknown if never told). True: that changed any panel's.
+    // 1; kKeep: the centre it had, unknown if never told, or if its panels changed: a centre, none
+    // included, holds only for the panels the PC was asked with). True: that changed any panel's.
     bool Tell(const std::string &host, int centre, const std::vector<int> &members) {
-        bool changed = false;
+        bool mine = false;   // this PC's panels changed
         for (auto it = pc_.begin(); it != pc_.end();) {
             const bool keep = it->second != host || Has(members, it->first);
-            changed = changed || !keep;
+            mine = mine || !keep;
             it = keep ? std::next(it) : pc_.erase(it);
         }
         for (int m : members) {
             auto [it, made] = pc_.insert({m, host});
-            changed = changed || made || it->second != host;
+            mine = mine || made || it->second != host;
             it->second = host;
         }
+        bool changed = mine;
+        // its panels changed with the PC not asked (asleep): the centre it had may not hold (its primary's
+        // panel back after a `none`, say), so unknown: asked again when one goes live (Sol, #50 round 3)
+        if (centre == kKeep && mine) centre_.erase(host);
         if (centre != kKeep) {
             const auto c = centre_.find(host);
             changed = changed || c == centre_.end() || c->second != centre;

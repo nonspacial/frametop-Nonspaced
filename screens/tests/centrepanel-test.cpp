@@ -58,8 +58,11 @@ int main() {
     check("the PC not answering, never told its centre: its panels by Screen 1, unknown (asked when one goes live)",
           u.Of(100) == 0 && !u.Known(100) && !u.Known(102));
     u.Tell("a", 101, {100, 101, 102});
+    u.Tell("a", kKeep, {100, 101, 102});
+    check("...told before, its panels the same: kept", u.Of(100) == 101 && u.Known(100));
     u.Tell("a", kKeep, {100, 101});
-    check("...told before: kept, and the panel left out dropped", u.Of(100) == 101 && u.Known(100) && u.Of(102) == 0 && !u.Known(102));
+    check("...its panels changed unasked: the panel left out dropped, the centre unknown (asked again)",
+          u.Of(102) == 0 && !u.Known(102) && !u.Known(100) && u.Of(100) == 0);
     u.Tell("a", -1, {100, 101});
     check("its primary with no panel here: Screen 1, known", u.Of(100) == 0 && u.Known(100));
 
@@ -73,6 +76,17 @@ int main() {
     v.Tell("a", 101, {100, 101, 102});
     v.Tell("b", 111, {111, 101});
     check("the centre panel taken by another PC's word: the old PC's centre unknown", !v.Known(100) && v.Of(100) == 0 && v.Of(101) == 111);
+
+    // S5 (Sol, #50 round 3): the primary's panel gone (none), the rest disconnected, then all connected again
+    // with the PC asleep: the `none` it had isn't kept, so the streams going live ask the PC again
+    Table w;
+    w.Tell("a", 101, {100, 101});
+    w.Tell("a", -1, {100});        // the primary's panel disconnected: no primary monitor's panel here
+    w.Tell("a", kKeep, {});        // the rest disconnected
+    w.Tell("a", kKeep, {100, 101});   // all back, the PC asleep
+    check("...all back unasked: the PC's centre unknown, not Screen 1's none", !w.Known(100) && !w.Known(101));
+    w.Tell("a", 101, {100, 101});
+    check("...the PC asked again when one goes live: its primary's panel", w.Of(100) == 101 && w.Known(100));
 
     t.Tell("b", 111, {111, 102});
     t.Tell("a", 101, {100, 101});
