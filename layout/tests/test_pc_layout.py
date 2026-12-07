@@ -395,6 +395,31 @@ class SolRound2(unittest.TestCase):
         self.assertGreater(timeouts[0], 10.0 + 5.0)
 
 
+class SolRound3(unittest.TestCase):
+    """Sol's round 3 on #19."""
+
+    def test_s6_a_row_held_by_a_real_monitor_still_clears_its_virtual_members(self):
+        """A row above a 3000-wide desk monitor: a real monitor (its panel on the left, at its desk
+        place 0,-600) and a virtual one beside it. The real one fixes where the row starts, but a
+        second real monitor sits right where the virtual one would go (1000,-600): the virtual
+        one moves up past it, not onto it."""
+        host = {"name": "PC", "address": "192.0.2.7", "monitors": False, "displays": [
+            {"id": "big", "client": "frametop-pc-1", "app": "display:BIG", "size": [3000, 1500]},
+            {"id": "r1", "client": "frametop-pc-2", "app": "display:R1", "size": [1000, 600]},
+            {"id": "va", "client": "frametop-pc-a", "app": "monitor", "size": [1000, 600]}]}
+        big = {"width": 3000, "height": 1500, "refresh_mhz": 60000}
+        small = {"width": 1000, "height": 600, "refresh_mhz": 60000}
+        reply = {"backend": "kscreen", "monitors": [
+                     {"id": "BIG", "on": True, "primary": True, "mode": big, "scale": 1.0, "position": {"x": 0, "y": 0}},
+                     {"id": "R1", "on": True, "mode": small, "scale": 1.0, "position": {"x": 0, "y": -600}},
+                     {"id": "R2", "on": True, "mode": small, "scale": 1.0, "position": {"x": 1000, "y": -600}}],
+                 "frametop_clients": {"scale_percent": 100, "clients": {}}}
+        span = math.degrees(math.atan(0.5 / 2))
+        panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "r1": flat(-span, 1.1, 1.0, 0.6), "va": flat(span, 1.1, 1.0, 0.6)}
+        b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 1000, "y": -1200}})
+
+
 class WhenItIsSent(unittest.TestCase):
     """ft-layout's senders, with ft-screens and the PCs as stand-ins."""
 

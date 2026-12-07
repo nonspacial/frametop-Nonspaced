@@ -298,10 +298,11 @@ def anchored(got, ms, answer):
         x0 = rects[held][0] - (pos[held][0] - lo) if held else _over(under, width, 0, up, point)[0]
         row = {n: (x0 + pos[n][0] - lo, under[1] - size[n][1] if up else under[1] + under[3], *size[n])
                for n in members if n not in rects}
-        # One move for the whole row, away from the monitor it's on, until none of it overlaps
-        # another (each panel keeps its place in the row: the rule's, and the glow's).
+        # One move for the row's movable panels together, away from the monitor it's on, until none
+        # of them overlaps another (each keeps its place in the row: the rule's, and the glow's), a
+        # real monitor of the row that holds where it starts included.
         others = [r for k, r in rects.items() if k not in row]
-        while not held:
+        while True:
             need = max(((r[1] + r[3] - o[1]) if up else (o[1] + o[3] - r[1])
                         for r in row.values() for o in others if _overlap(r, o)), default=0)
             if need <= 0:
