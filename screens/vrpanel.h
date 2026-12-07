@@ -563,9 +563,9 @@ int CentrePanelAt(const double eye[3], double out[3]);
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
 void JudgeDeferred();
 // vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
-// resize starting (its size then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch): true
-// when it changed the size of a joined panel, whose group slides on the next tick (so the caller doesn't
-// turn it to face you: the slide does). ResizeWheeled, before a wheel's step of its size: it slides once
+// resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
+// true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);
+// if its size changed, its group slides on the next tick, with any other let go with it (a grab between two). ResizeWheeled, before a wheel's step of its size: it slides once
 // that rests, if the size changed. A size still settling (an answer, a picture) is watched, and slides
 // again once it rests and differs. UpdateResizeSlide, each tick.
 void ResizeBegan(const Screen &s, int index);

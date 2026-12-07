@@ -17,6 +17,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <map>
@@ -159,36 +160,69 @@ double DepthAlong(const edgesnap::Panel<M> &p, const double head[3], const doubl
     return t;
 }
 
+// Outline `poly` clipped to the convex outline `clip` (Sutherland-Hodgman): where the two overlap.
+inline std::vector<std::array<double, 2>> Clip(const double poly[4][2], const double clip[4][2]) {
+    std::vector<std::array<double, 2>> out;
+    for (int k = 0; k < 4; ++k) out.push_back({poly[k][0], poly[k][1]});
+    double area = 0;   // clip's way round
+    for (int k = 0; k < 4; ++k) area += clip[k][0] * clip[(k + 1) % 4][1] - clip[(k + 1) % 4][0] * clip[k][1];
+    const double way = area >= 0 ? 1 : -1;
+    for (int k = 0; k < 4 && !out.empty(); ++k) {
+        const double *c0 = clip[k], *c1 = clip[(k + 1) % 4];
+        const auto side = [&](const std::array<double, 2> &p) { return way * ((c1[0] - c0[0]) * (p[1] - c0[1]) - (c1[1] - c0[1]) * (p[0] - c0[0])); };
+        std::vector<std::array<double, 2>> in;
+        in.swap(out);
+        for (size_t i = 0; i < in.size(); ++i) {
+            const auto &p = in[i], &q = in[(i + 1) % in.size()];
+            const double sp = side(p), sq = side(q);
+            if (sp >= 0) out.push_back(p);
+            if ((sp >= 0) != (sq >= 0)) {
+                const double t = sp / (sp - sq);
+                out.push_back({p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])});
+            }
+        }
+    }
+    return out;
+}
+
 // Whether a and b collide: they overlap seen from the head (Overlap), and somewhere in where they do their
-// surfaces are within `depth` of each other along the line from the head. The lines go through a grid
-// over the overlap (kGrid by kGrid over the outlines' shared bounds, those inside both), the nearest taken:
-// one line alone misses a panel turned so its near side comes close elsewhere (Sol, #22). One far behind
-// the other only lines up with it.
+// surfaces are within `depth` of each other along the line from the head. The lines go through where the
+// two outlines overlap (Clip): its corners and the middles of its sides (a hair in from them), its middle,
+// and a kGrid by kGrid grid over it, the nearest taken. One line alone misses a panel turned so its near
+// side comes close elsewhere, and a grid over their shared bounds misses a thin wedge in a corner of them
+// (Sol, #22). One far behind the other only lines up with it.
 constexpr int kGrid = 7;
 template <class M>
 bool Collide(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double depth = kDepth) {
     View v;
     if (!Look(a, b, head, &v) || Apart(v.pa, v.pb, kTouch / std::max(0.1, v.near))) return false;
-    double lo[2], hi[2];
-    for (int x = 0; x < 2; ++x) {
-        double alo = 1e9, ahi = -1e9, blo = 1e9, bhi = -1e9;
-        for (int q = 0; q < 4; ++q)
-            alo = std::min(alo, v.pa[q][x]), ahi = std::max(ahi, v.pa[q][x]), blo = std::min(blo, v.pb[q][x]), bhi = std::max(bhi, v.pb[q][x]);
-        lo[x] = std::max(alo, blo), hi[x] = std::min(ahi, bhi);
+    const std::vector<std::array<double, 2>> both = Clip(v.pa, v.pb);
+    if (both.empty()) return false;
+    double mid[2] = {0, 0}, lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+    for (const auto &p : both)
+        for (int x = 0; x < 2; ++x) mid[x] += p[x] / both.size(), lo[x] = std::min(lo[x], p[x]), hi[x] = std::max(hi[x], p[x]);
+    std::vector<std::array<double, 2>> at = {{mid[0], mid[1]}};
+    constexpr double kIn = 0.02;   // (a hair in from its edge, toward its middle)
+    for (size_t i = 0; i < both.size(); ++i) {
+        const auto &p = both[i], &q = both[(i + 1) % both.size()];
+        at.push_back({p[0] + kIn * (mid[0] - p[0]), p[1] + kIn * (mid[1] - p[1])});
+        const double m[2] = {(p[0] + q[0]) / 2, (p[1] + q[1]) / 2};
+        at.push_back({m[0] + kIn * (mid[0] - m[0]), m[1] + kIn * (mid[1] - m[1])});
     }
-    double nearest = 1e9;
     for (int i = 0; i < kGrid; ++i)
         for (int k = 0; k < kGrid; ++k) {
-            // (the grid's lines just inside the bounds' edges, so a corner's line is one)
             const double x = lo[0] + (hi[0] - lo[0]) * (0.02 + 0.96 * i / (kGrid - 1)), y = lo[1] + (hi[1] - lo[1]) * (0.02 + 0.96 * k / (kGrid - 1));
-            if (!Inside(v.pa, x, y) || !Inside(v.pb, x, y)) continue;
-            double ray[3];
-            for (int j = 0; j < 3; ++j) ray[j] = v.fwd[j] + x * v.right[j] + y * v.up[j];
-            const double len = edgesnap::Len(ray);
-            for (double &r : ray) r /= len;
-            const double ta = DepthAlong(a, head, ray), tb = DepthAlong(b, head, ray);
-            if (ta > 0 && tb > 0) nearest = std::min(nearest, std::fabs(ta - tb));
+            if (Inside(v.pa, x, y) && Inside(v.pb, x, y)) at.push_back({x, y});
         }
+    double nearest = 1e9;
+    for (const auto &p : at) {
+        double ray[3];
+        for (int j = 0; j < 3; ++j) ray[j] = v.fwd[j] + p[0] * v.right[j] + p[1] * v.up[j];
+        const double len = edgesnap::Len(ray);
+        for (double &r : ray) r /= len;
+        const double ta = DepthAlong(a, head, ray), tb = DepthAlong(b, head, ray);
+        if (ta > 0 && tb > 0) nearest = std::min(nearest, std::fabs(ta - tb));
+    }
     return nearest <= depth;
 }
 
@@ -215,8 +249,8 @@ M Turned(const M &facing, const double e[3], bool stacked, double a) {
 
 template <class M>
 struct Options {
-    int mover = -1;           // the panel resized: placed again on its join even where it holds (with its turn
-                              // from facing kept), and its own rows always go
+    std::vector<int> movers;  // the panels resized (two, a grab between them): placed again on their joins even
+                              // where they hold (with their turns from facing kept), and their own rows always go
     bool needRoom = false;    // rows above and below ride along only where their own row has room
     // Each panel as it was before the change, where that isn't how it comes in (a resized panel before its
     // resize; a swapped one, the other as it was): what its turn from facing is measured on.
@@ -255,7 +289,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         return false;
     };
     const auto place = [&](int u, int v, const Join &j, bool holds) {
-        if (holds && v != o.mover) return;
+        if (holds && !Has(o.movers, v)) return;
         const bool stacked = edgesnap::Stacked(j.rel);
         const edgesnap::Panel<M> &tv = then.at(v), &tu = then.at(u);
         const double turn = edgesnap::Holds(tv, tu, j, head) ? EdgeTurn(edgesnap::Place(tv, tu, j, head), tv.pose, stacked) : 0;
@@ -322,7 +356,10 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
         return false;
     };
     std::vector<bool> keep(parent.size(), false);   // never held back: a root's rows, the resized panel's
-    for (size_t u = 0; u < parent.size(); ++u) keep[u] = parent[u] < 0 || (unitOf.count(o.mover) && within(o.mover, int(u)));
+    for (size_t u = 0; u < parent.size(); ++u) {
+        keep[u] = parent[u] < 0;
+        for (int m : o.movers) keep[u] = keep[u] || (unitOf.count(m) && within(m, int(u)));
+    }
     // each row against what's in its own way, inner rows first (a unit's parent is numbered before it): one
     // with no room stays, with the rows past it; the rows nearer the centre row go on as they were (Sol, #22)
     std::vector<bool> held(parent.size(), false);
@@ -408,15 +445,17 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
     return out;
 }
 
-// Panel `mover` resized (#22): `panels` the panels in the room, it at its new size where the resize left
-// it; `joins` every panel's join; `centre` the centre panel (-1: none), `centreAt` its centre point when
-// it isn't in `panels` (hidden); `before`, it as it was before the resize (its pose and size: null, as it
-// comes in). Its joined group placed again from the centre panel outward, it on its join too (where it's
-// not the root), each with its turn from facing as it was (a tilted row stays tilted), rows above and below
-// riding along where their row has room. Not joined to a panel in the room: nothing moves.
+// Panels `movers` resized together (#22: one, or both of a grab between two): `panels` the panels in the
+// room, each resized one at its new size where the resize left it; `joins` every panel's join; `centre` the
+// centre panel (-1: none), `centreAt` its centre point when it isn't in `panels` (hidden); `before`, each
+// resized one as it was before the resize (its pose and size; one not in it: as it comes in). Their joined
+// groups placed again from the centre panel outward in one go, each on its join too (where it's not the
+// root), with its turn from facing as it was (a tilted row stays tilted), measured on all of them as they
+// were together (Sol, #22 round 2), rows above and below riding along where their row has room. Not joined
+// to a panel in the room: nothing moves.
 template <class M>
-Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, int mover, int centre, const double centreAt[3],
-                  const double head[3], const edgesnap::Panel<M> *before = nullptr) {
+Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Join> &joins, const std::vector<int> &movers, int centre,
+                  const double centreAt[3], const double head[3], const std::map<int, edgesnap::Panel<M>> &before = {}) {
     std::map<int, M> was;
     double c[3] = {centreAt[0], centreAt[1], centreAt[2]};
     for (const auto &p : panels) {
@@ -424,17 +463,28 @@ Placed<M> Resized(std::vector<edgesnap::Panel<M>> panels, const std::map<int, Jo
         if (p.id == centre)
             for (int i = 0; i < 3; ++i) c[i] = p.pose.m[i][3];
     }
-    if (!was.count(mover)) return {};
+    Options<M> o;
+    for (int m : movers)
+        if (was.count(m) && !Has(o.movers, m)) o.movers.push_back(m);
+    if (o.movers.empty()) return {};
     std::map<int, Join> on;
     for (const auto &[owner, j] : joins)
         if (j.on()) on[owner] = j;
-    Options<M> o;
-    o.mover = mover, o.needRoom = true;
-    if (before) o.before[mover] = *before, o.before[mover].id = mover;
-    const std::vector<int> stayed = Outward(panels, on, {mover}, centre, c, head, o);
-    Placed<M> out = Settle(panels, was, joins, on, {}, {mover}, head);
+    o.needRoom = true;
+    for (const auto &[id, p] : before)
+        if (Has(o.movers, id)) o.before[id] = p, o.before[id].id = id;
+    const std::vector<int> stayed = Outward(panels, on, o.movers, centre, c, head, o);
+    Placed<M> out = Settle(panels, was, joins, on, {}, o.movers, head);
     out.stayed = stayed;
     return out;
+}
+// ...one panel resized.
+template <class M>
+Placed<M> Resized(const std::vector<edgesnap::Panel<M>> &panels, const std::map<int, Join> &joins, int mover, int centre, const double centreAt[3],
+                  const double head[3], const edgesnap::Panel<M> *before = nullptr) {
+    std::map<int, edgesnap::Panel<M>> b;
+    if (before) b[mover] = *before;
+    return Resized(panels, joins, std::vector<int>{mover}, centre, centreAt, head, b);
 }
 
 // The joins a swap or a resize left to judge (Placed::deferred), judged once both their ends are in

@@ -101,7 +101,8 @@ using joinslide::SamePose;
 
 // Panels a and b swapped. `panels`: the panels in the room (a at its pose from before the hand moved it;
 // each at the curve it's to have); `joins`: every panel's join now; `centre`: the centre panel (-1: none),
-// `centreAt` its centre point when it isn't in `panels` (hidden). Every join to or from a becomes b's and
+// `centreAt` its centre point when it isn't in `panels` (hidden); `curvesBefore`, a's and b's curves as
+// they were, where refitted (what their turns from facing are measured on). Every join to or from a becomes b's and
 // the other way round; a goes where b is and b where a was (its centre and its turn); then each joined
 // group of theirs is placed again from its root outward (joinslide::Outward), each panel by its join to the
 // one placed before it (or that one's join to it, the other way round): the root is the centre panel, or of
@@ -112,7 +113,7 @@ using joinslide::SamePose;
 // `panels` (hidden, say) is kept, re-pointed, and left to Judge once both are shown (Swapped::deferred).
 template <class M>
 Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edgesnap::Join> &joins, int a, int b, int centre,
-                const double centreAt[3], const double head[3]) {
+                const double centreAt[3], const double head[3], const std::map<int, double> &curvesBefore = {}) {
     using edgesnap::Join;
     std::map<int, size_t> at = joinslide::IndexOf(panels);
     if (a == b || !at.count(a) || !at.count(b)) return {};
@@ -136,11 +137,13 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     // where a join holds as it is (the same sizes: the poses exchanged exactly), it stays; only where the
     // sizes differ is it placed again, facing the head now (Sol, #21)
     // each keeps the turn from facing the other had there (a tilted row stays tilted: #24), measured on the
-    // other as it was
+    // other as it was: its pose and its curve then, not the one it's refitted to where it goes (Sol, #22 round 2)
     joinslide::Options<M> o;
     o.before[a] = panels[at[b]], o.before[b] = panels[at[a]];
     o.before[a].pose = was[b], o.before[b].pose = was[a];
     o.before[a].id = a, o.before[b].id = b;
+    for (const int x : {a, b})
+        if (const auto k = curvesBefore.find(x == a ? b : a); k != curvesBefore.end()) o.before[x].curve = k->second;
     joinslide::Outward(panels, after, {a, b}, centre, c, head, o);
     // (the dropped one always moves: it's where the hand let it go, not at was[a]); joins that don't hold
     // where they are now break, one with an end not in the room (hidden) is kept re-pointed, to be judged

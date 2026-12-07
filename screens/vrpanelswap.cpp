@@ -101,7 +101,8 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     panels.push_back(a);
     double centreAt[3];
     const int centre = CentrePanelAt(eye, centreAt);
-    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye);
+    // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 round 2)
+    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centre, centreAt, eye, {{index, s.curve}, {d.with, bt->second.curve}});
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {

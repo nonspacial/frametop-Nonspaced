@@ -2150,7 +2150,8 @@ void FinishDrag(Screen &s, int index) {
     const bool inRoom = target == kNone && dockOn < 0;
     if (moved && !all && !(inRoom && SwapDropped(s, index, swap))) SnapDropped(s, index, inRoom ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
-    // joined: its neighbours slide to stay joined, and it goes back on its join facing you (vrresizeslide.cpp)
+    // joined: never turned to face you on its own, and if its size changed, its neighbours slide to stay
+    // joined and it goes back on its join (vrresizeslide.cpp)
     if (resized && ResizeLetGo(s, index)) s.resizeFacing = false;
     if (resized) FaceAfterResize(s, index);
     Mat p;

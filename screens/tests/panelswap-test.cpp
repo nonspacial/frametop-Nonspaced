@@ -339,6 +339,28 @@ static void tiltedRow() {
                                                           std::fabs(TurnDeg(a1, a2, JoinAfter(r, 2)) - turn2) < 0.5);
 }
 
+// An automatically curved panel swapped with one at another distance (Sol, #22 round 2): each is refitted
+// where it goes, but its turn from facing is measured with its curve as it was. U1 (curved 2.0) above C,
+// tilted 30 degrees; B (curved 2.6, 2.6 m out) dropped on it: B on C tilted 30 degrees.
+static void refitted() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9, 2.0);
+    const P u1 = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675, 2.0), c, Rel::Above, Point::Centre);
+    const P b = Facing(4, 60, 2.6, 0, 1.0, 0.5625, 2.6);
+    const std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Centre}}};
+    const tiltrow::Plan<M> plan = tiltrow::Make(std::vector<P>{c, u1}, joins, 1, 2, kHead);
+    const P t1 = With(u1, tiltrow::Poses(plan, tiltrow::Toward(tiltrow::Side::Above, 30)).at(2));
+    const double turn1 = TurnDeg(t1, c, joins.at(2));
+    double at[3];
+    CentreAt(c, at);
+    P go1 = t1, goB = b;   // (each at the curve it's refitted to where it goes)
+    go1.curve = 2.6, goB.curve = 2.0;
+    const Swapped<M> r = Swap(std::vector<P>{c, go1, goB}, joins, 4, 2, 1, at, kHead, {{2, 2.0}, {4, 2.6}});
+    const P bOn = With(goB, PoseAfter(r, goB));
+    check("refitted where they go: B on C where U1 was, joined", std::fabs(std::fabs(turn1) - 30) < 0.5 && JoinAfter(r, 4) == (Join{1, Rel::Above, Point::Centre}) &&
+                                                                    edgesnap::Holds(bOn, c, JoinAfter(r, 4), kHead));
+    check("...tilted as U1 was, its turn measured with U1's curve as it was", std::fabs(TurnDeg(bOn, c, JoinAfter(r, 4)) - turn1) < 0.5);
+}
+
 int main() {
     over();
     arming();
@@ -352,6 +374,7 @@ int main() {
     turned();
     revealed();
     tiltedRow();
+    refitted();
     face();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;

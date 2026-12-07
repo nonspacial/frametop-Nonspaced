@@ -318,6 +318,12 @@ static void overlap() {
     check("seen over it 0.8 m nearer the head: they don't collide", !Collide(a, Facing(4, 0, 1.2, 0, 0.5, 0.3), kHead));
     check("...nor 4 m behind it", !Collide(a, Facing(6, 0, 6, 0, 0.4, 0.225), kHead));
     check("...but 0.2 m behind it, they do", Collide(a, Facing(7, 5, 2.2, 0, 0.6, 0.3), kHead));
+    // a diamond's corner poking 4 cm into a panel's edge at its depth, off the middle of their shared bounds:
+    // a thin wedge a grid over those bounds missed (Sol, #22 round 2)
+    P diamond = Facing(11, 0, 2, 0, 1.0, 1.0);
+    diamond.pose = posemath::Mul(diamond.pose, posemath::RollZ<M>(M_PI / 4));
+    const P beside = Along(Facing(12, 0, 2, 0, 1.0, 0.5625), std::sqrt(0.5) - 0.04 + 0.5, 0.04, 0);
+    check("a corner poking 4 cm into it, at its depth: they collide", Overlap(diamond, beside, kHead) && Collide(diamond, beside, kHead));
     const P curvedA = Facing(8, 0, 2, 0, 1.6, 0.9, 2.0);
     check("curved: a panel at its edge's depth (its edges come 16 cm nearer) collides there",
           Collide(curvedA, Facing(10, -20, 1.9, 0, 0.4, 0.3), kHead));
@@ -414,6 +420,30 @@ static void tilted() {
     }
 }
 
+// A grab between the centre panel and the tilted row above it resizes both (vrresizeboth.cpp; Sol, #22
+// round 2): placed in one go, each measured as it was before, the row stays tilted 30 degrees on C's new
+// top edge, joined, and its neighbour comes with it.
+static void bothTilted() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P u1 = JoinedTo(Facing(2, 0, 2, 0.8, 1.2, 0.675), c, Rel::Above, Point::Left);
+    const P u2 = JoinedTo(Facing(3, -35, 2, 0.8, 1.2, 0.675), u1, Rel::Right, Point::Bottom);
+    const std::map<int, Join> joins = {{2, {1, Rel::Above, Point::Left}}, {3, {2, Rel::Right, Point::Bottom}}};
+    const tiltrow::Plan<M> plan = tiltrow::Make(std::vector<P>{c, u1, u2}, joins, 1, 2, kHead);
+    const auto poses = tiltrow::Poses(plan, tiltrow::Toward(tiltrow::Side::Above, 30));
+    const P t1 = With(u1, poses.at(2)), t2 = With(u2, poses.at(3));
+    const double was1 = TurnDeg(t1, c, joins.at(2)), was2 = TurnDeg(t2, t1, joins.at(3));
+    // C grown from its bottom left (its top edge up 9 cm), U1 shrunk from its top left (its bottom edge up)
+    const P c2 = Resize(c, 1.92, -1, -1), s1 = Resize(t1, 1.0, -1, 1);
+    double at[3];
+    CentreOf(c2, at);
+    const R r = Resized(std::vector<P>{c2, s1, t2}, joins, std::vector<int>{1, 2}, 1, at, kHead, std::map<int, P>{{1, c}, {2, t1}});
+    const P a1 = After(r, s1), a2 = After(r, t2);
+    check("both of a grab between C and the tilted row: C stays as resized", !r.poses.count(1));
+    check("...U1 on C's new top left corner, joined", edgesnap::Holds(a1, c2, joins.at(2), kHead) && CornerGap(a1, -0.5, -0.28125, c2, -0.96, 0.54) < 1e-3);
+    check("...still tilted 30 degrees", std::fabs(TurnDeg(a1, c2, joins.at(2)) - was1) < 0.5);
+    check("...U2 with it, turned as it was", edgesnap::Holds(a2, a1, joins.at(3), kHead) && std::fabs(TurnDeg(a2, a1, joins.at(3)) - was2) < 0.5);
+}
+
 int main() {
     growRight();
     shrinkRight();
@@ -430,6 +460,7 @@ int main() {
     onlyNeighbourHidden();
     millimetres();
     tilted();
+    bothTilted();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }
