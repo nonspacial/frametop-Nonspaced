@@ -52,28 +52,66 @@ def touching(a, b):
     return (across > 0 and (ay + ah == by or by + bh == ay)) or (up > 0 and (ax + aw == bx or bx + bw == ax))
 
 
+def problems(result, monitors):
+    """What's wrong with a layout: two monitors overlapping, a gap (a monitor not touching the
+    rest), the top left not at 0,0, a shown monitor other than the primary without a snap, or a
+    snap the rects don't show: one above (below) must share a stretch of its neighbour's top
+    (bottom) edge, its row (it and those beside it, and beside them) aligned at the snap point;
+    one beside must share a stretch of its neighbour's side edge, at the snap point."""
+    r = rects(result, monitors)
+    names = sorted(r)
+    out = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            ra, rb = r[a], r[b]
+            if ra[0] < rb[0] + rb[2] and rb[0] < ra[0] + ra[2] and ra[1] < rb[1] + rb[3] and rb[1] < ra[1] + ra[3]:
+                out.append(f"{a} overlaps {b}")
+    if not names:
+        return out
+    seen, todo = {names[0]}, [names[0]]
+    while todo:
+        a = todo.pop()
+        for b in names:
+            if b not in seen and touching(r[a], r[b]):
+                seen.add(b)
+                todo.append(b)
+    if seen != set(names):
+        out.append(f"a gap: {sorted(set(names) - seen)} apart")
+    if (min(v[0] for v in r.values()), min(v[1] for v in r.values())) != (0, 0):
+        out.append("top left not at 0,0")
+    snaps = result["snaps"]
+    if set(snaps) != set(names) - {result["primary"]}:
+        out.append(f"snaps for {sorted(snaps)}, shown {names}, primary {result['primary']}")
+    for n, (rel, to, point) in snaps.items():
+        if n not in r or to not in r:
+            out.append(f"{n} snapped to {to}, not shown")
+            continue
+        (ax, ay, aw, ah), (bx, by, bw, bh) = r[n], r[to]
+        if rel == "beside":
+            if not ((ax + aw == bx or bx + bw == ax) and min(ay + ah, by + bh) - max(ay, by) > 0):
+                out.append(f"{n} not sharing a side edge with {to}")
+            if ay != {"top": by, "centre": by + (bh - ah) // 2, "bottom": by + bh - ah}[point]:
+                out.append(f"{n} not at {to}'s {point}")
+            continue
+        if not ((ay + ah == by if rel == "above" else ay == by + bh) and min(ax + aw, bx + bw) - max(ax, bx) > 0):
+            out.append(f"{n} not sharing {to}'s {'top' if rel == 'above' else 'bottom'} edge")
+        row, grew = {n}, True
+        while grew:
+            more = {m for m, (rl, t, _) in snaps.items() if rl == "beside" and t in row and m not in row}
+            more |= {snaps[m][1] for m in row if m != n and snaps[m][0] == "beside"} - row
+            grew = bool(more)
+            row |= more
+        x0, x1 = min(r[m][0] for m in row), max(r[m][0] + r[m][2] for m in row)
+        if x0 != {"left": bx, "centre": bx + (bw - (x1 - x0)) // 2, "right": bx + bw - (x1 - x0)}[point]:
+            out.append(f"{n}'s row not at {to}'s {point}")
+    return out
+
+
 class Layouts(unittest.TestCase):
     def check(self, result, monitors):
-        """No two monitors overlap, every shown one touches the rest (no gaps), top left at 0,0."""
-        r = rects(result, monitors)
-        names = sorted(r)
-        for i, a in enumerate(names):
-            for b in names[i + 1:]:
-                ra, rb = r[a], r[b]
-                self.assertFalse(ra[0] < rb[0] + rb[2] and rb[0] < ra[0] + ra[2] and
-                                 ra[1] < rb[1] + rb[3] and rb[1] < ra[1] + ra[3], f"{a} overlaps {b}: {r}")
-        if names:
-            seen, todo = {names[0]}, [names[0]]
-            while todo:
-                a = todo.pop()
-                for b in names:
-                    if b not in seen and touching(r[a], r[b]):
-                        seen.add(b)
-                        todo.append(b)
-            self.assertEqual(seen, set(names), f"a gap: {r}")
-            self.assertEqual(min(v[0] for v in r.values()), 0)
-            self.assertEqual(min(v[1] for v in r.values()), 0)
-        return r
+        """problems(): none."""
+        self.assertEqual(problems(result, monitors), [], f"{rects(result, monitors)} {result['snaps']}")
+        return rects(result, monitors)
 
     def arrange(self, monitors, centre, snaps=None):
         result = kde_layout.arrange(monitors, EYE, centre, snaps)
@@ -273,7 +311,7 @@ class AboveAndBelow(Layouts):
         self.assertEqual(r["P"][:2], (1920 + 240, 0))
         self.assertEqual(r["Q"][:2], (1920 + 960, 0))
         self.assertEqual(result["snaps"]["P"], ("above", "M", "centre"))
-        self.assertEqual(result["snaps"]["Q"], ("beside", "P", "centre"))
+        self.assertEqual(result["snaps"]["Q"], ("beside", "P", "bottom"))   # (standing level on M)
 
     def test_a_row_further_up_stands_on_the_one_before(self):
         ms = self.at(self.W / 2 - span(1.2) / 2)
@@ -289,8 +327,8 @@ class AboveAndBelow(Layouts):
 
 
 class MixedHeights(Layouts):
-    """A row on one monitor with panels of different heights: the one over the monitor sits flush
-    on it, whatever its neighbour's snap point leaves hanging."""
+    """A row on one monitor with panels of different heights stands level on it: the one over the
+    monitor sits flush on it, and its taller neighbour doesn't hang below it."""
 
     def group(self, up):
         sign = 1 if up else -1
@@ -310,19 +348,19 @@ class MixedHeights(Layouts):
         self.assertEqual(r["A"][1], r["C"][1] + 1080)
         self.assertEqual(r["A"][0], r["C"][0])
 
-    def test_hanging_into_a_neighbour_rests_on_it_instead(self):
-        """Over C, A (tall) and B side by side, tops level, the row at C's right edge: B is over C,
-        A past C's left edge over L. Flush on C, A would hang into L, so the row rests on L instead,
-        A on L's top, and B on A's (still touching)."""
+    def test_a_row_past_its_monitors_edge_stands_level(self):
+        """Over C, A (tall) and B side by side, the row at C's right edge: B is over C, A past C's
+        left edge over L. The row stands level on C, so A, as tall as it is, sits on L's top (as
+        high as C's), not hanging into it; B is the one reported on C."""
         ms = [monitor("L", (1920, 1080), panel(-45.0, 0.0, 1.6, 0.9)),
               monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
               monitor("A", (3072, 1728), panel(-8.0, 1.16, 0.5, 0.28)),
               monitor("B", (1920, 1080), panel(12.0, 1.13, 0.6, 0.34))]
         result, r = self.arrange(ms, "C")
-        self.assertEqual(result["snaps"]["A"], ("above", "C", "right"))
-        self.assertEqual(result["snaps"]["B"], ("beside", "A", "top"))
+        self.assertEqual(result["snaps"]["B"], ("above", "C", "right"))
+        self.assertEqual(result["snaps"]["A"], ("beside", "B", "bottom"))
         self.assertEqual(r["A"][1] + 1728, r["L"][1])
-        self.assertEqual(r["B"][0] + 1920, r["C"][0] + 1920)
+        self.assertEqual(r["B"][0], r["C"][0])
 
 
 class JoinedThroughTheMiddle(Layouts):
@@ -348,20 +386,69 @@ class JoinedThroughTheMiddle(Layouts):
                          {"P": ("above", "L"), "Q": ("above", "M"), "T": ("above", "R")})
 
 
+class Review(Layouts):
+    """Cases from review (round 1 on #18)."""
+
+    def test_s1_a_row_is_every_panel_overlapping_any_in_it(self):
+        """Side panels each overlapping the centre panel's height by 0.3 m are in its row, though
+        they don't overlap each other's: not the far one stacked on the near one."""
+        ms = [monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("R", (1920, 1080), panel(45.0, -0.6, 1.6, 0.9)),
+              monitor("RR", (1920, 1080), panel(90.0, 0.6, 1.6, 0.9))]
+        result, r = self.arrange(ms, "C")
+        self.assertEqual([r[n][0] for n in ("C", "R", "RR")], [0, 1920, 3840])
+        self.assertEqual(result["snaps"]["RR"][0], "beside")
+
+    def test_s2_past_the_end_keeps_its_place(self):
+        """P past the right end goes flush with R's outer edge, fully above it, though a wide W
+        centred on M would cover R's top: W moves instead, still on M."""
+        ms = [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("R", (960, 540), panel(span(1.6) / 2 + 1 + span(0.8) / 2, 0.0, 0.8, 0.45)),
+              monitor("W", (3840, 1080), panel(0.0, 1.0, 1.0, 0.3)),
+              monitor("P", (960, 540), panel(span(1.6) / 2 + span(0.8) + 2 + span(0.8) / 2, 1.0, 0.8, 0.45))]
+        result, r = self.arrange(ms, "M")
+        self.assertEqual(result["snaps"]["P"], ("above", "R", "right"))
+        self.assertEqual(r["P"][:2], (r["R"][0], r["R"][1] - 540))
+        self.assertEqual(result["snaps"]["W"][:2], ("above", "M"))
+
+    def test_s3_a_row_moved_out_of_the_way_still_touches(self):
+        """A short S centred on C reaches past R; Y (short) and X (tall) past R's end, tops level,
+        can't stand on R: wherever they go, Y and X touch the rest."""
+        ms = [monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
+              monitor("R", (960, 540), panel(span(1.6) / 2 + 1 + span(0.8) / 2, 0.0, 0.8, 0.45)),
+              monitor("S", (7680, 400), panel(0.0, 1.0, 1.0, 0.2)),
+              monitor("Y", (1920, 400), panel(50.0, 1.05, 0.3, 0.1)),
+              monitor("X", (1920, 2000), panel(60.0, 0.9, 0.3, 0.4))]
+        self.arrange(ms, "C")
+
+
+def random_layout(rng, sizes, free_metres=False):
+    """2 to 7 random panels round you of `sizes`, some hidden: as big in VR as their pixels, or
+    (free_metres) any size, as a virtual monitor can be."""
+    ms = []
+    for k in range(rng.randint(2, 7)):
+        w, h = rng.choice(sizes)
+        mw = rng.uniform(0.3, 3.0) if free_metres else w / 2000
+        ms.append(monitor(f"M{k}", (w, h), panel(rng.uniform(-170, 170), rng.uniform(-1.5, 1.5), mw, mw * h / w,
+                                                 d=rng.uniform(1.5, 3)), hidden=rng.random() < 0.1))
+    return ms
+
+
+SIZES = {"desk": [(1920, 1080), (3072, 1728), (2259, 1271), (1280, 800), (1080, 1920)],
+         "wide and narrow": [(7680, 1080), (5120, 1440), (3840, 2160), (600, 1920), (400, 1200), (960, 540)]}
+
+
 class Property(Layouts):
-    def test_random_layouts_touch_without_overlapping(self):
-        """Seeded random panels of mixed sizes, anywhere round you, some hidden: no gaps, no
-        overlaps, top left at 0,0 (check)."""
-        rng = random.Random(18)
-        sizes = [(1920, 1080), (3072, 1728), (2259, 1271), (1280, 800), (1080, 1920)]
-        for trial in range(1500):
-            ms = []
-            for k in range(rng.randint(2, 7)):
-                w, h = rng.choice(sizes)
-                ms.append(monitor(f"M{k}", (w, h), panel(rng.uniform(-170, 170), rng.uniform(-1.5, 1.5), w / 2000,
-                                                         h / 2000, d=rng.uniform(1.5, 3)), hidden=rng.random() < 0.1))
-            with self.subTest(trial=trial):
-                self.arrange(ms, "M0")
+    def test_random_layouts(self):
+        """Seeded random layouts, desk-like sizes and very wide and narrow ones, as big in VR as
+        their pixels or not: no problems()."""
+        for seed, (kind, sizes) in enumerate(SIZES.items()):
+            for free in (False, True):
+                rng = random.Random(18 + 10 * seed + free)
+                for trial in range(600):
+                    ms = random_layout(rng, sizes, free)
+                    with self.subTest(kind=kind, free=free, trial=trial):
+                        self.arrange(ms, "M0")
 
 
 class Seam(Layouts):

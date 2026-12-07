@@ -9,23 +9,28 @@ the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout
   from height, in metres; distance and gaps are ignored, so the monitors always touch. The wall is
   centred on the centre panel, with the seam straight behind it (half a turn round).
 - Rows. Two panels are in the same row when their heights overlap by at least an eighth of the
-  shorter one's height. Less is the dead zone: one counts as above or below the other.
-- The centre row is chained out each way from the centre panel, each panel to the nearest one
-  beyond it in the same row as it, at the top edge, centre or bottom edge of the one before it,
-  whichever is nearest in VR.
+  shorter one's height. Less is the dead zone: one counts as above or below the other. A row is
+  every panel whose height overlaps that of any panel in it, so two side panels that each overlap
+  the middle one's are in its row; a panel stacked over one in it (overlapping it across) isn't.
+- The centre row is the centre panel's, side by side in order across, each at the top edge,
+  centre or bottom edge of its neighbour toward the centre panel, whichever is nearest in VR.
 - Above and below. A panel goes onto the panel it overlaps in the row under it (over it, below),
   at that panel's left edge, centre or right edge, whichever is nearest. Overlapping two, it goes on
   the one it overlaps more, pushed into their shared corner. An overlap under an eighth of the
   narrower width doesn't count. Overlapping none, it goes on the nearest, flush with its edge on
   that side: past the end of the row, that's the end monitor's outer edge, fully above it.
-- Several panels on one monitor are a row of their own, laid out side by side as the centre row
-  is and snapped as one. Rows further out stand on the ones before, the same way (a first guess,
-  to revisit after testing); one that would overlap a panel already placed moves out of its way.
+- Several panels on one monitor are a row of their own, side by side in order across, standing
+  level on it (bottom edges level; top edges, below), and snapped as one, so every one over the
+  monitor shares a stretch of its edge (KWin's Up and Down reach it). Rows further out stand on
+  the ones before, the same way (a first guess, to revisit after testing). A row past the end
+  keeps its place at the end's outer edge; another that would overlap a panel already placed
+  takes the nearest snap point, on its monitor or another, where it overlaps nothing.
 - A monitor whose panel is hidden, or that has no panel, is off, and the rest close up. With the
   centre panel hidden, the shown panel nearest the centre point takes its place, as the primary.
 
-A snap point given for a panel (`snap`: "top", "centre" or "bottom" beside its neighbour, "left",
-"centre" or "right" above or below one) is taken instead of the nearest.
+A snap point given for a panel (`snap`: "top", "centre" or "bottom" beside its neighbour in the
+centre row, "left", "centre" or "right" for the row above or below one, given for the panel of it
+nearest the centre panel) is taken instead of the nearest.
 
 Units: a monitor's size and the positions out are KDE's logical units; KDE's y grows downwards.
 """
@@ -128,29 +133,27 @@ def _beside(p, end, side, snaps, rects, out):
     out[p["name"]] = ("beside", end["name"], point)
 
 
-def _chain(first, members, snaps, rects, out):
-    """Lay `members` side by side from `first`, already at rects[first], outwards both ways, each
-    to the nearest beyond the one before it in the same row as it. Returns the row, left to right,
-    and the members left out of it."""
-    rest = [p for p in members if p is not first]
-    row = [first]
-    for side in (1, -1):
-        end = first
-        while True:
-            beyond = [p for p in rest if side * (_mid_x(p) - _mid_x(end)) > 0 and same_row(p, end)]
-            if not beyond:
-                break
-            p = min(beyond, key=lambda q: side * (_mid_x(q) - _mid_x(end)))
-            rest.remove(p)
-            _beside(p, end, side, snaps, rects, out)
-            row.insert(len(row) if side > 0 else 0, p)
-            end = p
-    return row, rest
+def row_of(seed, pool):
+    """The row `seed` is in among `pool`: every panel whose height overlaps that of any panel in
+    it (beyond the dead zone), the row growing as it goes, so that two side panels that each
+    overlap the middle one's height are in its row though not in each other's. A panel stacked
+    over one in the row (overlapping it across, not in its row) stays out."""
+    row, grew = [seed], True
+    while grew:
+        grew = False
+        for q in pool:
+            if q in row or not any(same_row(q, p) for p in row):
+                continue
+            if any(counts(q, p) and not same_row(q, p) for p in row):
+                continue
+            row.append(q)
+            grew = True
+    return row
 
 
 def _line(members, first, snaps, out):
-    """Panels on one target side by side in order across, outwards both ways from `first`: their
-    rects relative to first's."""
+    """Panels of a row side by side in order across, outwards both ways from `first`, each at its
+    side snap point on the one before it: their rects relative to first's."""
     members = sorted(members, key=_mid_x)
     k = members.index(first)
     local = {first["name"]: [0, 0, first["w"], first["h"]]}
@@ -171,66 +174,64 @@ def _across(a, b):
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2]
 
 
-def _rest_on(local, x, up, under):
-    """The y (of the group's top left, its members' rects `local` from x) that rests the group on
-    the rects `under` (all of them below it, up; above it, below): the nearest one any member
-    overlaps across, touching. None when it overlaps none."""
-    ys = []
-    for r in local:
-        m = [x + r[0], 0, r[2], r[3]]
-        for u in under:
-            if _across(m, u):
-                ys.append(u[1] - r[1] - r[3] if up else u[1] + u[3] - r[1])
-    return (min(ys) if up else max(ys)) if ys else None
-
-
-def _row_on(row, base, up, snaps, rects, placed, out):
+def _row_on(row, base, up, snaps, rects, placed, pool, out):
     """Place one row above (up) or below the panels of `base`: each panel on its target, those on
-    one target as a row of their own that snaps as one. Returns the targets used.
+    one target as a row of their own that snaps as one, standing level on it (bottom edges level,
+    up; top edges, below), so each one over it shares a stretch of its edge.
 
-    A row of panels of different heights sits with the lowest of those over its target flush on it
-    (the highest, below). One that would then hang into a panel already placed rests on whatever
-    is highest under it instead, touching that. A row reaching across one already placed in this
-    row goes further out, beside it."""
+    The rows past the end of the row under them go first, flush with its end's outer edge: they
+    keep that place. Each row takes the first place that overlaps nothing already placed: on its
+    target at its snap point, then its target's other snap points, then the other panels of
+    `base`, then any panel of `pool` (the centre row and this side's rows before) or of this row,
+    the one nearest its own place first. On the panel standing out furthest of those (the highest,
+    up) it overlaps nothing, so there's always one. Returns the names of the panels the rows stand on."""
     groups = {}
     for p in row:
         groups.setdefault(target(p, base)["name"], []).append(p)
     by_name = {q["name"]: q for q in base}
-    level = []
-    # Nearest the centre first: one further out moves out of its way.
-    for tname, members in sorted(groups.items(), key=lambda g: min(abs(_mid_x(p)) for p in g[1])):
+    plans = []
+    for tname, members in groups.items():
         t = by_name[tname]
+        span = (min(p["l"] for p in members), max(p["r"] for p in members))
         first = min(members, key=lambda p: abs(_mid_x(p)))
-        local = _line(members, first, snaps, out)
-        x0 = min(r[0] for r in local.values())
-        y0 = min(r[1] for r in local.values())
-        local = {n: [r[0] - x0, r[1] - y0, r[2], r[3]] for n, r in local.items()}   # (from the top left)
-        gw = max(r[0] + r[2] for r in local.values())
-        point = over_snap((min(p["l"] for p in members), max(p["r"] for p in members)), t, base,
-                          snaps.get(first["name"]))
-        out[first["name"]] = ("above" if up else "below", tname, point)
-        x = over_x(point, rects[tname][0], rects[tname][2], gw)
-        outward = 1 if sum(_mid_x(p) for p in members) >= 0 else -1
-        beside = None
-        for _ in range(len(level) + 1):   # out of the way of this row's others, across
-            n = next((n for n in level if _across([x, 0, gw, 0], rects[n])), None)
-            if n is None:
-                break
-            beside = rects[n]
-            x = beside[0] + beside[2] if outward > 0 else beside[0] - gw
-        y = _rest_on(local.values(), x, up, [rects[tname]]) if beside is None else None
-        if y is None or any(_hits([x + r[0], y + r[1], r[2], r[3]], rects[n])
-                            for r in local.values() for n in placed):
-            y = _rest_on(local.values(), x, up, [rects[n] for n in placed])
-        if y is None:   # past everything: level with the one it went out beside
-            gh = max(r[1] + r[3] for r in local.values())
-            y = beside[1] + beside[3] - gh if up else beside[1]
+        point = over_snap(span, t, base, snaps.get(first["name"]))
+        past = not counts({"l": span[0], "r": span[1]}, t)
+        plans.append((not past, min(abs(_mid_x(p)) for p in members), tname, sorted(members, key=_mid_x), point))
+    plans.sort(key=lambda g: g[:2])
+    used, level = set(), []
+    for _, _, tname, members, point in plans:
+        offsets, gw = [], 0
         for p in members:
-            r = local[p["name"]]
-            rects[p["name"]] = [x + r[0], y + r[1], r[2], r[3]]
-        placed += [p["name"] for p in members]
-        level += [p["name"] for p in members]
-    return set(groups)
+            offsets.append(gw)
+            gw += p["w"]
+        tx, _, tw, _ = rects[tname]
+        ideal = over_x(point, tx, tw, gw)
+        cands = []
+        for n in dict.fromkeys([tname] + [q["name"] for q in base] + list(pool) + level):
+            for pt in OVER:
+                x = over_x(pt, rects[n][0], rects[n][2], gw)
+                cands.append(((n != tname, n not in by_name, abs(x - ideal), pt != point), n, pt, x))
+        cands.sort(key=lambda c: c[0])
+        for _, n, pt, x in cands:
+            line = rects[n][1] if up else rects[n][1] + rects[n][3]
+            mine = [[x + o, line - p["h"] if up else line, p["w"], p["h"]] for p, o in zip(members, offsets)]
+            if not any(_hits(m, rects[q]) for m in mine for q in placed):
+                break
+        on = [p for p, m in zip(members, mine) if _across(m, rects[n])]
+        anchor = min(on, key=lambda p: abs(_mid_x(p)))
+        out[anchor["name"]] = ("above" if up else "below", n, pt)
+        k = members.index(anchor)
+        for side, run in ((1, members[k + 1:]), (-1, members[:k][::-1])):
+            end = anchor
+            for p in run:
+                out[p["name"]] = ("beside", end["name"], "bottom" if up else "top")
+                end = p
+        for p, m in zip(members, mine):
+            rects[p["name"]] = m
+            placed.append(p["name"])
+            level.append(p["name"])
+        used.add(n)
+    return used
 
 
 def arrange(monitors, eye, centre, snaps=None):
@@ -262,9 +263,10 @@ def arrange(monitors, eye, centre, snaps=None):
     if first not in shown:   # the centre panel hidden: the shown one nearest its centre point
         near = [p for p in shown if same_row(p, first)] or shown
         first = min(near, key=lambda p: (abs(_mid_x(p) - _mid_x(first)), abs(_mid_y(p) - _mid_y(first))))
-    rects = {first["name"]: [0, 0, first["w"], first["h"]]}
     out = {}
-    centre_row, rest = _chain(first, shown, snaps, rects, out)
+    centre_row = row_of(first, shown)
+    rects = {n: [x, y, w, h] for n, (x, y, w, h) in _line(centre_row, first, snaps, out).items()}
+    rest = [p for p in shown if p not in centre_row]
     placed = [p["name"] for p in centre_row]
 
     def nearest_in_row(p):
@@ -274,15 +276,14 @@ def arrange(monitors, eye, centre, snaps=None):
     for p in rest:
         sides[_mid_y(p) > _mid_y(nearest_in_row(p))].append(p)
     for up, pending in sides.items():
-        base = list(centre_row)
+        base, pool = list(centre_row), [p["name"] for p in centre_row]
         while pending:
             seed = min(pending, key=lambda p: p["b"]) if up else max(pending, key=lambda p: p["t"])
-            row = [seed]
-            for p in row:   # (grows as it goes: everything in the same row as one in it)
-                row += [q for q in pending if q not in row and same_row(p, q)]
+            row = row_of(seed, pending)
             pending = [p for p in pending if p not in row]
-            used = _row_on(row, base, up, snaps, rects, placed, out)
+            used = _row_on(row, base, up, snaps, rects, placed, pool, out)
             base = [q for q in base if q["name"] not in used] + row
+            pool += [p["name"] for p in row]
     x0 = min(r[0] for r in rects.values())
     y0 = min(r[1] for r in rects.values())
     return {"positions": {n: (r[0] - x0, r[1] - y0) for n, r in rects.items()}, "off": off,
