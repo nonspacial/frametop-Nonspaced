@@ -6918,6 +6918,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             }
             // Drop pointer ownership, but never terminate the compositor or apps.
             g_mouseScreen = g_rightScreen = -1;
+            TouchBeamLocked();
             g_press.buttons = 0;
             g_ctrl = g_alt = false;
             for (uint32_t code : {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT, KEY_LEFTSHIFT, KEY_RIGHTSHIFT,

@@ -36,6 +36,12 @@ static void Ends(const Placed<M> &p, double tipEnd[3], double hitEnd[3]) {
         hitEnd[k] = p.pose.m[k][3] - p.pose.m[k][1] * p.length / 2;
     }
 }
+static bool same(const M &a, const M &b, double tol = 1e-4) {
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 4; ++j)
+            if (!near(a.m[i][j], b.m[i][j], tol)) return false;
+    return true;
+}
 static bool same3(const double a[3], const double b[3], double tol = 1e-4) {
     return near(a[0], b[0], tol) && near(a[1], b[1], tol) && near(a[2], b[2], tol);
 }
@@ -88,6 +94,31 @@ int main() {
         const double down[3] = {0, 0, 0}, up[3] = {0, 3, 0}, over[3] = {0, 4, 0};
         const Placed<M> v = Place<M>(down, up, over);
         check("...a vertical one too", v.ok && rigid(v.pose) && near(v.length, 3));
+    }
+    // On the controller: the pose relative to it puts the beam where it was in the room, and as the
+    // controller sweeps on (SteamVR's prediction moves it), the beam's start stays on its tip and its
+    // length along the tip's laser.
+    {
+        const M device = posemath::PanelPose<M>(0.25, 1.05, -0.2, -15, 30, 10);
+        const M tipOffset = posemath::Mul(posemath::Translation<M>(0, -0.01, -0.05), posemath::PanelPose<M>(0, 0, 0, 0, -40, 0));
+        const M l = posemath::Mul(device, tipOffset);
+        const double tip[3] = {l.m[0][3], l.m[1][3], l.m[2][3]};
+        const double d = 1.7, hit[3] = {tip[0] - l.m[0][2] * d, tip[1] - l.m[1][2] * d, tip[2] - l.m[2][2] * d};
+        const double eye[3] = {0, 1.6, 0};
+        const Placed<M> p = Place<M>(tip, hit, eye);
+        const M rel = laserbeam::OnDevice(device, p.pose);
+        check("on the controller: where it was in the room", p.ok && rigid(rel) && same(posemath::Mul(device, rel), p.pose));
+        // swept 20 degrees on, and 3 cm along (SteamVR's predicted pose)
+        const M moved = posemath::Mul(posemath::Translation<M>(0.03, 0, 0), posemath::Mul(device, posemath::PanelPose<M>(0, 0, 0, 20, 0, 0)));
+        const M now = posemath::Mul(moved, rel), l2 = posemath::Mul(moved, tipOffset);
+        double start[3], end[3];
+        for (int k = 0; k < 3; ++k) {
+            start[k] = now.m[k][3] + now.m[k][1] * p.length / 2;
+            end[k] = now.m[k][3] - now.m[k][1] * p.length / 2;
+        }
+        const double tip2[3] = {l2.m[0][3], l2.m[1][3], l2.m[2][3]};
+        const double hit2[3] = {tip2[0] - l2.m[0][2] * d, tip2[1] - l2.m[1][2] * d, tip2[2] - l2.m[2][2] * d};
+        check("...swept on, it starts at the tip and runs down its laser", same3(start, tip2) && same3(end, hit2));
     }
     // A hit at the tip: nothing to draw.
     {
@@ -146,9 +177,18 @@ int main() {
         }
         check("a chord: its colours take turns, segment by segment, in the order given", alternate);
         check("...the first at the controller's end (the top row)", rgbAt(b, 0, 3) == two[0] && rgbAt(c, laserbeam::kSegPx, 3) == three[1]);
-        const int mid = laserbeam::kTexW / 2;
-        check("opaque down the middle, soft and symmetric at the sides",
-              b[(mid * 4) + 3] == 255 && b[3] < 128 && b[3] == b[(laserbeam::kTexW - 1) * 4 + 3]);
+        // opaque across SteamVR's beam (kSteamVrBeam, assumed), so none of its white or cyan shows beside
+        // it; at most its outermost texel each side soft, and that one more than half opaque
+        int opaque = 0;
+        bool edges = true;
+        for (int x = 0; x < laserbeam::kTexW; ++x) {
+            const uint8_t a = b[x * 4 + 3];
+            opaque += a == 255;
+            edges &= a == 255 || ((x == 0 || x == laserbeam::kTexW - 1) && a > 128);
+            edges &= a == b[(laserbeam::kTexW - 1 - x) * 4 + 3];
+        }
+        check("opaque across SteamVR's beam's width", opaque * laserbeam::kWidth / laserbeam::kTexW >= laserbeam::kSteamVrBeam);
+        check("...soft only in its outermost texel each side, symmetric", edges && opaque >= laserbeam::kTexW - 2);
         check("no colours: clear", laserbeam::Texture(one, 0)[3] == 0);
     }
     std::printf("%s\n", failed ? "FAILED" : "all ok");

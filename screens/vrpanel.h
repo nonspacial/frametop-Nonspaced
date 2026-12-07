@@ -510,6 +510,7 @@ void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
 // The touch modifiers' tinted beam (#28): each tick, over the right laser (`dev`) on panel `panel` (-1:
 // none) in the colours ft_vr_touch_beam last gave; hidden with none. Its overlay goes at shutdown.
 void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev);
+void TouchBeamLocked();   // Steam's PIN lock hid every overlay: the beam stays hidden through the unlock
 void DestroyTouchBeam();
 
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's

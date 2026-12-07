@@ -3,7 +3,9 @@
 // turned about its length to face the eyes. Its texture is the colours in segments of kSegment metres,
 // from the controller on, kept to the beam's length with texture bounds (a part of the texture from its
 // top, as a floating window's crop) so the segments stay put as the beam grows or shrinks. The texture
-// changes only with the colours, so a frame's cost is its pose, its bounds and the hit test.
+// changes only with the colours, so a frame's cost is its pose, its bounds and the hit test. The overlay
+// rides on the controller (OnDevice), so SteamVR moves it with the controller's predicted pose, as it
+// does its own laser: only its length and its turn to the eyes come from the tick's (unpredicted) poses.
 //   M is any type with a float m[3][4] (vr::HmdMatrix34_t in vrbeam.cpp). Header only, no OpenVR, so its
 // test runs anywhere (screens/tests/laserbeam-test.cpp).
 #pragma once
@@ -13,12 +15,18 @@
 #include <cstdint>
 #include <vector>
 
+#include "posemath.h"
+
 namespace laserbeam {
 
-constexpr double kWidth = 0.004;     // metres across: a little wider than SteamVR's beam, so it covers it
+// SteamVR's own beam, at the default dashboard.laserRayWidthScale, is taken to be at most kSteamVrBeam
+// across (an assumption, not measured: scripts/update-check.py asks for it to be looked at after a SteamVR
+// update). The strip is opaque across all of it, so none of SteamVR's white or cyan shows at its sides.
+constexpr double kSteamVrBeam = 0.004;
+constexpr double kWidth = 0.005;     // metres across: wider than SteamVR's beam, so it covers it
 constexpr double kSegment = 0.05;    // a chord's colours take turns every this many metres
 constexpr double kShortest = 0.01;   // a hit nearer than this to the tip: no beam
-constexpr int kTexW = 8;             // texture pixels across...
+constexpr int kTexW = 16;            // texture pixels across...
 constexpr int kSegPx = 4;            // ...and along a segment
 constexpr double kReach = 10;        // metres of segments in the texture: a longer beam stretches them
 constexpr int kTexH = int(kReach / kSegment) * kSegPx;
@@ -71,17 +79,25 @@ Placed<M> Place(const double tip[3], const double hit[3], const double eye[3]) {
     return p;
 }
 
+// The beam's pose relative to `device` (SetOverlayTransformTrackedDeviceRelative), from its pose in the
+// room and the device's at the same moment: drawn on the device, SteamVR carries it with the device's
+// predicted pose, so it keeps up with SteamVR's laser through a sweep.
+template <class M>
+M OnDevice(const M &device, const M &pose) {
+    return posemath::Mul(posemath::Inverse(device), pose);
+}
+
 // The texture: kTexW x kTexH RGBA, the colours (0xRRGGBB) in turn every kSegPx rows from the top (the
-// controller's end), opaque down the middle and soft at the sides. One colour: all of it that colour.
+// controller's end), opaque across but its outermost texel each side, which is half see-through so the
+// edge isn't a hard step. One colour: all of it that colour.
 inline std::vector<uint8_t> Texture(const uint32_t *rgb, unsigned n) {
-    static constexpr uint8_t kAlpha[kTexW] = {70, 170, 255, 255, 255, 255, 170, 70};
     std::vector<uint8_t> px(size_t(kTexW) * kTexH * 4, 0);
     if (!n) return px;
     for (int r = 0; r < kTexH; ++r) {
         const uint32_t c = rgb[unsigned(r / kSegPx) % n];
         for (int x = 0; x < kTexW; ++x) {
             uint8_t *q = &px[(size_t(r) * kTexW + x) * 4];
-            q[0] = uint8_t(c >> 16), q[1] = uint8_t(c >> 8), q[2] = uint8_t(c), q[3] = kAlpha[x];
+            q[0] = uint8_t(c >> 16), q[1] = uint8_t(c >> 8), q[2] = uint8_t(c), q[3] = x == 0 || x == kTexW - 1 ? 160 : 255;
         }
     }
     return px;

@@ -8,7 +8,8 @@
 // guides; no input method, so SteamVR's laser passes through it too), made the first time a beam shows
 // and hidden, not destroyed, after: shown, a frame costs the laser's hit test on the panel and its
 // popups (ComputeOverlayIntersection, SteamVR's own, so it ends where SteamVR's laser does, curved
-// panels too), its pose and its texture bounds. Its texture (overlaytex, never SetOverlayRaw) changes
+// panels too), its pose on the controller (SteamVR carries it with the controller's predicted pose) and
+// its texture bounds. Its texture (overlaytex, never SetOverlayRaw) changes
 // only with the colours. Hidden, a frame costs nothing.
 #include "vrpanel.h"
 #include "vr.h"
@@ -69,10 +70,10 @@ void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev) {
     // (the laser moved on since the colours were decided, onto a panel that may have none: none until the next)
     if (g_beam.want.empty() || panel < 0 || panel != g_beam.panel) return HideTouchBeam();
     const auto it = g_screens.find(panel);
-    Mat l, head;
+    Mat device, l, head;
     double hit[3];
-    if (it == g_screens.end() || !it->second.visible || !LaserPose(dev, &l) || !LaserHit(it->second, l, hit) ||
-        !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head))
+    if (it == g_screens.end() || !it->second.visible || !DevicePose(dev, &device) || !LaserPose(dev, &l) ||
+        !LaserHit(it->second, l, hit) || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head))
         return HideTouchBeam();
     const double tip[3] = {l.m[0][3], l.m[1][3], l.m[2][3]}, eye[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
     const laserbeam::Placed<Mat> p = laserbeam::Place<Mat>(tip, hit, eye);
@@ -99,8 +100,19 @@ void UpdateTouchBeam(int panel, vr::TrackedDeviceIndex_t dev) {
         vr::VROverlay()->SetOverlayTexelAspect(g_beam.overlay, p.aspect);
         g_beam.aspect = p.aspect;
     }
-    vr::VROverlay()->SetOverlayTransformAbsolute(g_beam.overlay, vr::TrackingUniverseStanding, &p.pose);
+    // on the controller, not in the room: SteamVR draws it with the controller's predicted pose, as its laser
+    // (in the room, from this tick's poses, it trailed SteamVR's laser by centimetres through a sweep)
+    const Mat rel = laserbeam::OnDevice(device, p.pose);
+    vr::VROverlay()->SetOverlayTransformTrackedDeviceRelative(g_beam.overlay, dev, &rel);
     if (!g_beam.shown) PinShow(g_beam.overlay), g_beam.shown = true;
+}
+
+// Steam's PIN lock hides every overlay (ft_vr_poll): the beam is put away for good then, so the unlock
+// doesn't show its last place and colours again before the next tick decides.
+void TouchBeamLocked() {
+    if (g_beam.overlay != vr::k_ulOverlayHandleInvalid) PinHide(g_beam.overlay);
+    g_beam.shown = false;
+    g_beam.want.clear(), g_beam.panel = -1;
 }
 
 void DestroyTouchBeam() {
