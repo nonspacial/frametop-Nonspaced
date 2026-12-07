@@ -4,6 +4,7 @@
 // click facing it again.
 #include "../tiltrow.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -392,6 +393,149 @@ static void limits() {
     check("the command's limit is the hold's", kMaxDeg == posemath::kTiltMaxDeg);
 }
 
+// (#52) A PC's display panels tilt about the row with that PC's primary monitor's panel, its centre panel
+// (centrepanel.h, as a swap and a slide go by it); the Frame's desktop still about Screen 1's row. The
+// Wall's desktop screens (0 to 6) and a PC's panels off to the right, higher: its primary P (10) with Q
+// (11) joined beside it, U (13) joined above it and W (12) joined below it, W level with Screen 1.
+static void pcCentre() {
+    Scene s = Wall();
+    const P p = Facing(10, -100, 2, 1.1, 1.6, 0.9);
+    s.joins[11] = {10, Rel::Right, Point::Centre};
+    s.joins[12] = {10, Rel::Below, Point::Centre};
+    s.joins[13] = {10, Rel::Above, Point::Centre};
+    s.ps.push_back(p);
+    s.ps.push_back(JoinedTo(11, p, s.joins[11], 1.6, 0.9));
+    s.ps.push_back(JoinedTo(12, p, s.joins[12], 1.6, 0.9));
+    s.ps.push_back(JoinedTo(13, p, s.joins[13], 1.6, 0.9));
+    const auto desktop = [](int id) { return id < 10; };
+    // as ft-layout tells ft-screens (`centre PC 11 11 12 13 14`), read as CentrePanelsFor reads it
+    centrepanel::Table told;
+    told.Tell("pc", 10, {10, 11, 12, 13});
+    const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
+    const int centreOfPc = CentreOf(s.ps, told.For(12, in).own, desktop);
+    const int centreOfFrame = CentreOf(s.ps, told.For(1, in).own, desktop);
+    check("pc centre: a PC's panel goes by its primary's panel", centreOfPc == 10 && CentreOf(s.ps, told.For(13, in).own, desktop) == 10);
+    check("pc centre: the Frame's desktop by Screen 1", centreOfFrame == 0);
+    check("pc centre: its primary's panel never tilts", !Make(s.ps, s.joins, centreOfPc, 10, kHead).ok && !Offered(s.ps, s.joins, centreOfPc, 10, kHead));
+    check("pc centre: nor its row", !Make(s.ps, s.joins, centreOfPc, 11, kHead).ok && !Offered(s.ps, s.joins, centreOfPc, 11, kHead));
+    const Plan<M> below = Make(s.ps, s.joins, centreOfPc, 12, kHead);
+    check("pc centre: the row under its primary is below, hinged on its own top edge",
+          below.ok && below.side == Side::Below && below.hingePanel == 12 && below.Ids().size() == 1);
+    const P w = s.at(12), tilted = below.ok ? With(w, Poses(below, Toward(below.side, 20)).at(12)) : w;
+    check("pc centre: tilted, its top edge stays on the primary's bottom edge",
+          below.ok && Moved(w, tilted, -0.8, 0.45) < 1e-3 && Moved(w, tilted, 0.8, 0.45) < 1e-3 && Moved(w, tilted, 0, -0.45) > 0.1);
+    const Plan<M> above = Make(s.ps, s.joins, centreOfPc, 13, kHead);
+    check("pc centre: the row over its primary is above, hinged on its bottom edge, nothing else moving",
+          above.ok && above.side == Side::Above && above.hingePanel == 13 && above.Ids().size() == 1);
+    // the Frame's own desktop: as before, about Screen 1's row
+    check("pc centre: the Frame's centre row still doesn't tilt", !Make(s.ps, s.joins, centreOfFrame, 0, kHead).ok && !Make(s.ps, s.joins, centreOfFrame, 6, kHead).ok);
+    const Plan<M> a = Make(s.ps, s.joins, centreOfFrame, 1, kHead);
+    check("pc centre: the Frame's row over Screen 1 still tilts on its bottom edge", a.ok && a.side == Side::Above && a.hingePanel == 1);
+    // its primary's panel not in the room (hidden, or held): Screen 1's, as before #52
+    std::vector<P> without;
+    for (const P &q : s.ps)
+        if (q.id != 10) without.push_back(q);
+    check("pc centre: its primary's panel not in the room: Screen 1", CentreOf(without, 10, desktop) == 0);
+    check("pc centre: no centre panel at all: Screen 1", CentreOf(s.ps, -1, desktop) == 0);
+    std::vector<P> pcOnly;
+    for (const P &q : without)
+        if (!desktop(q.id)) pcOnly.push_back(q);
+    check("pc centre: nor Screen 1 nor a desktop screen: the first panel", CentreOf(pcOnly, 10, desktop) == 11);
+}
+
+// (Sol, #52 round 1) Every centre row in the room is kept flat, not only the pressed panel's: Screen 1's
+// and each PC's primary monitor's panel's, the rows riding along included. Sol's scene: a PC's primary P
+// (10) snapped above Screen 1 (0), a Frame panel F (1) joined beside P. F goes by Screen 1, so its row
+// (P's) counted as above it, and a 20 degree tilt on F turned P 20 degrees. Under Screen 1, D (5) and a
+// second PC's primary P2 (20) joined below D; over F, a Frame panel G (2).
+static void centreRows() {
+    Scene s;
+    const P c = Facing(0, 0, 2, 0, 1.6, 0.9);
+    s.joins[10] = {0, Rel::Above, Point::Centre};
+    const P p = JoinedTo(10, c, s.joins[10], 1.6, 0.9);
+    s.joins[1] = {10, Rel::Right, Point::Centre};
+    const P f = JoinedTo(1, p, s.joins[1], 1.6, 0.9);
+    s.joins[2] = {1, Rel::Above, Point::Centre};
+    s.joins[5] = {0, Rel::Below, Point::Centre};
+    const P d = JoinedTo(5, c, s.joins[5], 1.6, 0.9);
+    s.joins[20] = {5, Rel::Below, Point::Centre};
+    s.ps = {c, p, f, JoinedTo(2, f, s.joins[2], 1.6, 0.9), d, JoinedTo(20, d, s.joins[20], 1.6, 0.9)};
+    centrepanel::Table told;
+    told.Tell("pc", 10, {10});
+    told.Tell("pc2", 20, {20});
+    const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
+    const auto desktop = [](int id) { return id < 10; };
+    const auto plan = [&](int pressed, const Tilted &tilted = {}) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Make(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const auto offered = [&](int pressed, const Tilted &tilted = {}) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Offered(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const Plan<M> onF = plan(1);
+    bool turnsP = false;
+    if (onF.ok) turnsP = Moved(p, With(p, Poses(onF, Toward(onF.side, 20)).at(10)), 0, 0.45) > 1e-3;
+    check("centre rows: a Frame panel beside a PC's primary doesn't tilt it", !onF.ok && !turnsP);
+    check("centre rows: nor is Tilt offered there", !offered(1));
+    check("centre rows: the primary itself, neither", !plan(10).ok && !offered(10));
+    const Plan<M> onD = plan(5);
+    check("centre rows: a row a centre row would ride along on doesn't tilt", !onD.ok && !offered(5));
+    const Plan<M> onG = plan(2);
+    check("centre rows: a row over them still tilts, alone", onG.ok && onG.Ids() == std::vector<int>{2} && offered(2));
+    for (int id : {0, 1, 2, 5, 10, 20}) {
+        char what[80];
+        std::snprintf(what, sizeof what, "centre rows: the menu and the command agree on screen %d", id + 1);
+        check(what, offered(id) == plan(id).ok);
+    }
+    // F left tilted by a tilt (before it was joined so): it can still face you again, alone
+    Scene t = s;
+    t.Set({{1, posemath::TurnAbout(f.pose, std::array<double, 3>{0, -0.45, 0}.data(), posemath::RotX<M>(Rad(20)))}});
+    const auto in2 = [&t](int id) { return Get(t.ps, id) != nullptr; };
+    const centrepanel::Centres cs = told.For(1, in2);
+    const Plan<M> back = Make(t.ps, t.joins, CentreOf(t.ps, cs.own, desktop), 1, kHead, {{1, Side::Above}}, cs);
+    check("centre rows: a panel in one left tilted faces you again, alone", back.ok && back.faceOnly && back.Ids() == std::vector<int>{1});
+    check("centre rows: and only faces you", back.ok && Turn(back, Rad(30), FaceAngle(back)) == 0);
+}
+
+// (Sol, #52 round 2) Facing a tilted panel to you again is never refused for a centre row joined to it.
+// Sol's scene: a Frame panel F (1) joined above Screen 1 (0) is tilted 20 degrees, then a PC's primary P
+// (10) is snapped to its outer (top) edge. Its row tilting would turn P, so a tilt isn't offered, but a
+// click still faces F to you, alone, P staying where it is; the menu and the command agree.
+static void faceAgain() {
+    Scene s;
+    const P c = Facing(0, 0, 2, 0, 1.6, 0.9);
+    s.joins[1] = {0, Rel::Above, Point::Centre};
+    s.ps = {c, JoinedTo(1, c, s.joins[1], 1.6, 0.9)};
+    s.Set(Poses(Make(s.ps, s.joins, 0, 1, kHead), Rad(20)));   // F tilted toward you
+    s.joins[10] = {1, Rel::Above, Point::Centre};
+    s.ps.push_back(JoinedTo(10, s.at(1), s.joins[10], 1.6, 0.9));   // P snapped on its top edge
+    check("face again: P's join on F holds", edgesnap::Holds(s.at(10), s.at(1), s.joins[10], kHead));
+    centrepanel::Table told;
+    told.Tell("pc", 10, {10});
+    const auto in = [&s](int id) { return Get(s.ps, id) != nullptr; };
+    const auto desktop = [](int id) { return id < 10; };
+    const auto plan = [&](int pressed, const Tilted &tilted) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Make(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const auto offered = [&](int pressed, const Tilted &tilted) {
+        const centrepanel::Centres cs = told.For(pressed, in);
+        return Offered(s.ps, s.joins, CentreOf(s.ps, cs.own, desktop), pressed, kHead, tilted, cs);
+    };
+    const Tilted left = {{1, Side::Above}};   // (vrtilt.cpp: where the tilt left it)
+    const Plan<M> back = plan(1, left);
+    check("face again: a tilted panel under a PC's primary still faces you, alone", back.ok && back.faceOnly && back.Ids() == std::vector<int>{1});
+    check("face again: Tilt offered for it", offered(1, left));
+    const P faced = back.ok ? With(s.at(1), Poses(back, FaceAngle(back)).at(1)) : s.at(1);
+    check("face again: facing you on its hinge, P not in what moves", back.ok && std::fabs(Across(faced.pose, 1)) < 2e-3 &&
+                                                                       Moved(s.at(1), faced, 0, -0.45) < 1e-3 && !Poses(back, FaceAngle(back)).count(10));
+    check("face again: only faces you, no further tilt", back.ok && Turn(back, Rad(30), FaceAngle(back)) == 0);
+    check("face again: not left tilted by a tilt, no Tilt (it would turn P)", !plan(1, {}).ok && !offered(1, {}));
+    check("face again: the menu and the command agree", offered(1, left) == plan(1, left).ok && offered(1, {}) == plan(1, {}).ok);
+    check("face again: P itself, never", !plan(10, {{10, Side::Above}}).ok && !offered(10, {{10, Side::Above}}));
+}
+
 static void turnAbout() {
     const M p = Facing(0, 30, 2, 0.5, 1, 1).pose;
     const double h[3] = {0.2, -0.5, 0.1};
@@ -414,6 +558,9 @@ int main() {
     loose();
     faceOnly();
     limits();
+    pcCentre();
+    centreRows();
+    faceAgain();
     turnAbout();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed ? 1 : 0;
