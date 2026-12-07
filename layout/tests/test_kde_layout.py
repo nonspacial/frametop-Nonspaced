@@ -724,6 +724,61 @@ class Hidden(Layouts):
         self.assertEqual(kde_layout.parked({}, sizes, ["W"]), {"W": (0, 0)})
 
 
+class JoinedInVr(unittest.TestCase):
+    """Panels joined in VR (edge snapping, #20) give the rule their snap point (arrange_joined)."""
+
+    def test_beside_at_the_joined_point(self):
+        a, b = panel(0.0, 0.0, 1.6, 0.9), panel(45.0, 0.05, 1.0, 0.5625)
+        ms = [monitor("A", (1920, 1080), a), monitor("B", (1280, 720), b)]
+        plain = kde_layout.arrange(ms, EYE, "A")
+        self.assertEqual(plain["snaps"]["B"], ("beside", "A", "centre"))
+        for point, y in (("top", 0), ("bottom", 360), ("centre", 180)):
+            got = kde_layout.arrange_joined(ms, EYE, "A", {"B": ("A", "right", point)})
+            self.assertEqual(got["snaps"]["B"], ("beside", "A", point))
+            self.assertEqual(rects(got, ms)["B"][:2], (1920, y))
+            self.assertEqual(problems(got, ms), [])
+
+    def test_the_point_goes_to_the_one_placed_on_the_other(self):
+        """A joined left of B at B's top: the rule places B beside A (A is the centre panel), at A's
+        top all the same (top edges level either way)."""
+        a, b = panel(0.0, 0.0, 1.6, 0.9), panel(45.0, -0.1, 1.0, 0.5625)
+        ms = [monitor("A", (1920, 1080), a), monitor("B", (1280, 720), b)]
+        got = kde_layout.arrange_joined(ms, EYE, "A", {"A": ("B", "left", "top")})
+        self.assertEqual(got["snaps"]["B"], ("beside", "A", "top"))
+        self.assertEqual(rects(got, ms)["B"][1], rects(got, ms)["A"][1])
+
+    def test_above_at_the_joined_point(self):
+        a, b = panel(0.0, 0.0, 1.6, 0.9), panel(3.0, 0.75, 1.0, 0.5625)
+        ms = [monitor("A", (1920, 1080), a), monitor("B", (1280, 720), b)]
+        self.assertEqual(kde_layout.arrange(ms, EYE, "A")["snaps"]["B"], ("above", "A", "centre"))
+        got = kde_layout.arrange_joined(ms, EYE, "A", {"B": ("A", "above", "right")})
+        self.assertEqual(got["snaps"]["B"], ("above", "A", "right"))
+        self.assertEqual(rects(got, ms)["B"][:2], (640, 0))
+        self.assertEqual(problems(got, ms), [])
+
+    def test_the_glow_goes_by_the_row(self):
+        """(Sol, #20 round 1) Two 0.8 m panels in a row over a 1.6 m one: B alone would go at A's centre,
+        but the row B and C snaps at A's right edge, and that's where the glow under it goes, whichever
+        of the two is dragged (row_spot follows the row to the panel it snaps by)."""
+        a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(-21.0, 0.7, 0.8, 0.45)
+        ms = [monitor("A", (1920, 1080), a), monitor("B", (960, 540), b), monitor("C", (960, 540), c)]
+        alone = kde_layout.arrange(ms[:2], EYE, "A")
+        self.assertEqual(kde_layout.row_spot(alone["snaps"], "B"), ("above", "A", "centre"))
+        got = kde_layout.arrange_joined(ms, EYE, "A", {})
+        self.assertEqual(kde_layout.row_spot(got["snaps"], "B"), ("above", "A", "right"))
+        self.assertEqual(kde_layout.row_spot(got["snaps"], "C"), ("above", "A", "right"))
+        self.assertIsNone(kde_layout.row_spot(got["snaps"], "A"))   # the centre panel
+        side = [monitor("A", (1920, 1080), a), monitor("D", (960, 540), panel(40.0, 0.0, 0.8, 0.45))]
+        self.assertIsNone(kde_layout.row_spot(kde_layout.arrange(side, EYE, "A")["snaps"], "D"))   # in the centre row
+
+    def test_a_join_the_rule_doesnt_keep_gives_nothing(self):
+        """Joined above A in VR, but the rule puts it beside (a point for above means nothing
+        there), or on another panel: as without the join."""
+        placed = {"B": ("beside", "A", "centre"), "C": ("above", "D", "left")}
+        self.assertEqual(kde_layout.given_snaps(placed, {"B": ("A", "above", "left"), "C": ("A", "above", "right")}), {})
+        self.assertEqual(kde_layout.given_snaps(placed, {"C": ("D", "above", "centre")}), {"C": "centre"})
+
+
 def load_layout_module(tmp):
     spec = importlib.util.spec_from_file_location("kde_layout_layout", HERE / "ft_layout.py")
     module = importlib.util.module_from_spec(spec)
@@ -735,14 +790,16 @@ def load_layout_module(tmp):
 
 
 class FakeScreens:
-    """ft-screens' socket: "head" and "get N" for made-up panels."""
+    """ft-screens' socket: "head", "get N" and "joins" for made-up panels."""
 
-    def __init__(self, panels):
-        self.panels = panels
+    def __init__(self, panels, joins=""):
+        self.panels, self.joins = panels, joins
 
     def ask(self, text):
         if text == "head":
             return f"ok {EYE[0]} {EYE[1]} {EYE[2]} 25.0"
+        if text == "joins":
+            return f"ok {self.joins} glow - kde -".replace("ok  ", "ok ")
         p = self.panels[int(text.split()[1]) - 1]
         nums = [*p["center"], *p["x"], *p["y"], *p["z"], p["metres"], p["height"], p["curve"]]
         return "ok " + " ".join(f"{v:.6f}" for v in nums) + f" {p['hand']}"
@@ -763,7 +820,7 @@ class FrameDesktop(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_apply(self, panels):
+    def run_apply(self, panels, joins=""):
         outs = [{"id": i + 1, "name": f"WL-{i}", "enabled": True, "scale": 1, "priority": 1 if i == 0 else 2,
                  "size": {"width": w, "height": h}, "pos": {"x": -1, "y": -1}}
                 for i, (w, h) in enumerate((1920, 1080) if s.get("size") is None else s["size"]
@@ -771,7 +828,7 @@ class FrameDesktop(unittest.TestCase):
         calls = []
         with patch.object(self.m, "nested_env", return_value={"WAYLAND_DISPLAY": "test"}), \
              patch.object(self.m, "load_layout", return_value=self.layout), \
-             patch.object(self.m, "screens_socket", return_value=FakeScreens(panels)), \
+             patch.object(self.m, "screens_socket", return_value=FakeScreens(panels, joins)), \
              patch.object(self.m, "send_layout_scales"), \
              patch.object(self.m, "outputs", return_value=outs), \
              patch.object(self.m.subprocess, "run", side_effect=lambda args, **kw: calls.append(args)):
@@ -795,6 +852,28 @@ class FrameDesktop(unittest.TestCase):
         self.layout["screens"][3].pop("hidden")
         moves = self.run_apply(panels)
         self.assertEqual(moves, {"4": (0, 0), "2": (1920, 0), "1": (3840, 0), "3": (5760, 180), "5": (7040, 0)})
+
+    def test_joined_in_vr_at_their_snap_point(self):
+        """Screen 3 (1280x720 logical) joined right of Screen 1 at its top in VR (edge snapping): KDE
+        has it at Screen 1's top too, not centred as its height in VR alone would put it."""
+        panels = [panel(0.0, 0.0, 1.6, 0.9), panel(0.0, 1.2, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
+                  panel(-45.0, 0.0, 1.6, 0.9), panel(-90.0, -0.5, 1.6, 0.9, hand="left")]
+        moves = self.run_apply(panels, joins="3:1:right:top")
+        self.assertEqual(moves["3"], (1920, 1080))   # level with Screen 1's top (1080), not 1260
+        self.assertEqual(moves["1"], (0, 1080))
+
+    def test_joins_from_the_file_without_an_answer(self):
+        """An ft-screens that doesn't say its joins: the layout file's (ft_joins.kde_joins)."""
+        panels = [panel(0.0, 0.0, 1.6, 0.9), panel(0.0, 1.2, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
+                  panel(-45.0, 0.0, 1.6, 0.9), panel(-90.0, -0.5, 1.6, 0.9, hand="left")]
+        self.layout["screens"][2]["join"] = {"to": 1, "rel": "right", "point": "bottom"}
+        fake = FakeScreens(panels)
+        fake.ask = (lambda ask: lambda text: (_ for _ in ()).throw(RuntimeError("error unknown command"))
+                    if text == "joins" else ask(text))(fake.ask)
+        with patch.object(self.m, "load_layout", return_value=self.layout), \
+             patch.object(self.m, "screens_socket", return_value=fake):
+            got = self.m.arrangement([(1920, 1080), (1920, 1080), (1280, 720), (1920, 1080), (1920, 1080)], self.layout)
+        self.assertEqual(got[2], (1920, 1440))   # Screen 1's bottom: 1080 + 1080 - 720
 
     def test_no_head_pose_keeps_kwins_order(self):
         with patch.object(self.m, "arrangement", return_value=None):

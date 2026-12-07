@@ -22,7 +22,7 @@ enum Verb {
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
@@ -30,6 +30,7 @@ constexpr Verb kLastVerb = State;
 // Every argument any branch scans, named as in ft_vr_command.
 struct Cmd {
     int n = 0;
+    int to = 0;                           // join: the panel it's joined to (-1: none)
     double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, w = 0;
     char word[16] = {}, hand[16] = {};
     float r[12] = {};
@@ -45,7 +46,7 @@ struct Cmd {
     int ms = 0;                           // hold
     int k0 = 0;                           // sub
     int on = 0;                           // minimized
-    int seq = 0;                          // pulled
+    int seq = 0;                          // pulled; kdespot: its question's generation (-1: none)
     int gx = 0, gy = 0;                   // torn
     char mod[16] = {}, b1[16] = {}, b2[16] = {}, b3[16] = {};  // windowdrag
     double da = 0, db = 0;                // carryturn
@@ -62,6 +63,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 inline Group GroupOf(Verb v) {
     switch (v) {
     case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock:
+    case Join: case Joins: case KdeSpotSet:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -103,6 +105,20 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (c.got >= 2) return Pin;
     if (std::sscanf(cmd, "unpin %15s", c.word) == 1) return Unpin;
     if (std::sscanf(cmd, "get %d", &c.n) == 1) return Get;
+    // "join N TO REL POINT": joined to panel TO (edgesnap.h's names); "join N none": not joined; "joins": every join
+    if (std::sscanf(cmd, "join %d %d %15s %15s", &c.n, &c.to, c.word, c.hand) == 4) return Join;
+    if (std::sscanf(cmd, "join %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "none")) return c.to = -1, Join;
+    if (std::strcmp(cmd, "joins") == 0) return Joins;
+    // "kdespot N TO REL POINT [gen G]" or "kdespot N none [gen G]": ft-layout kde-spot's answer (the KDE
+    // layout's snap point) to the question of generation G (seq; -1 without one: no question's)
+    if (!std::strncmp(cmd, "kdespot ", 8)) {
+        c.seq = -1;
+        int got = std::sscanf(cmd, "kdespot %d %d %15s %15s gen %d", &c.n, &c.to, c.word, c.hand, &c.seq);
+        if (got >= 4) return KdeSpotSet;
+        got = std::sscanf(cmd, "kdespot %d %15s gen %d", &c.n, c.word, &c.seq);
+        if (got >= 2 && !std::strcmp(c.word, "none")) return c.to = -1, KdeSpotSet;
+        c.seq = 0;
+    }
     if (std::strncmp(cmd, "screens", 7) == 0) return Screens;
     if (std::strcmp(cmd, "universe") == 0) return Universe;
     // "recentre", or "recentre N DEGREES": the screen the rest go by, and where the layout has it round you

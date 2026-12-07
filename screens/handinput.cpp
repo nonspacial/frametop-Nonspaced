@@ -2204,7 +2204,7 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             const char *how = nullptr;
             if (!h || !P || !CardFingers(*h, &how) || !sd.point.Ready()) continue;
             sd.cardCandidate = false, sd.zone = Zone::Card;
-            sd.start = sd.last = P->pose, sd.from = Shown(s, in.nowNs / 1e9), sd.shift = {}, sd.engaged = false;
+            sd.start = sd.last = P->Grip(), sd.from = Shown(s, in.nowNs / 1e9), sd.shift = {}, sd.engaged = false;
             sd.haveRot0 = sd.turning = false;
             ++stats.cards;
             Did("card", "done", s, P->index + 1, "%s pinch on screen %d became a card (%s, %.0f ms in)", SideName(s), P->index + 1, how,
@@ -2227,7 +2227,7 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             const bool open0 = Opening(0, in), open1 = Opening(1, in);
             if (open0 || open1) continue;   // a hand letting go: the panel stays (Params::openFreeze)
             if (stretch_.panel != sd.panel) {
-                stretch_.panel = sd.panel, stretch_.start = P->pose, stretch_.width0 = P->width;
+                stretch_.panel = sd.panel, stretch_.start = P->Grip(), stretch_.width0 = P->width;   // (not an edge snap's pose: Panel::grip)
                 std::copy(l, l + 3, stretch_.l0), std::copy(r, r + 3, stretch_.r0);
                 // each hand's frame now, for their twist about the line between them
                 for (int k = 0; k < 2; ++k) {
@@ -2289,8 +2289,8 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
         }
         if (sd.width0 < 0) {
             // the other hand let go: carry on alone from where it is now (its dead zone afresh)
-            sd.start = sd.last = P->pose, sd.width0 = P->width;
-            ToLocal(P->pose, p, sd.grabLocal);
+            sd.start = sd.last = P->Grip(), sd.width0 = P->width;   // (not an edge snap's pose: Panel::grip)
+            ToLocal(P->Grip(), p, sd.grabLocal);
             std::copy(head, head + 3, sd.startHead);
             sd.haveRot0 = sd.turning = false;   // the wrist's turn from the hand as it is now
         }

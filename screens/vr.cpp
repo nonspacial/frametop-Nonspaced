@@ -1212,10 +1212,15 @@ void AttachDashWaits() {
 // and a screen curved up close, then thrown 3 m out at full width, wrapped round).
 double g_curveMaxArc = 100 * M_PI / 180;
 double g_wideCurveMaxArc = 150 * M_PI / 180;   // an ultrawide's (grabthat::kWideAspect): SCREEN_SPIN_MAX_WIDE_DEG, so it fits round you
+// How far round (radians) an automatic curve may bend it: CapCurve's arc.
+double CurveCapArc(const Screen &s) {
+    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
+    return pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+}
+
 void CapCurve(Screen &s) {
     if (s.curveSet > 0) return;   // (a radius set by hand is the user's, however far round it bends)
-    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
-    const double cap = pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+    const double cap = CurveCapArc(s);
     if (s.curve > 0 && s.metres / s.curve > cap) s.curve = s.metres / cap;
 }
 
@@ -1272,13 +1277,19 @@ void ToggleCurve(Screen &s) {
 // After a curved screen moved (a drag or a carry ended, grab that or a throw put it somewhere): its
 // radius becomes its distance from the head again, so it stays curved round you wherever it went. One
 // with a radius set by hand keeps it.
+// The radius FitCurve gives it at pose p, the head at `head` (edgesnap::FittedCurve: the edge snap's
+// preview judges the panel as it drops with it, vredgesnap.cpp).
+double FittedCurveAt(const Screen &s, const Mat &p, const Mat &head) {
+    const double d = std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3]);
+    return edgesnap::FittedCurve(s.curve, s.curveSet > 0, d, s.metres, CurveCapArc(s));
+}
+
 void FitCurve(Screen &s) {
     Mat head, p;
     if (s.curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return;
-    const double was = s.curve;
-    s.curve = std::max(0.5, double(std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3])));
-    CapCurve(s);
-    if (std::fabs(s.curve - was) < 0.01) return void(s.curve = was);
+    const double fitted = FittedCurveAt(s, p, head);
+    if (fitted == s.curve) return;
+    s.curve = fitted;
     ApplyCurve(s);
     PlaceChrome(s);
 }
@@ -2037,6 +2048,7 @@ void EndDrag(Screen &s) {
     s.carryMode = 0;
     s.dockOn = -1;
     s.pinTarget = s.onWrist = kNone;
+    s.snapNow = s.kdeSpot = {};   // (its glow fades: UpdateSnapGlow)
     LightBar(s, false);
     ApplyAlpha(s);
     if (moved) FitCurve(s);
@@ -2133,7 +2145,10 @@ void FinishDrag(Screen &s, int index) {
     const bool moved = s.drag == Drag::Move, resized = s.drag == Drag::Resize, all = s.layoutHeld;
     const vr::TrackedDeviceIndex_t target = s.pinTarget;
     const int dockOn = s.dockOn;
+    const edgesnap::Join snapped = s.snapNow;
     EndDrag(s);
+    // a move by hand let go: joined where it snapped, or not joined (onto a wrist, the head or a screen: not)
+    if (moved && !all) SnapDropped(s, index, target == kNone && dockOn < 0 ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
     if (resized) FaceAfterResize(s, index);
     Mat p;
@@ -2250,7 +2265,7 @@ void UpdateGuides() {
     const Screen *carried = nullptr;
     Mat d, p, head;
     for (auto &[i, s] : g_screens)
-        if (s.drag == Drag::Move && !s.layoutHeld && DevicePose(s.dragDevice, &d) && ScreenPose(s, &p)) {
+        if (s.drag == Drag::Move && !s.layoutHeld && DevicePose(s.dragDevice, &d) && GripPose(s, &p)) {   // (as CheckWristAim)
             carried = &s;
             break;
         }
@@ -2385,7 +2400,7 @@ Mat ToggleCarryPose(const Screen &s, const double at[3], const Mat &head) {
 // where the ray meets it now (or its plane, off its edge), and carryTurn keeps it turned as it is.
 void Regrab(Screen &s, const double eye[3], const double dir[3], const Mat &head) {
     Mat p;
-    if (!ScreenPose(s, &p)) return;
+    if (!GripPose(s, &p)) return;   // (snapped to an edge: where the carry has it, not the snap: vredgesnap.cpp)
     double u, v, t;
     const double n[3] = {p.m[0][2], p.m[1][2], p.m[2][2]}, w[3] = {p.m[0][3] - eye[0], p.m[1][3] - eye[1], p.m[2][3] - eye[2]};
     if (RayOnSurface(s, p, RayMat(eye, dir), &u, &v, &t)) {
@@ -2451,8 +2466,8 @@ void UpdateToggleCarry(Screen &s) {
     if (mode != s.carryMode) {
         Regrab(s, eye, dir, head);
         Mat p;
-        if ((mode == 1 || mode == 2) && ScreenPose(s, &p)) s.carryPlane = p;
-        if (mode == 2 && ScreenPose(s, &p)) {
+        if ((mode == 1 || mode == 2) && GripPose(s, &p)) s.carryPlane = p;
+        if (mode == 2 && GripPose(s, &p)) {
             for (int k = 0; k < 3; ++k) s.carryAt[k] = p.m[k][3];
             s.carryTurn = Mul(Inverse(FacingPose(s.carryAt, head)), p);
             for (int k = 0; k < 3; ++k) s.carryTurn.m[k][3] = 0;
@@ -2507,9 +2522,18 @@ void UpdateToggleCarry(Screen &s) {
         for (int k = 0; k < 3; ++k) at[k] = eye[k] + dir[k] * t;
         p = ToggleCarryPose(s, at, head);
     }
+    // snapped to a neighbour's edge, but not while Alt turns it about its centre (the carry's ray, plane and
+    // turn stay the hand's: vredgesnap.cpp)
+    const Mat raw = p;   // (the wrist's aim goes by it, not the snap)
+    if (mode != 2) {
+        SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
+    } else {   // Alt turns it: no snap, no KDE glow, and a question waiting is forgotten, so letting Alt go asks
+        s.snapNow = s.kdeSpot = {};   // again wherever it is (Sol, #20 round 3)
+        KdeSpotForget();
+    }
     SetAbsolute(s, p);
     Mat d;
-    if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, p);
+    if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, raw);
 }
 
 // Pose p with its roll undone, so its bottom edge is level, about the point pivotLocal (in it), facing
@@ -2536,6 +2560,7 @@ void CarrySet(Screen &s, const Mat &l) {
     Mat head;
     if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     SetAbsolute(s, l);
+    s.snapNow = s.kdeSpot = {};   // (put at l: the carry goes on from there, not from an edge snap's grip)
     if (s.carryMode == 1 || s.carryMode == 2) s.carryPlane = l;
     double eye[3], dir[3];
     if (s.carryMode != 2 && CarryRay(s.dragDevice, eye, dir)) return Regrab(s, eye, dir, head);
@@ -2556,8 +2581,12 @@ void UpdateDrag(Screen &s, int index) {
             const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
             p = Mul(FacingPose(at, head), s.dragTurn);
         }
+        // snapped to a neighbour's edge (vredgesnap.cpp): dragRel stays the hand's, so it lets go 5 cm off it.
+        // Only the panel's place takes the snap: the wrist's aim goes by where the hand has it (Sol, #20)
+        const Mat raw = p;
+        SnapMove(s, index, IsHandController(s.dragDevice) || s.dragFacing ? edgesnap::Move::LaserDrag : edgesnap::Move::Mouse3D, &p);
         SetAbsolute(s, p);
-        CheckWristAim(s, d, p);
+        CheckWristAim(s, d, raw);
         return;
     }
     if (s.drag == Drag::Roll) {
@@ -3614,6 +3643,7 @@ bool HoldsThroughWord(int side) {
 handinput::Panel InputPanel(const Screen &s, int index, const Mat &p) {
     handinput::Panel P;
     P.index = index, P.pose = p, P.width = s.metres, P.height = s.heightMetres(), P.curve = s.curve;
+    if (s.snapNow.on()) P.grip = s.snapRaw, P.hasGrip = true;   // (an edge snap's: where the carry has it)
     P.pxW = s.width, P.pxH = s.height;
     P.floating = s.floating;
     P.cropX = s.cropX, P.cropY = s.cropY, P.cropW = s.cropW, P.cropH = s.cropH, P.titleH = s.titleH;
@@ -5661,6 +5691,12 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
     UpdateResizeVisuals();
 
     std::set<int> letGo, thrown;   // panels a hand let go of, and ones thrown, this tick
+    // a let-go's rewind (Settle, just after its GrabEnd, this tick): the drop is decided from where it
+    // settles, once, so one join is kept (Sol, #20)
+    std::map<int, Mat> rewound;
+    std::set<int> settled;
+    for (const handinput::Event &e : g_handInput.events())
+        if (e.type == handinput::Event::Settle) rewound[e.panel] = e.to;
     for (const handinput::Event &e : g_handInput.events()) {
         if (e.type == handinput::Event::Spin) {   // the lazy susan by hand: swept left, the panel on the right comes (next)
             char reply[96];
@@ -5694,7 +5730,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 break;
             case handinput::Event::Spin: break;   // (handled above)
             case handinput::Event::Settle:   // a let-go's rewind (handinput Params::rewindMs): just after its GrabEnd
-                if (s.drag == Drag::None && s.pinned == kNone) SetAbsolute(s, e.to);
+                // (its GrabEnd put it there already; one whose drag ended otherwise: the drop decided again where
+                // it settles, snapped or not, so the pose and the join agree)
+                if (!settled.count(e.panel) && s.drag == Drag::None && s.pinned == kNone) SnapSettle(s, e.panel, e.to);
                 break;
             case handinput::Event::Scroll:
                 s.inputMs = s.useMs = NowMs();
@@ -5757,6 +5795,10 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                     }
                     ApplyAlpha(s);
                 } else {
+                    if (const auto r = rewound.find(e.panel); r != rewound.end() && s.pinned == kNone) {
+                        SnapRewound(s, e.panel, r->second);   // (where it settles, snapped there or not: the drop's)
+                        settled.insert(e.panel);
+                    }
                     FinishDrag(s, e.panel);
                     letGo.insert(e.panel);
                 }
@@ -5796,7 +5838,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
             ApplyCurve(s);
         }
-        SetAbsolute(s, c.pose);
+        Mat p = c.pose;   // (snapped to a neighbour's edge: the carry keeps its own pose, vredgesnap.cpp)
+        SnapMove(s, c.panel, edgesnap::HandCarry(c.kind == handinput::Carry::Stretch), &p);   // (both hands: no snap)
+        SetAbsolute(s, p);
     }
     UpdateSteamTouches(g_handInput.carries());
     const auto &hovered = g_handInput.hovered();
@@ -6027,6 +6071,8 @@ bool ft_vr_init(void) {
     num("GRAB_BAR_PADDING_X", g_barPaddingX, 0, barhit::kMaxPaddingCm);
     num("GRAB_BAR_PADDING_Y", g_barPaddingY, 0, barhit::kMaxPaddingCm);
     g_barInside = handcut::Setting("GRAB_BAR_INSIDE", "0") == "1";
+    if (const auto glow = handcut::Setting("SNAP_GLOW_COLOR", ""); !glow.empty() && !SetSnapGlowColor(glow.c_str()))
+        std::fprintf(stderr, "frametop.conf: SNAP_GLOW_COLOR must be #RRGGBB; using cyan\n");
     g_barPreview.enabled = handcut::Setting("GRAB_BAR_PREVIEW", "0") == "1";
     g_barPreview.always = handcut::Setting("GRAB_BAR_PREVIEW_ALWAYS", "0") == "1";
     g_barPreview.haptics = handcut::Setting("GRAB_BAR_HAPTICS", "1") == "1";
@@ -7188,6 +7234,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateControls();
     UpdateGuides();
     UpdateCarryGlow();
+    UpdateSnapGlow();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();
@@ -7254,6 +7301,10 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
             }
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
+        }
+        if (!std::strcmp(key, "SNAP_GLOW_COLOR")) {   // the edge snaps' glow (vredgesnap.cpp)
+            if (!SetSnapGlowColor(word)) return (void)std::snprintf(reply, size, "error handsetting SNAP_GLOW_COLOR #RRGGBB");
+            return (void)std::snprintf(reply, size, "ok %s %s", key, word);
         }
         if (!std::strcmp(key, "RESIZE_BOTH")) {
             if (std::strcmp(word, "0") != 0 && std::strcmp(word, "1") != 0) return (void)std::snprintf(reply, size, "error handsetting RESIZE_BOTH 0|1");

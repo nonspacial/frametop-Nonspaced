@@ -84,6 +84,12 @@ struct Popup {
 struct Panel {
     int index = -1;           // vr.cpp's screen index
     Mat pose{};               // its centre in the room now: +x right, +y up, +z out of its front
+    // Where the carry has it, when an edge snap shows it elsewhere (vr.cpp's SnapMove, edgesnap.h): a carry
+    // taken up again (the other hand letting go, a second hand joining) starts here, not from the snapped
+    // pose, or the snap's turn would stay in the carry. hasGrip false: pose.
+    Mat grip{};
+    bool hasGrip = false;
+    const Mat &Grip() const { return hasGrip ? grip : pose; }
     double width = 1, height = 1, curve = 0;   // metres; curve: the cylinder's radius (0 flat)
     int pxW = 0, pxH = 0;     // the client buffer (mouse coordinates)
     bool floating = false;    // a floating window: the panel shows the crop of the buffer
