@@ -5,8 +5,8 @@ import importlib.util
 import io
 import os
 import pathlib
-import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -121,9 +121,12 @@ class Scales(unittest.TestCase):
 class FromTheContainer(unittest.TestCase):
     """`ft-layout scale` as ft-screens starts it: in Frametop's container, in its own user namespace,
     where the desktop's /proc/<pid>/environ can't be read and there's no kscreen-doctor (#60). The
-    KWin step goes to the host then, which reads the desktop's session itself; from the host, as before."""
+    KWin step goes to the host then, which reads the desktop's session itself; from the host, as before.
+    The trip to the host has a deadline, and one at a time (Sol, #60 S1)."""
     SESSION = (b"WAYLAND_DISPLAY=wayland-0\0XDG_RUNTIME_DIR=/run/user/1000/frametop\0"
                b"DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-test\0XDG_CONFIG_HOME=/home/u/.config/frametop\0")
+    SPAWN = "/usr/bin/host-spawn"
+    EXEC = "/usr/bin/distrobox-host-exec"
 
     def setUp(self):
         self.m = load_module("scale_container_layout", ROOT / "layout/ft_layout.py")
@@ -133,12 +136,14 @@ class FromTheContainer(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.ft_layout = str(ROOT / "layout" / "ft-layout")
         self.sessions = []   # the desktop's session as each KWin step saw it
+        self.launches = []   # what was started to reach the host, or to run ft-layout again
+        self.during = None   # called while the host's run is under way (another request coming in)
 
-    def frame(self, container, host_exec="/usr/bin/distrobox-host-exec"):
+    def frame(self, container, tools=(SPAWN, EXEC), fake_launch=True):
         """The Frame as ft-layout sees it: plasmashell (pid 4242) running the desktop, its environ
-        unreadable from inside the container. distrobox-host-exec runs the command on the host:
-        ft-layout's main again, out of the container. The KWin step (apply_scales) notes the
-        session it found."""
+        unreadable from inside the container. `tools`: the host launchers the container has. A
+        launcher runs the command on the host: ft-layout's main again, out of the container. The
+        KWin step (apply_scales) notes the session it found."""
         where = {"container": container}
         real_open, real_listdir = open, os.listdir
 
@@ -151,17 +156,22 @@ class FromTheContainer(unittest.TestCase):
                 return io.BytesIO(self.SESSION)
             return real_open(path, *args, **kwargs)
 
-        runs = []
-
-        def run(cmd, **kwargs):
-            runs.append(cmd)
-            if host_exec and host_exec in cmd:
-                where["container"] = False
-                try:
-                    return subprocess.CompletedProcess(cmd, self.m.main(["ft-layout", *cmd[cmd.index(self.ft_layout) + 1:]]))
-                finally:
-                    where["container"] = True
-            return subprocess.CompletedProcess(cmd, 0)
+        def popen(cmd, **kwargs):
+            self.launches.append(cmd)
+            proc = Mock(pid=0)
+            if any(t in cmd for t in tools):
+                def on_host(timeout=None):
+                    if self.during:   # (another request in the container, while this one's on its way)
+                        self.during()
+                    where["container"] = False
+                    try:
+                        return self.m.main(["ft-layout", *cmd[cmd.index(self.ft_layout) + 1:]])
+                    finally:
+                        where["container"] = True
+                proc.wait.side_effect = on_host
+            else:
+                proc.wait.return_value = 0
+            return proc
 
         def apply_scales():
             env = self.m.nested_env()
@@ -176,12 +186,16 @@ class FromTheContainer(unittest.TestCase):
         stack.enter_context(patch.object(self.m.os, "listdir",
                                          side_effect=lambda p: ["self", "4242"] if p == "/proc" else real_listdir(p)))
         stack.enter_context(patch.object(self.fthost, "in_container", side_effect=lambda: where["container"]))
-        stack.enter_context(patch.object(self.fthost.shutil, "which", return_value=host_exec))
-        stack.enter_context(patch.object(self.m, "LOCK_PATH", os.path.join(self.tmp.name, "ft-layout.lock")))
+        stack.enter_context(patch.object(self.fthost.shutil, "which",
+                                         side_effect=lambda name: next((t for t in tools if t.endswith("/" + name)), None)))
+        lock = os.path.join(self.tmp.name, "ft-layout.lock")
+        stack.enter_context(patch.object(self.m, "LOCK_PATH", lock))
+        stack.enter_context(patch.object(self.m, "HOST_SCALE_PENDING", lock + ".host"))
+        stack.enter_context(patch.object(self.m, "HOST_SCALE_AGAIN", lock + ".host-again"))
         stack.enter_context(patch.object(self.m, "STREAMS_ONLY_PATH", os.path.join(self.tmp.name, "streams-only")))
         stack.enter_context(patch.object(self.m, "apply_scales", side_effect=apply_scales))
-        stack.enter_context(patch.object(self.m.subprocess, "run", side_effect=run))
-        return runs
+        if fake_launch:
+            stack.enter_context(patch.object(self.m.subprocess, "Popen", side_effect=popen))
 
     def scale(self):
         out = io.StringIO()
@@ -190,43 +204,95 @@ class FromTheContainer(unittest.TestCase):
         return status, out.getvalue()
 
     def test_scale_in_the_container_reaches_the_desktop_through_the_host(self):
-        runs = self.frame(container=True)
+        self.frame(container=True)
         status, out = self.scale()
         self.assertEqual(status, 0, out)
         self.assertEqual(self.sessions, ["unix:path=/tmp/dbus-test"])   # the desktop's own bus, found on the host
         self.assertIn("kwin: output.1.disable", out)
         self.assertNotIn("isn't running", out)
-        self.assertEqual(len(runs), 1, runs)
-        self.assertIn(f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus", runs[0])   # (the host's bus)
-        self.assertEqual(runs[0][-2:], [self.ft_layout, "scale"])
+        # host-spawn itself, on the host's bus: distrobox-host-exec would download it when it wants a newer one
+        self.assertEqual(self.launches, [["env", "-C", os.path.expanduser("~"),
+                                          f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/host/run/user/{os.getuid()}/bus",
+                                          self.SPAWN, "--no-pty", self.ft_layout, "scale"]])
+
+    def test_without_host_spawn_through_distrobox_host_exec(self):
+        self.frame(container=True, tools=(self.EXEC,))
+        status, out = self.scale()
+        self.assertEqual((status, self.sessions), (0, ["unix:path=/tmp/dbus-test"]), out)
+        self.assertIn(self.EXEC, self.launches[0])
+        self.assertIn(f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus", self.launches[0])
 
     def test_scale_on_the_host_reads_the_desktop_itself(self):
-        runs = self.frame(container=False)
+        self.frame(container=False)
         status, out = self.scale()
-        self.assertEqual((status, runs, self.sessions), (0, [], ["unix:path=/tmp/dbus-test"]))
+        self.assertEqual((status, self.launches, self.sessions), (0, [], ["unix:path=/tmp/dbus-test"]))
 
-    def test_no_host_route_keeps_the_error(self):
-        # No distrobox-host-exec (the host's command would be ft-layout itself, here): no loop.
-        runs = self.frame(container=True, host_exec=None)
+    def test_no_host_launcher_says_so(self):
+        # Plasma's up; what's missing is the way to the host (Sol, #60 S2). No loop either.
+        self.frame(container=True, tools=())
         status, out = self.scale()
-        self.assertEqual((status, runs, self.sessions), (1, [], []))
-        self.assertIn("the Frametop desktop isn't running", out)
+        self.assertEqual((status, self.launches, self.sessions), (1, [], []))
+        self.assertIn("no host-spawn or distrobox-host-exec", out)
+        self.assertNotIn("isn't running", out)
 
     def test_streams_only_has_no_kwin_to_reach(self):
-        runs = self.frame(container=True)
+        self.frame(container=True)
         open(self.m.STREAMS_ONLY_PATH, "w").close()
         status, out = self.scale()
-        self.assertEqual((status, runs), (1, []))
+        self.assertEqual((status, self.launches), (1, []))
 
-    def test_follow_after_a_command_starts_the_host_run_and_moves_on(self):
+    def test_a_hanging_launcher_is_ended_at_the_deadline(self):
+        # distrobox-host-exec's download of host-spawn, say, with no deadline of its own: the
+        # launcher and what it started end, and the log says so. Either launcher.
+        for name in ("host-spawn", "distrobox-host-exec"):
+            with self.subTest(launcher=name):
+                folder = tempfile.mkdtemp(dir=self.tmp.name)
+                launcher, child = os.path.join(folder, name), os.path.join(folder, "child")
+                with open(launcher, "w") as f:
+                    f.write(f"#!/bin/sh\nsleep 60 &\necho $! > {child}\nwait\n")
+                os.chmod(launcher, 0o755)
+                self.frame(container=True, tools=(launcher,), fake_launch=False)
+                started = time.monotonic()
+                with patch.object(self.m, "HOST_SCALE_TIMEOUT", 0.5):
+                    status, out = self.scale()
+                self.assertLess(time.monotonic() - started, 10)
+                self.assertEqual(status, 1)
+                self.assertIn("didn't finish", out)
+                pid = int(open(child).read())
+                for _ in range(50):   # (reaped by whoever adopted it)
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail("the launcher's child outlived the deadline")
+
+    def test_one_trip_to_the_host_at_a_time(self):
+        # Another hide, show or move while the host's run is under way: no second launch beside it,
+        # one more after it.
+        self.frame(container=True)
+        asked = []
+        def another():
+            if not asked:
+                asked.append(self.scale())
+        self.during = another
+        status, out = self.scale()
+        self.assertEqual(status, 0, out)
+        self.assertEqual(asked[0][0], 0)
+        self.assertIn("already under way", asked[0][1])
+        self.assertEqual(len(self.launches), 2)   # this one's, then the one asked for meanwhile
+        self.assertEqual(len(self.sessions), 2)
+
+    def test_follow_after_a_command_hands_on_to_a_scale_run(self):
         # kwin_follow runs under the layout lock (reset, capture, save, use, desktopless' shown_again),
-        # which the host's `scale` waits for: started, not waited on.
+        # which the host's `scale` waits for: an ft-layout scale here, started, not waited on, which
+        # has the deadline and the one-at-a-time.
         self.frame(container=True)
         out = io.StringIO()
-        with patch.object(self.m.subprocess, "Popen") as popen, contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out):
             self.m.kwin_follow()
-        popen.assert_called_once()
-        self.assertEqual(popen.call_args.args[0][-2:], [self.ft_layout, "scale"])
+        self.assertEqual(self.launches, [[self.ft_layout, "scale"]])
         self.assertIn("kwin: on the host", out.getvalue())
 
 

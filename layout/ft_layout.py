@@ -228,6 +228,8 @@ import json
 import math
 import os
 import re
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -248,6 +250,11 @@ LOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "ft-layout
 # what ft-screens runs after the screens moved or one changed its resolution, and one dropped left
 # KWin's outputs where they were, a wider screen lying over its neighbours (2026-11-29).
 SCALE_LOCK_WAIT = 20.0
+# `scale` from Frametop's container goes to the host (scale_from_container, #60): its deadline (the host's
+# lock wait and kscreen-doctor runs, with room), held while one is on its way, and asked for again meanwhile.
+HOST_SCALE_TIMEOUT = 90.0
+HOST_SCALE_PENDING = LOCK_PATH + ".host"
+HOST_SCALE_AGAIN = LOCK_PATH + ".host-again"
 FLOAT = "\0frametop_float"  # ft-floatd: the apps' windows (profiles)
 # Streams only (FT_STREAMS_ONLY=1 in the session): ft-screens runs without KWin and Plasma, so
 # it shows the remote displays and no screens of the desktop. The session script keeps this
@@ -2636,19 +2643,66 @@ def nested_env():
     return None
 
 
-def scale_on_host():
-    """`ft-layout scale` as it runs on the SteamOS host (its argv), for a run in Frametop's container
-    that can't reach the desktop's KWin; None otherwise (#60). ft-screens runs in the container and
-    starts its ft-layout runs there, in the container's own user namespace: the desktop's
-    /proc/<pid>/environ can't be read from it (nested_env finds no desktop), and the container has
-    no kscreen-doctor. The host has both, as an ssh shell or Frametop Settings does (fthost:
-    distrobox-host-exec, on the user's bus). Without distrobox-host-exec it would be this run again
-    here: None."""
-    if not fthost.in_container() or streams_only() or nested_env() is not None:
-        return None   # (streams only: no KWin anywhere)
+def kwin_on_host():
+    """Whether KWin's step goes to the host from this run (#60): ft-screens runs in Frametop's container
+    and starts its ft-layout runs there, in the container's own user namespace, where the desktop's
+    /proc/<pid>/environ can't be read (nested_env finds no desktop) and there's no kscreen-doctor. The
+    host has both, as an ssh shell or Frametop Settings does. Not in streams only: no KWin anywhere."""
+    return fthost.in_container() and not streams_only() and nested_env() is None
+
+
+def scale_host_command():
+    """`ft-layout scale` as it runs on the host, from the container. host-spawn itself where the
+    container has it: distrobox-host-exec downloads it first when it wants a newer one, with no deadline
+    (Sol, #60 S1), and its session bus is the host's under /run/host, as distrobox-host-exec gives it.
+    Else distrobox-host-exec (fthost); with neither, an error that says so."""
     me = os.path.join(REPO, "layout", "ft-layout")
+    spawn = shutil.which("host-spawn")
+    if spawn:
+        return ["env", "-C", os.path.expanduser("~"),
+                f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/host/run/user/{os.getuid()}/bus", spawn, "--no-pty", me, "scale"]
     cmd = fthost.host_command(me, "scale")
-    return None if cmd == [me, "scale"] else cmd
+    if cmd == [me, "scale"]:
+        raise RuntimeError("the Frametop desktop can't be reached from Frametop's container: "
+                           "no host-spawn or distrobox-host-exec to run ft-layout scale on the host")
+    return cmd
+
+
+def scale_from_container():
+    """`ft-layout scale` on the host (scale_host_command), one at a time: asked for while one is on its
+    way (HOST_SCALE_PENDING held), it's asked for again (HOST_SCALE_AGAIN) and that one runs it once more
+    after its own. Each has HOST_SCALE_TIMEOUT, then it ends with whatever its launcher started. Exit
+    status: the host run's; 1 on a timeout."""
+    cmd = scale_host_command()
+    open(HOST_SCALE_AGAIN, "w").close()
+    status = 0
+    while True:
+        with open(HOST_SCALE_PENDING, "w") as pending:
+            if not take_lock(pending):
+                log("kwin: a run on the host is already under way; it does this one too")
+                return 0
+            while os.path.exists(HOST_SCALE_AGAIN):
+                try:
+                    os.unlink(HOST_SCALE_AGAIN)
+                except FileNotFoundError:
+                    pass
+                try:
+                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
+                except OSError as e:
+                    log(f"kwin: can't run on the host: {e}")
+                    return 1
+                try:
+                    status = proc.wait(timeout=HOST_SCALE_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    proc.wait()
+                    log(f"kwin: ft-layout scale on the host didn't finish in {HOST_SCALE_TIMEOUT:g} s; ended")
+                    return 1
+        if not os.path.exists(HOST_SCALE_AGAIN):   # (asked for after the last look, while this held it)
+            return status
 
 
 def outputs(env):
@@ -2865,13 +2919,14 @@ def kwin_follow():
         changes = apply_scales()
         log("kwin: " + (" ".join(changes) if changes else "unchanged"))
     except RuntimeError as e:
-        host = scale_on_host()
-        if not host:
+        if not kwin_on_host():
             log(f"kwin: {e}")
             return
-        # Started, not waited on: this run holds the layout lock, which the host's `scale` waits for.
+        # `ft-layout scale` here, which takes it to the host (scale_from_container), started, not waited
+        # on: this run holds the layout lock, which the host's run waits for.
         try:
-            subprocess.Popen(host, stdin=subprocess.DEVNULL, start_new_session=True)
+            subprocess.Popen([os.path.join(REPO, "layout", "ft-layout"), "scale"], stdin=subprocess.DEVNULL,
+                             start_new_session=True)
             log("kwin: on the host")
         except OSError as err:
             log(f"kwin: {err}")
@@ -2922,14 +2977,12 @@ def main(argv):
         print(__doc__.split("Usage")[1].split("\n", 1)[1])
         return 0 if len(argv) >= 2 else 2
     cmd = argv[1]
-    if cmd == "scale":
-        host = scale_on_host()
-        if host:   # (in ft-screens' container: the KWin step on the host, which waits for the lock)
-            try:
-                return subprocess.run(host, stdin=subprocess.DEVNULL).returncode
-            except OSError as e:
-                log(f"error: {e}")
-                return 1
+    if cmd == "scale" and kwin_on_host():   # (in ft-screens' container: on the host, which waits for the lock)
+        try:
+            return scale_from_container()
+        except RuntimeError as e:
+            log(f"error: {e}")
+            return 1
     try:
         if cmd == "plan":
             layout = load_layout()
