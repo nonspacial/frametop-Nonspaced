@@ -62,7 +62,7 @@ def back(L):
     away = [d["id"] for _, h, d in L.remote_displays(layout) if not d.get("off") and ft_hostmonitors.put_away(h, d)]
     if away:
         # hidden with their monitors put away: ft-screens keeps their places as ghosts, which a desktop
-        # start with no head pose couldn't give it (Sol, #23 round 2, S11); one it has stays
+        # start with no head pose couldn't give it (#23); one it has stays
         try:
             sock = L.screens_socket()
             eye, heading = L.remote_anchor(sock, layout)

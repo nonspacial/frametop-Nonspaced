@@ -261,7 +261,7 @@ def pose_of(p):
 
 class KdeSpot(unittest.TestCase):
     """The edge snap's glow on the screen under a dragged one: the whole KDE layout rule, run with the
-    dragged screen where it would drop (Sol, #20: a row of two over one screen snaps as one)."""
+    dragged screen where it would drop (#20: a row of two over one screen snaps as one)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -299,7 +299,7 @@ class KdeSpot(unittest.TestCase):
         self.assertEqual(self.spot([a, b, c], 2, b, join=(1, "above", "left")), "kdespot 2 1 above left")
 
     def test_joins_to_it_that_wont_hold_there_are_broken(self):
-        """(Sol, #20 round 2) Screen 1 joined above Screen 2 at its left; Screen 2 dragged right under
+        """(#20) Screen 1 joined above Screen 2 at its left; Screen 2 dragged right under
         Screen 1, out of snap range. ft-screens says Screen 1's join won't hold there (broken 1), so the
         preview is what KDE does after the drop, which breaks it: below, centre, not left."""
         a, c = panel(0.0, 0.0, 1.6, 0.9), panel(60.0, 0.0, 0.8, 0.45, hand="left")
@@ -315,7 +315,7 @@ class KdeSpot(unittest.TestCase):
         self.assertEqual(self.spot([a, b, c], 2, b, gen=7), "kdespot 2 1 above centre gen 7")
 
     def test_judged_with_the_curve_it_drops_with(self):
-        """(Sol, #20 round 3) ft-screens sends the radius FitCurve will give the dragged screen where it
+        """(#20) ft-screens sends the radius FitCurve will give the dragged screen where it
         drops (`curve R`): the rule places it by its corners at that radius, not the one it has now."""
         a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(90.0, 0.0, 0.8, 0.45, hand="left")
         screens = PanelsScreens([a, b, c])

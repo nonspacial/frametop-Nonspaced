@@ -183,7 +183,7 @@ static void curved() {
     double c[3];
     Cross(t, d, c);
     check("...its bottom edge on the line through the curved panel's top corners", Len(c) / Len(t) < 1e-3);
-    // (Sol, #20 round 1) a flat panel as wide as the 1.6 m curved one's corners are apart (2 m radius:
+    // (#20) a flat panel as wide as the 1.6 m curved one's corners are apart (2 m radius:
     // 1.558 m) over it: snapped, both corner gaps 0, its edge's middle 15.8 cm in front of the curved one's
     // surface middle. The join holds, and 2 cm further up it still snaps: the edge goes by the corners'
     // line, not the curved surface
@@ -229,7 +229,7 @@ static void holds() {
     check("its curve changed: the corner's off", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) > 2e-3);
     curvedNow.pose = Place(curvedNow, n, s.join, kHead);
     check("...placed again: corner to corner", CornerGap(curvedNow, -0.6, 0.3375, n, 0.8, 0.45) < 1e-3 && Holds(curvedNow, n, s.join, kHead));
-    // (Sol, #24 round 1) A join kept through a turn about the shared edge (the bar menu's Tilt) holds by
+    // (#24) A join kept through a turn about the shared edge (the bar menu's Tilt) holds by
     // where the edges are, wherever the turn has taken the panel's centre; only folded back over its
     // neighbour, it doesn't. Finding a new snap still wants it on the far side (Measure).
     const Join above = {1, Rel::Above, Point::Right};
@@ -242,7 +242,7 @@ static void holds() {
         std::snprintf(what, sizeof what, "tilted %.0f degrees on the shared edge: the join holds", deg);
         check(what, Holds(t, n, above, kHead));
     }
-    // (Sol, #24 round 2) Folding is judged from where a snap faces it at the hinge (the turn a tilt added),
+    // (#24) Folding is judged from where a snap faces it at the hinge (the turn a tilt added),
     // not the planes' own angle: a 0.9 m panel snapped above an equally tall one 1 m away already stands
     // 48.5 degrees off its plane, and 75 degrees of tilt takes it to 123.5. At 1 m and 2 m, 75 degrees
     // either way holds; folded flat back over the centre panel, it doesn't.
@@ -283,7 +283,7 @@ static void holds() {
     check("a new snap still wants it beyond the edge: tilted 80 degrees, its centre's not", !Find(past, others, kHead, &none) || none.join.rel != Rel::Above);
 }
 
-// (Sol, #20 round 3) A panel curved automatically is fitted to the head's distance as it drops (vr.cpp's
+// (#20) A panel curved automatically is fitted to the head's distance as it drops (vr.cpp's
 // FitCurve: FittedCurve), which moves its corners, then put back on its snap: the preview judges the
 // joins to it on that panel (Dropped), as the drop does, not on the panel before the fit.
 static void dropped() {

@@ -45,7 +45,7 @@ constexpr double kTouch = 0.02;
 constexpr double kDepth = 0.3;
 // A join a re-placing leaves as it is: lined up this near (metres). Judging whether a join still holds
 // after takes the drop's looser edgesnap::kTouch; placing takes this, so a resize of a few millimetres
-// isn't left as a gap (Sol, #22).
+// isn't left as a gap (#22).
 constexpr double kAlign = 0.001;
 // A ghost's width (metres): a hidden panel, as a re-placing closes its row over it (not quite none, so its
 // top and bottom edges keep a direction).
@@ -200,7 +200,7 @@ inline std::vector<std::array<double, 2>> Clip(const double poly[4][2], const do
 // two outlines overlap (Clip): its corners and the middles of its sides (a hair in from them), its middle,
 // and a kGrid by kGrid grid over it, the nearest taken. One line alone misses a panel turned so its near
 // side comes close elsewhere, and a grid over their shared bounds misses a thin wedge in a corner of them
-// (Sol, #22). One far behind the other only lines up with it.
+// (#22). One far behind the other only lines up with it.
 constexpr int kGrid = 7;
 template <class M>
 bool Collide(const edgesnap::Panel<M> &a, const edgesnap::Panel<M> &b, const double head[3], double depth = kDepth) {
@@ -338,7 +338,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
             if (centres.Rank(id) >= 0 && (root < 0 || centres.Rank(id) < centres.Rank(root))) root = id;
         // of a group without a centre panel, its panel nearest the centre point; a ghost only if it's the one
         // hidden now, or there's none else: where it was last shown isn't where the closed row has it, so it
-        // never anchors a later resize or swap (Sol, #23 round 4)
+        // never anchors a later resize or swap (#23)
         double rootD = 0;
         for (const bool ghostsToo : {false, true}) {
             if (root >= 0) break;
@@ -399,7 +399,7 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
             for (int m : *list) keep[u] = keep[u] || (unitOf.count(m) && within(m, int(u)));
     }
     // each row against what's in its own way, inner rows first (a unit's parent is numbered before it): one
-    // with no room stays, with the rows past it; the rows nearer the centre row go on as they were (Sol, #22)
+    // with no room stays, with the rows past it; the rows nearer the centre row go on as they were (#22)
     std::vector<bool> held(parent.size(), false);
     for (bool again = true; again;) {
         again = false;
@@ -517,7 +517,7 @@ Placed<M> Settle(const std::vector<edgesnap::Panel<M>> &panels, const std::map<i
 // (hidden); `before`, each resized one as it was before the resize (its pose and size; one not in it: as it
 // comes in). Their joined groups placed again from their centre panels outward in one go, each on its join
 // too (where it's not the root), with its turn from facing as it was (a tilted row stays tilted), measured
-// on all of them as they were together (Sol, #22 round 2), rows above and below riding along where their
+// on all of them as they were together (#22), rows above and below riding along where their
 // row has room. Not joined to a panel in the room: nothing moves. `hidden`: the panels hidden on their own,
 // ghosts the row closes over (WithGhosts, #23), their joins kept.
 template <class M>

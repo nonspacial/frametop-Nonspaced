@@ -146,7 +146,7 @@ def wishes(host):
 def virtual_streams(host):
     """Whether the host's real monitors are off only for VR while one of Frametop's virtual monitors
     streams from it: a real monitor's panel put away while hidden (not disconnected: with every one
-    disconnected, they go back), and a connected virtual monitor panel not put away (Sol, #23 S12)."""
+    disconnected, they go back), and a connected virtual monitor panel not put away (#23)."""
     hidden = any(monitor_of(d) and put_away(host, d) for d in host.get("displays", []))
     return hidden and any(d.get("app") == "monitor" and not d.get("window") and streams(host, d) for d in host.get("displays", []))
 
@@ -154,7 +154,7 @@ def virtual_streams(host):
 def plan_body(host, listed, virtual=False):
     """The POST body for the host, or None when there is nothing to send: no display panel of a
     monitor it has is connected (`virtual`, a virtual monitor streaming: every real one hidden is a
-    plan of them all off, which the PC keeps while that monitor is on, Sol #23 S12). listed: the PC's monitors as it answered
+    plan of them all off, which the PC keeps while that monitor is on, #23). listed: the PC's monitors as it answered
     ({id: monitor}); a panel of a monitor it doesn't have (unplugged), a mode or size it can't
     take, or a scale it can't set (Windows, an older build) is left out, so the rest of the plan
     still takes: the stream then crops or fits the monitor as it is."""
@@ -267,10 +267,10 @@ def on_of(host, ids, log, request=None, timeout=None, step=0.5, cold=False):
 
 
 def wait_on(host, ids, log, request=None, timeout=None, step=0.5, force=False):
-    """Whether the host's monitors `ids` are all on (on_of): a panel shown again (#23, Sol S2) asks for
+    """Whether the host's monitors `ids` are all on (on_of): a panel shown again (#23) asks for
     its monitor's stream only once the plan and the VR layout have it on, else the PC refuses the
     stream. True at once for a host whose monitors aren't Frametop's (the switch off), unless `force`
-    (the switch just turned off: the PC putting them back, Sol #23 round 2, S9)."""
+    (the switch just turned off: the PC putting them back, #23)."""
     if (not controls(host) and not force) or not ids or host.get("kind", "vibepollo") != "vibepollo":
         return True
     return on_of(host, ids, log, request, timeout, step) == set(ids)

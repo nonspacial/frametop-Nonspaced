@@ -1,6 +1,6 @@
 // `park N ... [keep]` (screens/parkkeep.h, #23): the parked record a hidden PC monitor's panel gets. With
-// keep, a place ft-screens has this run stays, but the record is always a hidden panel's ghost (Sol, #23
-// round 3: one disconnected while shown, then hidden, kept its old shown flags and was no ghost).
+// keep, a place ft-screens has this run stays, but the record is always a hidden panel's ghost (#23:
+// one disconnected while shown, then hidden, kept its old shown flags and was no ghost).
 #include "../parkkeep.h"
 
 #include <cstdio>

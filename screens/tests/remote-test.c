@@ -335,8 +335,8 @@ static bool named(void) {
     return true;
 }
 
-// A PC monitor's stream gone live says so once (its PC's centre panel asked again if unknown: Sol, #50
-// round 1); a window's or a Mac's doesn't.
+// A PC monitor's stream gone live says so once (its PC's centre panel asked again if unknown: #50);
+// a window's or a Mac's doesn't.
 static bool live(void) {
     start(101, "192.0.2.7", "display:X", 60);
     start(102, "192.0.2.8", "monitor", 60);

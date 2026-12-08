@@ -257,7 +257,7 @@ double FaceAngle(const Plan<M> &plan) {
 using Tilted = std::map<int, Side>;
 
 // Panel `pressed`, in a centre row now or joined to one so its row's tilt would turn it, but left tilted by
-// a tilt on edge `side` (its row changed since, a neighbour snapped to it; Sol, #52 round 2): it alone, to face you again on that edge. A reset is never refused for a
+// a tilt on edge `side` (its row changed since, a neighbour snapped to it; #52): it alone, to face you again on that edge. A reset is never refused for a
 // panel that's tilted (#24 review). False: it isn't (within kSnapDeg of facing you), or it's the centre panel.
 template <class M>
 bool TiltedAlone(const std::vector<Panel<M>> &ps, int centre, int pressed, const Tilted &tilted, Plan<M> *plan) {
@@ -277,7 +277,7 @@ bool TiltedAlone(const std::vector<Panel<M>> &ps, int centre, int pressed, const
 inline bool IsCentre(int id, int centre, const centrepanel::Centres &centres) { return id >= 0 && (id == centre || centres.Rank(id) >= 0); }
 
 // The rows (Rows' names) of every centre panel among `ps`: every centre row in the room, which no tilt turns
-// (Sol, #52 round 1: a Frame panel joined beside a PC's primary, above Screen 1, tilted the primary with it).
+// (#52: a Frame panel joined beside a PC's primary, above Screen 1, tilted the primary with it).
 template <class M>
 std::set<int> CentreRows(const std::vector<Panel<M>> &ps, const std::map<int, int> &row, int centre, const centrepanel::Centres &centres) {
     std::set<int> out;
@@ -305,7 +305,7 @@ Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, in
     const std::set<int> flat = CentreRows(ps, row, centre, centres);
     const int mine = row.at(pressed);
     // A tilt that would turn a centre row: none, but a panel a tilt left tilted (not a centre panel) still
-    // faces you again, alone, whatever centre row it's in or joined to (Sol, #52 round 2). Each on a fresh
+    // faces you again, alone, whatever centre row it's in or joined to (#52). Each on a fresh
     // plan: nothing half worked out kept.
     const auto refused = [&](const char *why) {
         Plan<M> no;
@@ -354,8 +354,8 @@ Plan<M> Make(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, in
     return plan;
 }
 
-// Whether Tilt is offered on panel `pressed`: Make(...).ok, one rule for the bar menu and the command (Sol,
-// #52 round 1: the menu's shortcut had offered what the plan should refuse).
+// Whether Tilt is offered on panel `pressed`: Make(...).ok, one rule for the bar menu and the command
+// (#52: the menu's shortcut had offered what the plan should refuse).
 template <class M>
 bool Offered(const std::vector<Panel<M>> &ps, const Joins &joins, int centre, int pressed, const double head[3], const Tilted &tilted = {},
              const centrepanel::Centres &centres = {}) {
@@ -402,7 +402,7 @@ inline double Angle(const Lever &l, double y) { return (y - l.y0) / l.length; }
 // it): one limit for a hold, however many, and the command (#24 review: holds added up past 75 degrees).
 inline double Limit(double a, double face) { return std::clamp(a, face - Rad(kMaxDeg), face + Rad(kMaxDeg)); }
 // The turn a hold or `tilt N DEGREES` asking for `a` gets: Limit's, or none at all for a panel that may
-// only face you again (Plan::faceOnly: in or joined to a centre row now, Sol #24 round 1, #52 round 2); facing you (a == face)
+// only face you again (Plan::faceOnly: in or joined to a centre row now, #24, #52); facing you (a == face)
 // it always gets.
 template <class M>
 double Turn(const Plan<M> &plan, double a, double face) {

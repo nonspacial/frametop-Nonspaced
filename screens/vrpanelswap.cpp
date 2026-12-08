@@ -101,7 +101,7 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     panels.push_back(a);
     double centreAt[3];
     const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt);   // (the dropped panel's first)
-    // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 rounds 2 and 3;
+    // (each one's turn from facing measured with its curve as it was, before the refit: #22;
     // the dragged one's own was refitted by EndDrag already, so its curve where its drag began)
     std::map<int, edgesnap::Join> joins = JoinsNow();
     const std::vector<SnapPanel> hidden = GhostPanels(&joins);   // (a row closed over a hidden panel: #23)
@@ -111,7 +111,7 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     for (int i : r.changed) {
         const auto j = r.joins.find(i);
         const edgesnap::Join now = j == r.joins.end() ? edgesnap::Join{} : j->second;
-        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: re-pointed where it's parked, Sol #23 S10)
+        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: re-pointed where it's parked, #23)
         if (now.on())
             std::printf("screen %d: joined %s screen %d at its %s (a swap)\n", i + 1, edgesnap::Name(now.rel), now.to + 1,
                         edgesnap::Name(now.point));
@@ -179,7 +179,7 @@ void UpdateSwapGlow() {
             return (void)(g_face.overlay = vr::k_ulOverlayHandleInvalid);
         vr::VROverlay()->SetOverlayInputMethod(g_face.overlay, vr::VROverlayInputMethod_None);
         // over the panels, the dragged one held in front included, as the dock glow (UpdateTargetGlow): an
-        // equal-size panel over it would hide it all otherwise (Sol, #21)
+        // equal-size panel over it would hide it all otherwise (#21)
         vr::VROverlay()->SetOverlaySortOrder(g_face.overlay, 1);
     }
     const Screen &s = on->second;

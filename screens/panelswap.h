@@ -78,7 +78,7 @@ inline int Armed(const Hover &h, int64_t now) { return h.armed && h.target >= 0 
 
 // One hand's move of one panel, as the hover tracks it: the drag's generation (each drag's its own: a new
 // drag, or a panel made again at the same index, never takes an old one's), where the panel was when the
-// hand took it and its curve then (the drop refits it before a swap reads it: Sol, #22 round 3), and what
+// hand took it and its curve then (the drop refits it before a swap reads it: #22), and what
 // it's over.
 template <class M>
 struct Held {
@@ -142,9 +142,9 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     if (was.count(centres.own))
         for (int i = 0; i < 3; ++i) c[i] = was[centres.own].m[i][3];
     // where a join holds as it is (the same sizes: the poses exchanged exactly), it stays; only where the
-    // sizes differ is it placed again, facing the head now (Sol, #21)
+    // sizes differ is it placed again, facing the head now (#21)
     // each keeps the turn from facing the other had there (a tilted row stays tilted: #24), measured on the
-    // other as it was: its pose and its curve then, not the one it's refitted to where it goes (Sol, #22 round 2)
+    // other as it was: its pose and its curve then, not the one it's refitted to where it goes (#22)
     joinslide::Options<M> o;
     o.before[a] = panels[at[b]], o.before[b] = panels[at[a]];
     o.before[a].pose = was[b], o.before[b].pose = was[a];
@@ -155,7 +155,7 @@ Swapped<M> Swap(std::vector<edgesnap::Panel<M>> panels, const std::map<int, edge
     joinslide::Outward(room, after, {a, b}, centres, c, head, o);
     // (the dropped one always moves: it's where the hand let it go, not at was[a]); joins that don't hold
     // where they are now break, one with an end not in the room (hidden) is kept re-pointed, to be judged
-    // once both are shown (Sol, #21)
+    // once both are shown (#21)
     return joinslide::Settle(joinslide::Shown(room, o), was, joins, std::move(after), {a}, {a, b}, head);
 }
 

@@ -125,7 +125,7 @@ class FromTheContainer(unittest.TestCase):
     """`ft-layout scale` as ft-screens starts it: in Frametop's container, in its own user namespace,
     where the desktop's /proc/<pid>/environ can't be read and there's no kscreen-doctor (#60). The
     KWin step goes to the host then, which reads the desktop's session itself; from the host, as before.
-    The trip to the host has a deadline, and one at a time (Sol, #60 S1)."""
+    The trip to the host has a deadline, and one at a time (#60)."""
     SESSION = (b"WAYLAND_DISPLAY=wayland-0\0XDG_RUNTIME_DIR=/run/user/1000/frametop\0"
                b"DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-test\0XDG_CONFIG_HOME=/home/u/.config/frametop\0")
     SPAWN = "/usr/bin/host-spawn"
@@ -248,7 +248,7 @@ class FromTheContainer(unittest.TestCase):
         self.assertEqual((status, self.launches, self.sessions), (0, [], ["unix:path=/tmp/dbus-test"]))
 
     def test_no_host_launcher_says_so(self):
-        # Plasma's up; what's missing is the way to the host (Sol, #60 S2). No loop either.
+        # Plasma's up; what's missing is the way to the host (#60). No loop either.
         self.frame(container=True, tools=())
         status, out = self.scale()
         self.assertEqual((status, self.launches, self.sessions), (1, [], []))
@@ -352,7 +352,7 @@ class FromTheContainer(unittest.TestCase):
 
     def test_host_deadlines_count_like_timeouts(self):
         # The host run ending itself at --within (exit HOST_SCALE_DEADLINE_EXIT) is a timeout too: two in
-        # a row, and the pass asked for during the second is dropped, said in the log (Sol, #60 round 3).
+        # a row, and the pass asked for during the second is dropped, said in the log (#60).
         self.frame(container=True)
         def deadline():
             raise self.m.ScaleDeadline()

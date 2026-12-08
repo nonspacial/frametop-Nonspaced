@@ -521,7 +521,7 @@ class Desktopless(unittest.TestCase):
         self.assertIs(host["displays"][1].get("hidden"), True)
 
     def test_opting_a_pc_in_hides_its_displays_as_the_modes(self):
-        """A PC switched into the mode while it's on (Sol, #23 S7): its displays hidden as the mode's
+        """A PC switched into the mode while it's on (#23): its displays hidden as the mode's
         ("desktopless"), so its monitors stay on; one the user had hidden stays the user's."""
         import ft_hostmonitors
         layout = self.m.load_layout()
@@ -535,7 +535,7 @@ class Desktopless(unittest.TestCase):
         self.assertFalse(ft_hostmonitors.put_away(host, host["displays"][0]))
 
     def test_an_older_layout_in_the_mode_is_migrated_before_streams_start(self):
-        """Saved with the mode on by a build before the marker (Sol, #23 S7): the mode's `hidden: true` on
+        """Saved with the mode on by a build before the marker (#23): the mode's `hidden: true` on
         a held PC's display, not the user's (before.remotes), becomes the mode's before any stream is
         decided on, so its monitor isn't put away at startup; the user's stays."""
         layout = self.m.load_layout()
@@ -548,7 +548,7 @@ class Desktopless(unittest.TestCase):
         self.assertTrue(self.d.migrate(layout))
         self.assertEqual([d["hidden"] for d in host["displays"]], ["desktopless", True])
         self.assertFalse(self.d.migrate(layout), "once")
-        # the user hides it afterwards, still in the mode: theirs, never migrated (Sol, #23 round 2, S7)
+        # the user hides it afterwards, still in the mode: theirs, never migrated (#23)
         host["displays"][0]["hidden"] = True
         self.assertFalse(self.d.migrate(layout))
         self.assertIs(host["displays"][0]["hidden"], True)
@@ -561,8 +561,8 @@ class Desktopless(unittest.TestCase):
         self.assertIs(layout["hosts"][0]["displays"][0]["hidden"], True)
 
     def test_the_frames_outputs_come_back_on_before_its_windows_dock(self):
-        """The mode hid the Frame's screens, and a scale pass meanwhile turned their outputs off (Sol, #23
-        round 2, S14): turning the mode off, or the Frame out of it (round 3), KWin's outputs follow, the
+        """The mode hid the Frame's screens, and a scale pass meanwhile turned their outputs off (#23):
+        turning the mode off, or the Frame out of it, KWin's outputs follow, the
         shown screens' on again, before the windows dock onto them."""
         for off in (["off"], ["frame", "off"]):
             self.d.command(["on"])

@@ -240,7 +240,7 @@ static void stackedAndBroken() {
     const Swapped<M> s = Swap(std::vector<P>{a, p, b}, joins, 1, 3, 1, at, kHead);
     check("the panel above A is above B now, at its left edge", JoinAfter(s, 2) == (Join{3, Rel::Above, Point::Left}) && Holding(s, p, b));
     check("...its left corner on B's", CornerGap(With(p, PoseAfter(s, p)), -0.6, -0.3375, With(b, PoseAfter(s, b)), -0.5, 0.28125) < 1e-3);
-    // (9's join was to A: B's now, kept unchecked till both are shown: Sol, #21)
+    // (9's join was to A: B's now, kept unchecked till both are shown: #21)
     check("a hidden panel's join to one swapped: re-pointed, kept", JoinAfter(s, 9) == (Join{3, Rel::Right, Point::Top}) && Changed(s, 9));
     joins[1] = {8, Rel::Below, Point::Centre};   // (A joined below hidden 8)
     const Swapped<M> h = Swap(std::vector<P>{a, p, b}, joins, 1, 3, 1, at, kHead);
@@ -248,7 +248,7 @@ static void stackedAndBroken() {
                                                                                     !JoinAfter(h, 1).on());
 }
 
-// Equal sizes, the head elsewhere than when they were joined (Sol, #21): each takes the other's pose
+// Equal sizes, the head elsewhere than when they were joined (#21): each takes the other's pose
 // exactly, and nothing else moves; only different sizes re-place.
 static void equalSizes() {
     const double head[3] = {0.5, 1.6, 0};
@@ -268,7 +268,7 @@ static void equalSizes() {
                                                                          s.poses.size() == 2);
 }
 
-// A two-hand turn begun (Sol, #21): the hover starts again, the drag's start kept.
+// A two-hand turn begun (#21): the hover starts again, the drag's start kept.
 static void turned() {
     std::map<int, Held<M>> drags;
     const P a = Facing(1, 0, 2, 0, 1.6, 0.9);
@@ -303,7 +303,7 @@ static void droppedPlaced() {
     check("dropped where it goes is where its drag began: placed all the same", r.ok && r.poses.count(1) && SamePose(r.poses.at(1), a.pose));
 }
 
-// A hidden neighbour's join re-pointed in a swap is judged once it's shown again (Sol, #21 round 2): N
+// A hidden neighbour's join re-pointed in a swap is judged once it's shown again (#21): N
 // joined right of A (1.6 m), hidden; B (1.0 m) swapped in for A: N's join is B's, unjudged, and shown
 // again where it was, 0.6 m off B's edge, it breaks.
 static void revealed() {
@@ -363,7 +363,7 @@ static void tiltedRow() {
                                                           std::fabs(TurnDeg(a1, a2, JoinAfter(r, 2)) - turn2) < 0.5);
 }
 
-// An automatically curved panel swapped with one at another distance (Sol, #22 round 2): each is refitted
+// An automatically curved panel swapped with one at another distance (#22): each is refitted
 // where it goes, but its turn from facing is measured with its curve as it was. U1 (curved 2.0) above C,
 // tilted 30 degrees; B (curved 2.6, 2.6 m out) dropped on it: B on C tilted 30 degrees.
 static void refitted() {
@@ -385,7 +385,7 @@ static void refitted() {
     check("...tilted as U1 was, its turn measured with U1's curve as it was", std::fabs(TurnDeg(bOn, c, JoinAfter(r, 4)) - turn1) < 0.5);
 }
 
-// The other way round (Sol, #22 round 3): the tilted, automatically curved panel is the one dragged. Its
+// The other way round (#22): the tilted, automatically curved panel is the one dragged. Its
 // drop refits it (EndDrag's FitCurve, 2.0 to 2.6 m for where it was let go) before the swap reads it, so the
 // curve it had where its drag began is kept with its pose there (Held::fromCurve), and its turn is measured
 // on those: B, taking its place on C, is tilted 30 degrees as it was.
@@ -415,7 +415,7 @@ static void refittedDragged() {
           std::fabs(std::fabs(turn1) - 30) < 0.5 && std::fabs(TurnDeg(bOn, c, JoinAfter(r, 4)) - turn1) < 0.5);
 }
 
-// A swap past a closed-up hidden panel (Sol, #23 round 3): C - A - D joined, A hidden and D slid onto C's
+// A swap past a closed-up hidden panel (#23): C - A - D joined, A hidden and D slid onto C's
 // right edge. D swapped with L (narrower) left of C: L, now where D was, goes on the hidden A's ghost, on C's
 // edge, not left where D was standing.
 static void pastHidden() {

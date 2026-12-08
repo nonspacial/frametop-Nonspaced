@@ -136,11 +136,11 @@ def carried(panels, eye, origin, centre, joins, centre_name):
     tilt undone: {name: (the panel, its hinge)}, the hinge as wall() takes it, or None for untilted()
     to read it by its height.
 
-    Rows are panels joined side by side. A row's side comes from its joins where it can (Sol, #24 round
+    Rows are panels joined side by side. A row's side comes from its joins where it can (#24 round
     2: a row riding on one tilted 75 degrees can hang lower than the row it rides on): the centre
     panel's row is the centre row (hinge 0, read as it is); a row joined above the centre row or a row
     above it is above (stood on its bottom edge, -1), one joined below the centre row or a row below it
-    below (hung from its top edge, 1). A stack joined to none of those (Sol, round 3: one standing clear
+    below (hung from its top edge, 1). A stack joined to none of those (one standing clear
     of the centre row) goes by its innermost row's height, as an unjoined row does (hinge_of: above
     with nothing joined under it, below with nothing joined over it), and its rows further out by their
     joins to that one. A row left over (none) is read by its height (None).
@@ -489,7 +489,7 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
         return {"positions": {}, "off": off, "primary": None, "snaps": {}}
     first = items.get(centre) if c and c.get("panel") else items[with_panel[0]["name"]]
     if first not in shown:   # the centre panel hidden: the joined one nearest its centre point, else the nearest (#23)
-        # (of its row first: Sol, #23 round 1; screens/centrepanel.h's StandIn is the same rule in VR)
+        # (of its row first: #23; screens/centrepanel.h's StandIn is the same rule in VR)
         beside = {a: (b, rel, point) for a, (b, rel, point) in (joins or {}).items() if is_beside(rel)}
         near = ([p for p in shown if p["name"] in joined(first["name"], beside)]
                 or [p for p in shown if p["name"] in joined(first["name"], joins or {})]

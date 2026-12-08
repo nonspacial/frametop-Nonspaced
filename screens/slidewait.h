@@ -1,6 +1,6 @@
 // A panel shown again (`reveal N slide`, #23) before it has a picture: a PC monitor's panel whose stream
 // was stopped while it was hidden comes back with its stream only queued, and a row opens out only round
-// a panel that's up (Sol, #23 S1). So the show waits here until the panel's picture is up, then slides;
+// a panel that's up (#23). So the show waits here until the panel's picture is up, then slides;
 // hidden again, or gone (its stream stopped again), it's forgotten. Header only, no OpenVR, so its test
 // runs anywhere (screens/tests/slidewait-test.cpp); vrhideslide.cpp keeps one.
 #pragma once

@@ -2,7 +2,7 @@
 // panel's joined row about the edge nearest the centre row as the laser goes up or down (StartDrag's
 // Drag::Tilt, UpdateDrag), the rows further out riding along; clicked or tapped, the row faces you
 // again. No centre row tilts, nor has a Tilt row (TiltOffered, vrbarmenu.cpp's KindOf): the pressed panel's
-// own, nor any other layout's, through a join (Sol, #52 round 1).
+// own, nor any other layout's, through a join (#52).
 //   The centre panel is the pressed panel's own (GLOSSARY.md; CentrePanelsFor, vrjoins.cpp, as a swap and a
 // slide go by, #52): a PC's display panel's, its PC's primary monitor's panel; the Frame's desktop screens'
 // and every other's, Screen 1 (ft_layout.py's kde_arranged). Not in the room, tiltrow::CentreOf's fallback.
@@ -90,7 +90,7 @@ bool Room(int i, double eye[3], std::vector<TiltPanel> *ps) {
 }
 
 // Panel i's tilt as it would go now: about its own centre panel's row, every layout's centre row (Screen
-// 1's, each PC's primary monitor's panel's) kept flat (Sol, #52 round 1). The bar menu offers Tilt and the
+// 1's, each PC's primary monitor's panel's) kept flat (#52). The bar menu offers Tilt and the
 // command and the hold take it by this one plan.
 tiltrow::Plan<Mat> PlanFor(int i) {
     tiltrow::Plan<Mat> plan;
@@ -132,7 +132,7 @@ bool Once(int i, double a, bool face, const char *by, std::string *why) {
         std::printf("screen %d: no tilt (%s): %s\n", i + 1, by, plan.why);
         return Refused(why, plan.why);
     }
-    if (!face && plan.faceOnly) {   // (in or joined to a centre row now: only facing you again, Sol #24 round 1, #52 round 2)
+    if (!face && plan.faceOnly) {   // (in or joined to a centre row now: only facing you again, #24, #52)
         std::printf("screen %d: no tilt (%s): in or joined to a centre row, it only faces you again\n", i + 1, by);
         return Refused(why, "in or joined to a centre row: only `tilt N face`");
     }

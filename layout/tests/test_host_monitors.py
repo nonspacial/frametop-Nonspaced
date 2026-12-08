@@ -211,7 +211,7 @@ class Sending(unittest.TestCase):
         return self.replies[method]
 
     def test_the_last_real_monitor_hidden_while_a_virtual_one_streams(self):
-        """Every real monitor's panel hidden but a virtual monitor still streaming (Sol, #23 S12): the
+        """Every real monitor's panel hidden but a virtual monitor still streaming (#23): the
         plan turns them all off and is sent, not dropped (that would turn them back on)."""
         host = pc()
         host["displays"] = host["displays"][:3]
@@ -237,7 +237,7 @@ class Sending(unittest.TestCase):
         self.assertEqual(hm.on_of(pc(), ["eDP-2"], self.said.append, request(cold), timeout=0), set(), "without cold: as before")
 
     def test_wait_on_asks_until_the_monitor_is_on(self):
-        """Shown again (Sol, #23 S2): its monitor is on before its stream is asked for."""
+        """Shown again (#23): its monitor is on before its stream is asked for."""
         answers = [{"monitors": [{"id": "eDP-2", "on": False}]}, {"monitors": [{"id": "eDP-2", "on": True}]}]
         asked = []
         request = lambda *a, **kw: (asked.append(1), (200, answers[min(len(asked), len(answers)) - 1]))[1]
@@ -249,7 +249,7 @@ class Sending(unittest.TestCase):
         self.assertTrue(hm.wait_on(pc(monitors=False), ["eDP-2"], self.said.append, never), "the switch off: not Frametop's")
 
     def test_on_of_says_which_monitors_came_on(self):
-        """Each monitor on its own (Sol, #23 round 3, S15): those on, once asked, up to the wait."""
+        """Each monitor on its own (#23): those on, once asked, up to the wait."""
         reply = (200, {"monitors": [{"id": "eDP-2", "on": True}, {"id": "DP-1", "on": False}]})
         got = hm.on_of(pc(), ["eDP-2", "DP-1"], self.said.append, lambda *a, **kw: reply, timeout=0.05, step=0.01)
         self.assertEqual(got, {"eDP-2"})

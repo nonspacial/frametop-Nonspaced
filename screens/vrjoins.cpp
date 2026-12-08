@@ -72,7 +72,7 @@ centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[
     const auto standingIn = [&](int c) {
         Mat p;
         if (!hidden(c) || !poseOf(c, &p)) return c;
-        // of its own layout only, as its KDE layout has them (Sol, #23 round 2): the Frame's desktop screens
+        // of its own layout only, as its KDE layout has them (#23): the Frame's desktop screens
         // for Screen 1, its PC's display panels for a PC's
         const auto mine = [&](int id) {
             if (c != centrepanel::kScreen1) return g_centres.Has(id) && g_centres.Of(id) == c;
@@ -122,7 +122,7 @@ bool TakeJoin(int i, const edgesnap::Join &j) {
 
 // The remote panels put away while hidden (ft_hostmonitors.put_away: their streams stopped, so ft-screens
 // keeps only where they were, ParkedHidden), as a joined row's ghosts, their joins added to *joins: only those
-// still their PC's display panels (one removed since is no ghost: Sol, #23 round 2).
+// still their PC's display panels (one removed since is no ghost: #23).
 std::vector<edgesnap::Panel<Mat>> PutAwayPanels(std::map<int, edgesnap::Join> *joins) {
     std::map<int, edgesnap::Join> all;
     std::vector<edgesnap::Panel<Mat>> out;
@@ -144,7 +144,7 @@ void TellCentre(const std::string &host, int centre, const std::vector<int> &mem
 }
 
 // A PC's display panel's stream gone live (remote.c): its PC's centre panel asked again if no one has said
-// it yet (the PC asleep when its layout went: Sol, #50 round 1).
+// it yet (the PC asleep when its layout went: #50).
 void CentreLive(int index) {
     if (g_centres.Known(index)) return;
     RunLayout(std::vector<std::string>{"remote", "pc-centre", std::to_string(index + 1)});
@@ -155,7 +155,7 @@ void JudgeLater(const std::map<int, edgesnap::Join> &deferred) {
 }
 
 // A panel shown again: the joins left to judge with it, judged now by the drop's rule (Holds), the ones
-// that don't hold broken and told to ft-layout once (Sol, #21 round 2).
+// that don't hold broken and told to ft-layout once (#21).
 void JudgeDeferred() {
     double eye[3];
     if (g_deferred.empty() || !HeadPoint(eye)) return;   // (no head pose: judged once there is one, as edgesnap::Holds needs it)
@@ -171,7 +171,7 @@ void JudgeDeferred() {
     if (broken.empty()) return;
     std::fflush(stdout), KeepJoins(broken);
     // the arrangement after the swap or the slide may have run while this panel was hidden: KDE follows the
-    // broken join now, not at the next move (Sol, #21 round 3)
+    // broken join now, not at the next move (#21)
     if (desktop) ArrangeDesktopSoon();
 }
 

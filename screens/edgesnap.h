@@ -259,7 +259,7 @@ double Measure(const Panel<M> &moved, const Panel<M> &n, Rel rel, double off[3])
         return std::hypot(mid[0] - (rel == Rel::Right ? W : -W), mid[2]);
     }
     // Stacked: by the lines through the corners (Place's), the moved panel's edge against the neighbour's.
-    // A curved edge's middle is off that line by its sagitta (15.8 cm for 1.6 m at 2 m: Sol, #20).
+    // A curved edge's middle is off that line by its sagitta (15.8 cm for 1.6 m at 2 m: #20).
     const double v = rel == Rel::Above ? -h : h, V = rel == Rel::Above ? H : -H;
     double L[3], R[3], a[3], b[3], ax[3], mid[3];
     At(n, -W, V, L), At(n, W, V, R), At(moved, -w, v, a), At(moved, w, v, b);
@@ -312,7 +312,7 @@ M Place(const Panel<M> &moved, const Panel<M> &n, const Join &j, const double he
 // head (Place). A neighbour moved off it by hand, or a reset that moved one: the join is gone. Neither
 // where a's centre is nor the planes' own angle matters: a tilt on the shared edge (the bar menu's Tilt,
 // tiltrow.h, up to 75 degrees from facing) takes it past n's edge plane, and a 0.9 m panel snapped over
-// an equally tall one 1 m away already stands 48.5 degrees off its plane (Sol, #24 rounds 1 and 2). One
+// an equally tall one 1 m away already stands 48.5 degrees off its plane (#24). One
 // test for every join kept: a drop's, a tilt's and the KDE glow's (vredgesnap.cpp's Loosen, AskKdeSpot).
 // Only a new snap wants the moved panel beyond the edge (Measure, Find).
 constexpr double kTouch = 0.01;
@@ -355,7 +355,7 @@ inline double FittedCurve(double curve, bool setByHand, double distance, double 
 // The moved panel as it will be once dropped: curved at `fitted` (FittedCurve at its drop pose), and,
 // snapped by `j` to `n`, placed on it again with that curve (the fit moves a curved panel's corners). The
 // drop (vredgesnap.cpp's SnapDropped) and its preview (the KDE glow's question: which joins to it hold)
-// both judge this one, so they agree (Sol, #20).
+// both judge this one, so they agree (#20).
 template <class M>
 Panel<M> Dropped(Panel<M> moved, const Panel<M> *n, const Join &j, const double head[3], double fitted) {
     moved.curve = fitted;

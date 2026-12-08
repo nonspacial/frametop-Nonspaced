@@ -247,7 +247,7 @@ def saved_panel(d, size):
 def monitors(host, answer, panels):
     """kde_layout.arrange's monitors for the host, in the PC's order (its real monitors as it
     lists them, then Frametop's virtual ones), and the centre (its primary monitor, primary_of's, as
-    centre_panel has it: Sol, #23 S4): ([monitor],
+    centre_panel has it: #23): ([monitor],
     centre, {name: the display id of its panel}). panels: {display id: its panel in the head
     frame, or None: no place yet}. A real monitor without a connected panel is off; one whose
     panel has no place yet is left out (unknown: neither placed nor off). One whose panels are all
@@ -481,7 +481,7 @@ def body_for(host, answer, panels, seq=None):
             "monitors": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n not in virtual},
             "virtual": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n in virtual},
             "off": [n for n in got["off"] if n not in virtual], "seq": seq}
-    # those off for their hidden panels, not for having none (#23, Sol S12): while one is, the PC lets a
+    # those off for their hidden panels, not for having none (#23): while one is, the PC lets a
     # virtual monitor keep its desktop on, every real monitor off
     hidden = sorted(m["name"] for m in ms if m.get("hidden") and not m.get("virtual") and m["name"] in body["off"])
     if hidden:
@@ -491,7 +491,7 @@ def body_for(host, answer, panels, seq=None):
     anchor = got["primary"] if got["primary"] in body["monitors"] else next(iter(sorted(body["monitors"])), None)
     if anchor:
         body["anchor"] = {"id": anchor, **body["monitors"][anchor]}
-    # The PC's primary (Sol, #23 S3): the centre panel's monitor, or while it's hidden the one standing in
+    # The PC's primary (#23): the centre panel's monitor, or while it's hidden the one standing in
     # for it (kde_layout), by its id or a virtual monitor's client; the PC makes it KDE's primary and
     # checks it, and puts its own back with the desk layout.
     if got["primary"] in body["monitors"] or got["primary"] in body["virtual"]:

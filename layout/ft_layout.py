@@ -747,7 +747,7 @@ def send_hidden(sock, layout):
 
 
 # One at a time: a hide or show and a profile's or the desktop's start, from loading the layout through
-# the streams and panels following it, so none goes on from what another left half done (Sol, #23 S5).
+# the streams and panels following it, so none goes on from what another left half done (#23).
 # After LOCK_PATH where both are held. Re-entrant within one ft-layout.
 SHOWN_LOCK = LOCK_PATH + ".shown"
 _shown_held = [0]
@@ -779,11 +779,11 @@ def set_hidden(which, hidden):
     real monitor's with the switch on, a virtual monitor's) keeps its place in the layout file,
     its stream stops once its row has closed, and the PC's plan and VR layout turn the monitor
     off. Shown again, the plan turns the monitor on and the layout takes it off the VR layout's
-    off list, and the PC says it's on, before its stream is asked for (Sol S2); then its panel
+    off list, and the PC says it's on, before its stream is asked for; then its panel
     comes back where it was and its row opens out once its picture is up (ft-screens), which
     sends the PC its layout again. Each panel goes on its own: one with nothing in ft-screens
     (disconnected, or put away already) is only saved, and one refused doesn't stop the rest
-    (Sol S6). Held under shown_state (Sol S5)."""
+   . Held under shown_state."""
     with shown_state():
         _set_hidden(which, hidden)
 
@@ -793,7 +793,7 @@ def _set_hidden(which, hidden):
     import ft_desktopless
     forget_pc_spots()   # (a hidden panel's monitor goes off: the glow's kept answer of the PC is old)
     layout = load_layout()
-    ft_desktopless.migrate(layout)   # (an older layout's mode-made hidden, before this one's: Sol, #23 round 2, S7)
+    ft_desktopless.migrate(layout)   # (an older layout's mode-made hidden, before this one's: #23)
     n = screen_count(layout)
     remotes = {num: d for num, _, d in remote_displays(layout)}
     if which == "all":
@@ -847,7 +847,7 @@ def _set_hidden(which, hidden):
         if hosts:
             # the layout that names it hidden first, then the plan: with every real monitor hidden while a
             # virtual one streams, the PC takes a plan of them all off only once the layout says why
-            # (Sol, #23 round 2, S12)
+            # (#23)
             send_pc_layouts(hosts)
             sync_monitors(hosts)
         return
@@ -895,10 +895,10 @@ def _set_hidden(which, hidden):
 
 
 def reconcile_streams(sock, layout, displays):
-    """ft-screens following each of `displays` [(number, host, display)] (Sol, #23 S8, S9): one whose
+    """ft-screens following each of `displays` [(number, host, display)] (#23): one whose
     stream runs (ft_hostmonitors.streams) started (left alone if it runs) and placed if it's new; one put
     away while hidden stopped, its place kept (place_remotes parks it, keeping one ft-screens has this run:
-    Sol, #23 round 2, S8); one disconnected, nothing."""
+    #23); one disconnected, nothing."""
     import ft_hostmonitors
     running = remotes_running(sock) or {}
     unplaced = set()
@@ -1403,8 +1403,8 @@ def tile_key(d):
 
 def park_remote(sock, n, d, t, eye, heading, keep=False):
     """A display hidden with its monitor put away (#23): no stream, so no panel, but ft-screens keeps
-    its place (`park`) as a ghost its row closes over, until it's shown (Sol S11). `keep`: one it has
-    already stays (Sol round 2, S8)."""
+    its place (`park`) as a ghost its row closes over, until it's shown. `keep`: one it has
+    already stays."""
     center = tuple(e + v for e, v in zip(eye, turn_yaw(t["pos"], heading)))
     w, h = remote_size(d)
     sock.ask("park %d %.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f %.3f" % (n, *center, t["face"][0] + heading, t["face"][1], t["roll"],
@@ -1611,7 +1611,7 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned):
             except RuntimeError as e:
                 log(f"{host.get('name') or host.get('address')}: centre panel not told: {e}")   # (an ft-screens before #50)
     # a PC of Frametop's Vibepollo with no display panel of its monitors left (the last set to another app):
-    # no layout, but ft-screens hears it has none (Sol, #50 round 1)
+    # no layout, but ft-screens hears it has none (#50)
     for h in {id(h): h for h in hosts}.values():
         if not ft_pclayout.applies(h):
             centre(h, None)
@@ -1620,7 +1620,7 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned):
 
 def pc_key(host):
     """The one name ft-screens' `centre` knows a PC by, from the PC alone, never its displays (their
-    ports, apps or none: Sol, #50 round 2): its name (unique in the layout file) made plain, and a hash
+    ports, apps or none: #50): its name (unique in the layout file) made plain, and a hash
     of it, so two names made plain alike stay apart."""
     raw = str(host.get("name") or host.get("address") or "")
     return f"{re.sub(r'[^A-Za-z0-9._-]', '_', raw)[:48]}.{hashlib.sha1(raw.encode()).hexdigest()[:8]}"
@@ -1798,7 +1798,7 @@ def start_remotes(sock, layout, only=None):
         return False
     import ft_hostmonitors
     import ft_desktopless
-    if ft_desktopless.migrate(layout):   # (an older layout's mode-made hidden isn't the user's: Sol, #23 S7)
+    if ft_desktopless.migrate(layout):   # (an older layout's mode-made hidden isn't the user's: #23)
         save_layout(layout)
     streams = ft_hostmonitors.streams   # (connected, and not put away while hidden: #23)
     stopped = set(running) - {n for n, h, d in displays if streams(h, d)} if only is None else set()
@@ -1953,7 +1953,7 @@ def remote_add_save(layout, host_name, address, port, d, kind=None):
 def remote_command(args):
     """ft-layout remote list|monitors|auth|add|set|host|connect|disconnect|remove (see the usage).
     Connect, disconnect and a host's settings (its monitors switch) hold the hide and show lock from
-    reading the layout through its streams and the PC's layout (Sol, #23 round 2, S5)."""
+    reading the layout through its streams and the PC's layout (#23)."""
     if args and args[0] in ("connect", "disconnect", "host"):
         with shown_state():
             return _remote_command(args)
@@ -2027,7 +2027,7 @@ def _remote_command(args):
             import ft_hostmonitors   # (its own module: a PC's monitors)
             forget_pc_spots()   # (a real monitor's panel shows a KDE snap only with the switch on)
             # a hidden real monitor's panel puts its monitor away only with the switch on: its stream
-            # stops before the plan turns the monitor off, and starts once it's the PC's own (Sol, #23 S9)
+            # stops before the plan turns the monitor off, and starts once it's the PC's own (#23)
             mine = [(n, h, d) for n, h, d in remote_displays(layout) if h is host and d.get("hidden") is True]
             try:
                 sock = screens_socket() if mine else None
@@ -2044,7 +2044,7 @@ def _remote_command(args):
                     _set_release_owed({host.get("name")}, True)  # asked again before its next display stream
                 send_pc_layouts([host])  # (back to their desk places: that layout first, and the PC says they're on,
                 ids = [ft_hostmonitors.monitor_of(d) for _, _, d in mine if ft_hostmonitors.monitor_of(d)]
-                # before a hidden one's stream is asked for: Sol, #23 round 2, S9)
+                # before a hidden one's stream is asked for: #23)
                 if sock and ft_hostmonitors.wait_on(host, ids, log, force=True):
                     reconcile_streams(sock, layout, mine)
         if not restart:
@@ -2085,7 +2085,7 @@ def _remote_command(args):
             sync_monitors([h for _, h, _ in found])  # a monitor turned off for this panel comes back first
             # Back where it was if ft-screens still knows (this run); else placed like the
             # others, from where you look now. One hidden with its monitor put away gets no stream
-            # (no virtual monitor made while it's hidden: Sol, #23 S8), only its place.
+            # (no virtual monitor made while it's hidden: #23), only its place.
             try:
                 sock = screens_socket()
                 unplaced = reconcile_streams(sock, layout, found)
@@ -2754,7 +2754,7 @@ def kwin_on_host():
 def scale_host_command():
     """`ft-layout scale` as it runs on the host, from the container. host-spawn itself where the
     container has it: distrobox-host-exec downloads it first when it wants a newer one, with no deadline
-    (Sol, #60 S1), and its session bus is the host's under /run/host, as distrobox-host-exec gives it.
+    (#60), and its session bus is the host's under /run/host, as distrobox-host-exec gives it.
     Else distrobox-host-exec (fthost); with neither, an error that says so."""
     me = os.path.join(REPO, "layout", "ft-layout")
     spawn = shutil.which("host-spawn")
@@ -2773,7 +2773,7 @@ def scale_from_container():
     """`ft-layout scale` on the host (scale_host_command), one at a time: asked for while one is on its
     way (HOST_SCALE_PENDING held), it's asked for again (HOST_SCALE_AGAIN) and that one runs it once more
     after its own. The host run ends itself at HOST_SCALE_WITHIN (scale_within): flatpak's session helper
-    keeps it going when its launcher here ends (Sol, #60 round 2). This side waits HOST_SCALE_TIMEOUT,
+    keeps it going when its launcher here ends (#60). This side waits HOST_SCALE_TIMEOUT,
     then ends the launcher and whatever it started here (a download of host-spawn) and gives up waiting.
     The host run's own deadline (HOST_SCALE_DEADLINE_EXIT) counts as a timeout too. Asked for again behind
     a run that timed out, it still goes, once (S3); one asked for behind that one too, if it times out as
@@ -2815,7 +2815,7 @@ def scale_from_container():
                     log(f"kwin: gave up waiting {HOST_SCALE_TIMEOUT:g} s for ft-layout scale on the host "
                         f"(it ends itself at {HOST_SCALE_WITHIN:g} s)")
                     status, timeouts = 1, timeouts + 1
-                if status == HOST_SCALE_DEADLINE_EXIT:   # (the host's own deadline: a timeout too, Sol #60 round 3)
+                if status == HOST_SCALE_DEADLINE_EXIT:   # (the host's own deadline: a timeout too, #60)
                     status, timeouts = 1, timeouts + 1
         if not os.path.exists(HOST_SCALE_AGAIN):   # (asked for after the last look, while this held it)
             return status
@@ -2829,7 +2829,7 @@ class ScaleDeadline(BaseException):
 def scale_within(argv, seconds):
     """`ft-layout scale --within SECONDS`, as the container starts it on the host: main(argv), ended at
     `seconds` with what it started, its hold on the layout lock let go. Flatpak's session helper keeps a
-    host command going after its launcher in the container is gone (Sol, #60 round 2), so the deadline is
+    host command going after its launcher in the container is gone (#60), so the deadline is
     the host run's own."""
     def ring(signum, frame):
         raise ScaleDeadline()
@@ -3194,7 +3194,7 @@ def main(argv):
             with open(LOCK_PATH, "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 # the profile's hidden states saved and followed in one go, with no hide or show between
-                # (Sol, #23 S5)
+                # (#23)
                 with shown_state():
                     layout = load_layout()
                     use_named(layout, name)
@@ -3272,7 +3272,7 @@ def main(argv):
                 if not take_lock(lock, SCALE_LOCK_WAIT if cmd == "scale" else 0):
                     log("another ft-layout is already running")
                     return 1
-                if cmd in ("apply", "use"):   # (they follow the hidden states: one at a time with a hide or show, Sol #23 S5)
+                if cmd in ("apply", "use"):   # (they follow the hidden states: one at a time with a hide or show, #23)
                     held.enter_context(shown_state())
                 if cmd == "apply":
                     wait = float(argv[argv.index("--wait") + 1]) if "--wait" in argv else 0

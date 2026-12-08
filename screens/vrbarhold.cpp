@@ -6,7 +6,7 @@
 // starts from wherever the hand is then, so its release and its wheel come on whatever the laser is on:
 // another of our panels, a control, the menu, or the catcher (vr.cpp's UpdateCatcher). Every one of our
 // overlays reads its events through PollOverlay, which hands those to the bar first.
-//   The bar menu's Tilt held is let go the same way (Sol, #24 round 1): its laser goes wherever the hold
+//   The bar menu's Tilt held is let go the same way (#24): its laser goes wherever the hold
 // takes it, so its release is the catcher's too when it's off every overlay, and wherever it lands a
 // click faces the row to you (TiltClick, TiltFace) and a hold just ends.
 #include "vrpanel.h"

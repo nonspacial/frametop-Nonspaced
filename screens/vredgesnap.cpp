@@ -49,7 +49,7 @@ std::vector<SnapPanel> Others(int index) {
 }
 // Panel `index` as it will be once dropped at p, snapped by `snapped` or not: curved at `fitted` (FitCurve's
 // radius there; the drop's own, once fitted) and put back on its snap (edgesnap::Dropped). The drop keeps
-// this, and its preview judges the joins to it on this, so they agree (Sol, #20 round 3).
+// this, and its preview judges the joins to it on this, so they agree (#20).
 SnapPanel DropPanel(const Screen &s, int index, const Mat &p, const edgesnap::Join &snapped, double fitted, const double head[3]) {
     const auto to = g_screens.find(snapped.to);
     Mat q;
@@ -93,7 +93,7 @@ void Keep(const std::vector<int> &changed) {
     std::vector<int> once;
     for (int i : changed)
         if (std::find(once.begin(), once.end(), i) == once.end()) once.push_back(i);
-    // (a panel put away while hidden is a remote display's, parked: in the layout file too, Sol #23 S10)
+    // (a panel put away while hidden is a remote display's, parked: in the layout file too, #23)
     const auto inLayout = [](int id) {
         const auto it = g_screens.find(id);
         return it != g_screens.end() ? InLayout(it->second) : ParkedJoin(id, nullptr);
@@ -117,7 +117,7 @@ void Keep(const std::vector<int> &changed) {
 }  // namespace
 
 // The KDE layout's snap point under a dragged desktop screen, for its glow: the rule itself says it
-// (ft-layout kde-spot runs kde_layout with the screen where it would drop, its row included: Sol, #20),
+// (ft-layout kde-spot runs kde_layout with the screen where it would drop, its row included: #20),
 // answering `kdespot` (SetKdeSpot). A PC's display panel asks its PC's KDE layout the same way
 // (ft-layout remote pc-spot, ft_pclayout: the PC's primary monitor's panel its centre, #19). One question at a time, asked again once the screen has moved a
 // centimetre or its edge snap changed.
@@ -151,7 +151,7 @@ void AskKdeSpot(const Screen &s, int index, const Mat &snappedAt, const edgesnap
     if (j.on()) args.insert(args.end(), {std::to_string(j.to + 1), edgesnap::Name(j.rel), edgesnap::Name(j.point)});
     // the joins to it that won't hold where it would drop, judged on it as the drop leaves it (its curve
     // fitted there, back on its snap: DropPanel), as the drop does (SnapDropped): broken there, so the
-    // rule's answer is KDE's after the drop (Sol, #20 rounds 2 and 3)
+    // rule's answer is KDE's after the drop (#20)
     std::vector<std::string> broken;
     for (auto &[i, o] : g_screens) {
         Mat q;

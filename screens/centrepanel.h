@@ -8,7 +8,7 @@
 // couldn't ask the PC (asleep) keeps the centre it had while its panels are the same, else leaves it
 // unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
 // pc-centre). Nothing else changes them: a panel stopped and made again at its number (a route change,
-// new settings) is still its PC's, with the same centre (Sol, #50 round 1).
+// new settings) is still its PC's, with the same centre (#50).
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
 #pragma once
 
@@ -63,7 +63,7 @@ public:
         }
         bool changed = mine;
         // its panels changed with the PC not asked (asleep): the centre it had may not hold (its primary's
-        // panel back after a `none`, say), so unknown: asked again when one goes live (Sol, #50 round 3)
+        // panel back after a `none`, say), so unknown: asked again when one goes live (#50)
         if (centre == kKeep && mine) centre_.erase(host);
         if (centre != kKeep) {
             const auto c = centre_.find(host);
@@ -71,8 +71,8 @@ public:
             centre_[host] = centre;
         }
         // a centre panel no longer its PC's (left out with keep: set to another app while the PC slept; or
-        // another PC's now): that PC's centre unknown, asked again when one of its panels goes live (Sol,
-        // #50 round 2)
+        // another PC's now): that PC's centre unknown, asked again when one of its panels goes live
+        // (#50)
         for (auto it = centre_.begin(); it != centre_.end();) {
             const auto p = it->second >= 0 ? pc_.find(it->second) : pc_.end();
             const bool gone = it->second >= 0 && (p == pc_.end() || p->second != it->first);

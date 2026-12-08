@@ -123,13 +123,13 @@ int main() {
     check("conceal 2 slide", Parse("conceal 2 slide", c) == ConcealReveal && !std::strcmp(c.word, "2") && c.slide);
     check("reveal all slide", Parse("reveal all slide", c) == ConcealReveal && !std::strcmp(c.word, "all") && c.slide);
     check("...not the last command's", Parse("reveal 3", c) == ConcealReveal && !c.slide);
-    // a hidden PC monitor's panel with no stream: its place kept, a ghost for its row (Sol, #23 S11)
+    // a hidden PC monitor's panel with no stream: its place kept, a ghost for its row (#23)
     c = {};
     check("park 101 x y z yaw pitch roll metres height curve",
           Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2", c) == Park && c.n == 101 && near(c.x, 0.5) && near(c.yaw, 10) &&
               near(c.pitch, -5) && near(c.w, 1.536) && near(c.da, 0.864) && near(c.db, 2) && GroupOf(Park) == PanelGroup);
     c = {};
-    check("park ... keep: a place it has already stays (Sol, #23 round 2)", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 keep", c) == Park &&
+    check("park ... keep: a place it has already stays (#23)", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 keep", c) == Park &&
                                                                                !std::strcmp(c.word, "keep"));
     check("...without it, none", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2", c) == Park && !c.word[0]);
     check("park with another word: unknown", V("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 maybe") == Unknown);

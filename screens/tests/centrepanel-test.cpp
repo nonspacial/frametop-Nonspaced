@@ -36,7 +36,7 @@ static void standIn() {
     check("...L hidden too: A", centrepanel::StandIn(0, links, room, at) == 2);
     room.erase(2);
     check("...A hidden as well: D, joined through it", centrepanel::StandIn(0, links, room, at) == 3);
-    // U (7) joined above C, its middle nearer C's than L's is: still L, of C's own row (Sol, #23 round 1: the
+    // U (7) joined above C, its middle nearer C's than L's is: still L, of C's own row (#23: the
     // KDE layout's stand-in is of the centre row, so it doesn't turn the row above into the centre row)
     const std::map<int, P> withUp = {{1, {-1.3, 1.6, -2}}, {2, {1.4, 1.6, -2}}, {7, {0, 2.4, -2}}};
     check("of its own row first: L, not U above it", centrepanel::StandIn(0, {{1, 0}, {2, 0}, {7, 0, false}}, withUp, at) == 1);
@@ -72,14 +72,14 @@ int main() {
     const centrepanel::Centres deskOrder = t.For(1, in);
     check("a desktop screen: Screen 1 first, then each PC's once", deskOrder.own == 0 && deskOrder.others == std::vector<int>({101, 111}));
 
-    // S1 (Sol, #50 round 1): a route change stops the primary's panel and makes it again at its number;
+    // A route change stops the primary's panel and makes it again at its number;
     // nothing but ft-layout's next word changes a PC's centre, so its panels still go by it after
     const centrepanel::Centres stopped = t.For(102, [&](int id) { return id != 101 && in(id); });
     check("its centre panel stopped: none of its own meanwhile, the rest still", stopped.own == -1 &&
                                                                                     stopped.others == std::vector<int>({0, 111}));
     check("...made again at its number: its PC's panels go by it again, untold", t.For(102, in).own == 101 && t.Of(100) == 101);
 
-    // S3: a word replaces the PC's panels: one left out (a display panel set to another app) goes by
+    // A word replaces the PC's panels: one left out (a display panel set to another app) goes by
     // Screen 1, and isn't the PC's any more
     check("a panel left out of its PC's word: changed", t.Tell("a", 101, {100, 101}));
     check("...it goes by Screen 1, unknown", t.Of(102) == 0 && !t.Known(102));
@@ -87,7 +87,7 @@ int main() {
     t.Tell("a", 101, {});
     check("no panels left: none of the PC's", t.Of(100) == 0 && t.Of(101) == 0 && t.For(1, in).others == std::vector<int>({111}));
 
-    // S2: a word that couldn't ask the PC (asleep) keeps the centre it had, or leaves it unknown
+    // A word that couldn't ask the PC (asleep) keeps the centre it had, or leaves it unknown
     Table u;
     u.Tell("a", kKeep, {100, 101, 102});
     check("the PC not answering, never told its centre: its panels by Screen 1, unknown (asked when one goes live)",
@@ -101,7 +101,7 @@ int main() {
     u.Tell("a", -1, {100, 101});
     check("its primary with no panel here: Screen 1, known", u.Of(100) == 0 && u.Known(100));
 
-    // S4 (Sol, #50 round 2): the PC asleep, its primary's panel set to another app: `keep` leaves it out, and
+    // The PC asleep, its primary's panel set to another app: `keep` leaves it out, and
     // the centre with it: unknown, so the PC's next stream going live asks again
     Table v;
     v.Tell("a", 101, {100, 101, 102});
@@ -112,7 +112,7 @@ int main() {
     v.Tell("b", 111, {111, 101});
     check("the centre panel taken by another PC's word: the old PC's centre unknown", !v.Known(100) && v.Of(100) == 0 && v.Of(101) == 111);
 
-    // S5 (Sol, #50 round 3): the primary's panel gone (none), the rest disconnected, then all connected again
+    // The primary's panel gone (none), the rest disconnected, then all connected again
     // with the PC asleep: the `none` it had isn't kept, so the streams going live ask the PC again
     Table w;
     w.Tell("a", 101, {100, 101});
