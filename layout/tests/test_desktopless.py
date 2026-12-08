@@ -468,8 +468,9 @@ class Desktopless(unittest.TestCase):
         self.assertFalse(layout["hosts"][0]["displays"][0].get("hidden"))
         self.d.command(["on"])
         layout = self.m.load_layout()
-        layout["hosts"][0]["displays"][0]["hidden"] = True
+        layout["hosts"][0]["displays"][0]["hidden"] = True   # (an older version's: no marker, nor "marked")
         layout["desktopless"]["before"].pop("hosts")
+        layout["desktopless"].pop("marked")
         self.m.save_layout(layout)
         self.d.command(["off"])
         self.assertFalse(self.m.load_layout()["hosts"][0]["displays"][0].get("hidden"))
@@ -519,6 +520,27 @@ class Desktopless(unittest.TestCase):
         host = self.m.load_layout()["hosts"][0]
         self.assertFalse(host["displays"][0].get("hidden"))
         self.assertIs(host["displays"][1].get("hidden"), True)
+
+    def test_a_panel_you_hide_during_the_mode_stays_hidden_after_it(self):
+        """Astra K4: hidden by hand while the mode is on (its "hidden" the user's, true, over the mode's
+        marker), a panel stays hidden when the mode goes off, and when its PC is taken out of the mode;
+        only the mode's own hiding goes."""
+        for leave in (["off"], ["host", "linuxpc", "off"]):
+            layout = self.m.load_layout()
+            layout["hosts"][0]["displays"][0].pop("hidden", None)
+            layout["hosts"][0]["desktopless"] = True
+            self.m.save_layout(layout)
+            self.d.command(["on"])
+            layout = self.m.load_layout()
+            self.assertEqual(layout["hosts"][0]["displays"][0]["hidden"], "desktopless", leave)
+            layout["hosts"][0]["displays"][0]["hidden"] = True   # you hide it, still in the mode
+            self.m.save_layout(layout)
+            self.screens.asked.clear()
+            self.d.command(leave)
+            self.assertIs(self.m.load_layout()["hosts"][0]["displays"][0].get("hidden"), True, leave)
+            self.assertNotIn("reveal 101", self.screens.asked, leave)
+            if leave != ["off"]:
+                self.d.command(["off"])
 
     def test_opting_a_pc_in_hides_its_displays_as_the_modes(self):
         """A PC switched into the mode while it's on (#23): its displays hidden as the mode's

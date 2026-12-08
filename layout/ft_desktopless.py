@@ -391,12 +391,19 @@ def show_screens(layout, before):
 
 
 def show_displays(layout, hosts, before):
-    """These PCs' display panels not hidden before the mode shown (not saved); returns their numbers."""
+    """These PCs' display panels the mode hid shown (not saved); returns their numbers. Only the mode's
+    own hiding goes (MODE_HIDDEN): one you hid yourself before the mode (before.remotes) or during it
+    (its "hidden" yours, true, over the mode's marker) stays hidden (K4). A state from before the marker
+    (not `marked`) hid them as true: there, any not hidden before goes."""
+    marked = state(layout).get("marked")
     shown = []
     for k, d in displays_of(layout, hosts):
-        if d["id"] not in before.get("remotes", []):
-            d.pop("hidden", None)
-            shown.append(k)
+        if d["id"] in before.get("remotes", []):
+            continue
+        if marked and d.get("hidden") and d.get("hidden") != MODE_HIDDEN:
+            continue   # (yours, made while in the mode)
+        d.pop("hidden", None)
+        shown.append(k)
     return shown
 
 

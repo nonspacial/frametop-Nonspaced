@@ -101,6 +101,7 @@ class FakePC:
         self.events, self.reply, self.posted, self.asked, self.during_post = events, reply or answer(), [], [], None
         self.status = 200   # the GET's (0: the PC didn't answer)
         self.post_timeouts = []   # each layout POST's
+        self.busy = 0   # this many layout POSTs answered 503 (busy making a virtual monitor) first
 
     def __call__(self, address, method, path, body=None, timeout=2.0, port=0, **kw):
         if method == "GET":
@@ -110,6 +111,10 @@ class FakePC:
             self.during_post()
         if path == ft_pclayout.PATH:
             self.post_timeouts.append(timeout)
+            if self.busy > 0:
+                self.busy -= 1
+                self.events.append("busy")
+                return 503, {"status": False, "error": "busy: the desktop's layout is being changed"}
         self.posted.append((path, body, address))
         self.events.append("layout" if path == ft_pclayout.PATH else f"POST {path}")
         return 200, {"status": True}
@@ -776,6 +781,48 @@ class CentrePanel(unittest.TestCase):
         self.assertEqual(ft_pclayout.centre_panel(host, answer())[0], "pc-s90d-b")
 
 
+class NoRealMonitorAndTheReference(unittest.TestCase):
+    """A KDE PC with no real monitor (council round 4, K2), and a PC's wall read from Screen 1 when its
+    primary has no panel here (K3)."""
+
+    def test_a_pc_with_no_real_monitor_places_its_virtual_ones(self):
+        """Read fine, with only virtual outputs: the virtual monitors go as the rule lays them out, a
+        virtual one anchoring them, whatever the switch; never an empty `virtual`."""
+        reply = answer()
+        reply["monitors"], reply["desk"] = [], []
+        bodies = {}
+        for switch in (True, False):
+            host = pc(monitors=switch)
+            host["displays"] = host["displays"][2:]   # its two virtual monitors only
+            bodies[switch] = ft_pclayout.body_for(host, reply, panels_for(host), seq=SEQ)
+            self.assertEqual(set(bodies[switch]["virtual"]), {"frametop-pc-3", "frametop-pc-4"}, f"switch {switch}")
+            self.assertNotIn("anchor", bodies[switch], "no real monitor to anchor on: the PC ties it to a virtual one")
+        self.assertEqual(bodies[False]["virtual"], bodies[True]["virtual"], "the rule's places either way")
+        v1, v2 = (bodies[False]["virtual"][c] for c in ("frametop-pc-3", "frametop-pc-4"))
+        self.assertEqual(v2["y"] + 1271, v1["y"], "Virtual-2 standing on Virtual-1's row")
+
+    def test_virtual_panels_only_go_left_to_right_from_screen_1_whatever_their_order(self):
+        """Only virtual panels on a PC (its primary has none here): the wall is read from Screen 1's pose,
+        so the order KDE gets doesn't hang on which panel comes first in the layout file."""
+        import itertools
+        reply = answer()
+        host = pc()
+        host["displays"] = [dict(d) for d in host["displays"][2:]] + [
+            {"id": "pc-v3", "client": "frametop-pc-5", "app": "monitor", "size": [3840, 2160], "screen": 105}]
+        reply["virtual_outputs"].append({"id": "Virtual-3", "on": True, "scale": 1.7, "mode": UHD})
+        reply["frametop_clients"]["clients"]["frametop-pc-5"] = {"output": "Virtual-3", "retained_scale": 1.7}
+        # spread round you: which one leads moves the seam behind it, and with it the order
+        panels = {"pc-v1": flat(-150.0, 0.0, 1.13, 0.64), "pc-v2": flat(-30.0, 0.0, 1.13, 0.64), "pc-v3": flat(90.0, 0.0, 1.13, 0.64)}
+        screen_1 = flat(0.0, 0.0, 1.0, 0.56)
+        seen = set()
+        for order in itertools.permutations(host["displays"]):
+            h = dict(host, displays=list(order))
+            b = ft_pclayout.body_for(h, reply, panels, seq=SEQ, reference=screen_1)
+            left_to_right = sorted(b["virtual"], key=lambda c: b["virtual"][c]["x"])
+            seen.add(tuple(left_to_right))
+        self.assertEqual(seen, {("frametop-pc-3", "frametop-pc-4", "frametop-pc-5")}, "from Screen 1: left, ahead-left, right")
+
+
 class WhenItIsSent(unittest.TestCase):
     """ft-layout's senders, with ft-screens and the PCs as stand-ins."""
 
@@ -1037,6 +1084,68 @@ class WhenItIsSent(unittest.TestCase):
                 self.assertEqual(done, [], args)
             t.join(5)
             self.assertEqual(done, [1], args)
+
+    def test_a_drops_layout_never_lands_over_a_switch_turned_off_meanwhile(self):
+        """Astra K1: a drop's pc-layout read the PC's settings (the switch on); the switch went off and sent
+        its layout before the drop's took the PC layout lock; the drop's then went with real_monitors true
+        and a newer seq, and the PC took the real monitors back into VR. The drop reads its host under the
+        hide and show lock, which the switch holds too, so one goes wholly before the other."""
+        import threading
+        self.addCleanup(setattr, hm, "sync", hm.sync)
+        self.addCleanup(setattr, hm, "release", hm.release)
+        hm.sync = lambda host, log, request=None: None
+        hm.release = lambda host, log, request=None: True
+        real_load = self.m.load_layout
+        switch = []
+
+        def load():
+            layout = real_load()
+            if not switch:   # the drop's read: the switch turned off now, on another ft-layout
+                t = threading.Thread(target=self.m.remote_command, args=(["host", "PC", "monitors=off"],))
+                switch.append(t)
+                t.start()
+                t.join(0.5)   # done by now, unless it waits for the drop
+            return layout
+        self.m.load_layout = load
+        self.m.remote_command(["pc-layout", "104"])
+        switch[0].join(5)
+        self.assertFalse(switch[0].is_alive())
+        sent = [body for path, body, _ in self.pc.posted if path == ft_pclayout.PATH]
+        self.assertEqual([b["real_monitors"] for b in sent], [True, False], "the drop's, then the switch's")
+        self.assertLess(sent[0]["seq"], sent[1]["seq"], "the switch's is the newer: the PC ends with it")
+
+    def test_a_refresh_reads_its_host_under_the_hide_and_show_lock(self):
+        """K1 too: pc-refresh loads the host and sends it as one, so a hide or the switch can't come between."""
+        import fcntl
+        import threading
+        done = []
+        with open(self.m.SHOWN_LOCK, "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            t = threading.Thread(target=lambda: (self.m.pc_refresh({"PC"}), done.append(1)))
+            t.start()
+            t.join(0.5)
+            self.assertEqual((done, self.sent()), ([], []), "waits for the hide or show under way")
+        t.join(5)
+        self.assertEqual(done, [1])
+        self.assertEqual(self.sent(), [unnumbered(USERS)])
+
+    def test_the_wall_is_read_from_screen_1(self):
+        """K3: each send gives the rule Screen 1's pose (ft-screens' `get 1`, in the head frame), else
+        straight ahead, as the reference for a PC whose primary has no panel here."""
+        given = []
+        real = ft_pclayout.body_for
+
+        def body_for(host, answer, panels, seq=None, reference=None):
+            given.append(reference)
+            return real(host, answer, panels, seq, reference=reference)
+        with mock.patch.object(ft_pclayout, "body_for", body_for):
+            self.m.remote_command(["pc-layout"])
+            ask = self.screens.ask
+            one = "ok " + " ".join(map(str, [0.5, 1.2, -2.0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1.0, 0.56, 0])) + " none"
+            self.screens.ask = lambda text, timeout=10.0: one if text == "get 1" else ask(text, timeout)
+            self.m.remote_command(["pc-layout"])
+        self.assertIsNone(given[0], "no Screen 1 here: none, so body_for reads from straight ahead (AHEAD)")
+        self.assertEqual(tuple(round(v, 6) for v in given[1]["center"]), (0.5, 0.0, -2.0), "Screen 1, in the head frame")
 
     def test_hiding_on_a_pc_that_isnt_kde_only_hides(self):
         """On Hyprland or Windows, or a PC whose desktop isn't known yet, hiding a panel keeps the hide it
@@ -1340,6 +1449,21 @@ class WhenItIsSent(unittest.TestCase):
         self.assertEqual([t for _, t in self.pc.asked], [ra.WAKE_ASK_S, ft_pclayout.ASK_S],
                          "Opus N1: before the streams, a PC asleep holds every PC's streams up 1 s at most")
         self.assertLessEqual(ra.WAKE_ASK_S, 1.0)
+
+    def test_the_headset_back_on_doesnt_wait_on_a_busy_pc_before_the_streams(self):
+        """Astra K5: the send before the streams waits WAKE_POST_S at most for each PC's POST and doesn't ask
+        a busy one again (so one stalling PC holds no PC's streams up); the send after they're placed is a
+        whole one, which asks a busy PC once more."""
+        ra = sys.modules.get("ft_remoteaway") or importlib.import_module("ft_remoteaway")
+        self.addCleanup(setattr, ra, "LOCK", ra.LOCK)
+        ra.LOCK = str(pathlib.Path(self.tmp.name) / "away.lock")
+        self.addCleanup(setattr, ft_pclayout, "BUSY_RETRY_S", ft_pclayout.BUSY_RETRY_S)
+        ft_pclayout.BUSY_RETRY_S = 0.0
+        self.pc.busy = 2   # the one before the streams, and the first try after
+        self.m.remote_command(["away", "off"])
+        self.assertEqual(self.events, ["plans", "busy"] + [f"start {n}" for n in (101, 102, 103, 104)] + ["placed", "busy", "layout"])
+        self.assertEqual(self.pc.post_timeouts, [ra.WAKE_POST_S, ft_pclayout.POST_TIMEOUT_S, ft_pclayout.POST_TIMEOUT_S])
+        self.assertLessEqual(ra.WAKE_POST_S, 5.0)
 
     def test_connect_sends_it_once_the_panel_is_placed(self):
         """The Samsung's panel connected: it has no place until it's placed, so the layout goes
