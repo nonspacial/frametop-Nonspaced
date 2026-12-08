@@ -105,7 +105,8 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout launchers                write each profile's launcher entry again (and drop stale ones)
   ft-layout plan                     print the arrangement as JSON (no VR needed)
   ft-layout scale                    per-screen scale, positions (as the screens are around
-                                     you), and primary to KWin
+                                     you), and primary to KWin; run in Frametop's container (as
+                                     ft-screens runs it), it does that on the host
   ft-layout screen-args              ft-screens' --screen arguments for the session script
   ft-layout remote-view              the primary screen's place in the workspace, for the VNC bridge
   ft-layout toggle                   hide or show all screens (ft-screens)
@@ -265,6 +266,7 @@ sys.path.insert(0, os.path.join(REPO, "conf"))
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (JSON files read and written safely)
 import ftipc  # noqa: E402  (questions to the datagram sockets)
+import fthost  # noqa: E402  (commands on the SteamOS host, from the container)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import layout_geometry  # noqa: E402  (where the screens go, as pure math)
 import kde_layout  # noqa: E402  (the KDE layout from where the panels are, as pure math)
@@ -2453,6 +2455,21 @@ def nested_env():
     return None
 
 
+def scale_on_host():
+    """`ft-layout scale` as it runs on the SteamOS host (its argv), for a run in Frametop's container
+    that can't reach the desktop's KWin; None otherwise (#60). ft-screens runs in the container and
+    starts its ft-layout runs there, in the container's own user namespace: the desktop's
+    /proc/<pid>/environ can't be read from it (nested_env finds no desktop), and the container has
+    no kscreen-doctor. The host has both, as an ssh shell or Frametop Settings does (fthost:
+    distrobox-host-exec, on the user's bus). Without distrobox-host-exec it would be this run again
+    here: None."""
+    if not in_container() or nested_env() is not None:
+        return None
+    me = os.path.join(REPO, "layout", "ft-layout")
+    cmd = fthost.host_command(me, "scale")
+    return None if cmd == [me, "scale"] else cmd
+
+
 def outputs(env):
     """KWin's outputs for the screens, in screen order (WL-0, WL-1, ...)."""
     try:
@@ -2646,7 +2663,16 @@ def kwin_follow():
         changes = apply_scales()
         log("kwin: " + (" ".join(changes) if changes else "unchanged"))
     except RuntimeError as e:
-        log(f"kwin: {e}")
+        host = scale_on_host()
+        if not host:
+            log(f"kwin: {e}")
+            return
+        # Started, not waited on: this run holds the layout lock, which the host's `scale` waits for.
+        try:
+            subprocess.Popen(host, stdin=subprocess.DEVNULL, start_new_session=True)
+            log("kwin: on the host")
+        except OSError as err:
+            log(f"kwin: {err}")
 
 
 def remote_view():
@@ -2694,6 +2720,14 @@ def main(argv):
         print(__doc__.split("Usage")[1].split("\n", 1)[1])
         return 0 if len(argv) >= 2 else 2
     cmd = argv[1]
+    if cmd == "scale":
+        host = scale_on_host()
+        if host:   # (in ft-screens' container: the KWin step on the host, which waits for the lock)
+            try:
+                return subprocess.run(host, stdin=subprocess.DEVNULL).returncode
+            except OSError as e:
+                log(f"error: {e}")
+                return 1
     try:
         if cmd == "plan":
             layout = load_layout()

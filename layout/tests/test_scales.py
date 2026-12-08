@@ -1,8 +1,12 @@
 """Nested output scaling: host notification, delayed KWin updates and target positions."""
+import contextlib
 import copy
 import importlib.util
 import io
+import os
 import pathlib
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -112,6 +116,99 @@ class Scales(unittest.TestCase):
         self.assertFalse(any(isinstance(e, str) and e.startswith("scale ") for e in events))
         self.assertEqual(len(calls), 2)
         sleep.assert_not_called()
+
+
+class FromTheContainer(unittest.TestCase):
+    """`ft-layout scale` as ft-screens starts it: in Frametop's container, in its own user namespace,
+    where the desktop's /proc/<pid>/environ can't be read and there's no kscreen-doctor (#60). The
+    KWin step goes to the host then; from the host, as before."""
+    SESSION = (b"WAYLAND_DISPLAY=wayland-0\0XDG_RUNTIME_DIR=/run/user/1000/frametop\0"
+               b"DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-test\0XDG_CONFIG_HOME=/home/u/.config/frametop\0")
+
+    def setUp(self):
+        self.m = load_module("scale_container_layout", ROOT / "layout/ft_layout.py")
+        import fthost   # (ft_layout put conf/ on the path)
+        self.fthost = fthost
+        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.addCleanup(self.tmp.cleanup)
+        self.ft_layout = str(ROOT / "layout" / "ft-layout")
+
+    def desktop(self, container, environ_readable, host_exec="/usr/bin/distrobox-host-exec"):
+        """The Frame as ft-layout sees it: plasmashell (pid 4242) running the desktop, read from inside
+        the container or from the host."""
+        real_open, real_listdir = open, os.listdir
+
+        def fake_open(path, *args, **kwargs):
+            if path == "/proc/4242/comm":
+                return io.StringIO("plasmashell\n")
+            if path == "/proc/4242/environ":
+                if not environ_readable:
+                    raise PermissionError(13, "Permission denied", path)
+                return io.BytesIO(self.SESSION)
+            return real_open(path, *args, **kwargs)
+
+        runs = []
+
+        def run(cmd, **kwargs):
+            runs.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(self.m, "open", side_effect=fake_open, create=True))
+        stack.enter_context(patch.object(self.m.os, "listdir",
+                                         side_effect=lambda p: ["self", "4242"] if p == "/proc" else real_listdir(p)))
+        stack.enter_context(patch.object(self.m, "in_container", return_value=container))
+        stack.enter_context(patch.object(self.fthost, "in_container", return_value=container))
+        stack.enter_context(patch.object(self.fthost.shutil, "which", return_value=host_exec))
+        stack.enter_context(patch.object(self.m, "LOCK_PATH", os.path.join(self.tmp.name, "ft-layout.lock")))
+        stack.enter_context(patch.object(self.m.subprocess, "run", side_effect=run))
+        return runs
+
+    def scale(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = self.m.main(["ft-layout", "scale"])
+        return status, out.getvalue()
+
+    def test_scale_in_the_container_reaches_the_desktop_through_the_host(self):
+        runs = self.desktop(container=True, environ_readable=False)
+        status, out = self.scale()
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("isn't running", out)
+        self.assertEqual(len(runs), 1, runs)
+        cmd = runs[0]
+        self.assertIn("/usr/bin/distrobox-host-exec", cmd)                     # on the host
+        self.assertIn(f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus", cmd)   # its own bus
+        self.assertEqual(cmd[-2:], [self.ft_layout, "scale"])
+
+    def test_scale_on_the_host_reads_the_desktop_itself(self):
+        runs = self.desktop(container=False, environ_readable=True)
+        self.assertEqual(self.m.nested_env()["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/tmp/dbus-test")
+        self.assertEqual(self.m.nested_env()["WAYLAND_DISPLAY"], "wayland-0")
+        with patch.object(self.m, "apply_scales", return_value=["output.1.scale.2"]) as applied:
+            status, out = self.scale()
+        self.assertEqual((status, runs), (0, []))
+        applied.assert_called_once_with()
+        self.assertIn("kwin: output.1.scale.2", out)
+
+    def test_no_host_route_keeps_the_error(self):
+        # No distrobox-host-exec (the host's command would be ft-layout itself, here): no loop.
+        runs = self.desktop(container=True, environ_readable=False, host_exec=None)
+        status, out = self.scale()
+        self.assertEqual((status, runs), (1, []))
+        self.assertIn("the Frametop desktop isn't running", out)
+
+    def test_follow_after_a_command_starts_the_host_run_and_moves_on(self):
+        # kwin_follow runs under the layout lock (reset, capture, save, use), which the host's
+        # `scale` waits for: started, not waited on.
+        self.desktop(container=True, environ_readable=False)
+        out = io.StringIO()
+        with patch.object(self.m.subprocess, "Popen") as popen, contextlib.redirect_stdout(out):
+            self.m.kwin_follow()
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.args[0][-2:], [self.ft_layout, "scale"])
+        self.assertNotIn("isn't running", out.getvalue())
 
 
 class HostProtocols(unittest.TestCase):
