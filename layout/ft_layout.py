@@ -1566,9 +1566,10 @@ def pc_refresh(names, resized=None):
                 status, answer = 0, None
             if status == 200 and isinstance(answer, dict) and not ft_pclayout.pending_clients(host, answer, resized.get(name)):
                 del waiting[name]
-                fresh = next((h for h in load_layout().get("hosts", []) if h.get("name") == name), None)
-                if fresh is not None:
-                    send_pc_layouts([fresh], refresh=False)   # (one refresh: never a chain of them)
+                with shown_state():   # (its settings read and sent as one: K1, as pc-layout)
+                    fresh = next((h for h in load_layout().get("hosts", []) if h.get("name") == name), None)
+                    if fresh is not None:
+                        send_pc_layouts([fresh], refresh=False)   # (one refresh: never a chain of them)
         if not waiting:
             return
         if time.monotonic() >= deadline:
@@ -1631,6 +1632,13 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned, ask_timeout, post_
             connect()
             return {d["id"]: pc_panel(room["sock"], room["anchor"], d) for d in host.get("displays", []) if not d.get("off")}
 
+    def reference():
+        with lock:   # (Screen 1's pose once, for every PC)
+            connect()
+            if "reference" not in room:
+                room["reference"] = screen_1(room["sock"], room["anchor"])
+            return room["reference"]
+
     def centre(host, answer):
         backend = answer.get("backend") if isinstance(answer, dict) else None
         if isinstance(backend, str) and backend != host.get("backend") and host.get("name"):
@@ -1652,7 +1660,8 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned, ask_timeout, post_
     for h in {id(h): h for h in hosts}.values():
         if not ft_pclayout.applies(h):
             centre(h, None)
-    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre, ask_timeout=ask_timeout, post_timeout=post_timeout))
+    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre, ask_timeout=ask_timeout, post_timeout=post_timeout,
+                                    reference=reference))
 
 
 def pc_key(host):
@@ -1679,6 +1688,20 @@ def pc_centre_word(host, answer):
     members = [screen[i] for i in ids if i in screen]
     c = "keep" if answer is None else screen.get(centre) or "none"
     return " ".join(["centre", pc_key(host), str(c), *map(str, members)])
+
+
+def screen_1(sock, anchor):
+    """Screen 1's pose in the head frame (ft-screens' `get 1`), the reference a PC's wall is read from when
+    its primary has no panel here (kde_layout.arrange's, K3), or None (no Screen 1, pinned, or no head
+    pose: ft_pclayout.AHEAD then)."""
+    import ft_pclayout
+    if sock is None or anchor is None:
+        return None
+    try:
+        g = parse_get(sock.ask("get 1"))
+    except (RuntimeError, ValueError, IndexError):
+        return None
+    return ft_pclayout.head_panel(g, anchor) if g["hand"] == "none" else None
 
 
 def pc_panel(sock, anchor, d):
@@ -1789,7 +1812,8 @@ def pc_spot(sock, layout, n, pose, join=None, broken=(), gen=None, curve=None):
                     g["curve"] = curve
                 panels[d["id"]] = ft_pclayout.head_panel(g, anchor)
             to = (id_of.get(join[0]), join[1], join[2]) if join else None
-            spot = ft_pclayout.kde_spot(host, answer, panels, d["id"], to, {id_of.get(m) for m in broken})
+            spot = ft_pclayout.kde_spot(host, answer, panels, d["id"], to, {id_of.get(m) for m in broken},
+                                        screen_1(sock, anchor))
         except (KeyError, ValueError, TypeError, IndexError, ZeroDivisionError) as e:
             log(f"pc-spot: {e}")
             spot = None
@@ -1990,8 +2014,10 @@ def remote_add_save(layout, host_name, address, port, d, kind=None):
 def remote_command(args):
     """ft-layout remote list|monitors|auth|add|set|host|connect|disconnect|remove (see the usage).
     Connect, disconnect and a host's settings (its monitors switch) hold the hide and show lock from
-    reading the layout through its streams and the PC's layout (#23)."""
-    if args and args[0] in ("connect", "disconnect", "host"):
+    reading the layout through its streams and the PC's layout (#23), and so does a drop's pc-layout,
+    from reading its hosts' settings through its send: a switch turned meanwhile goes wholly before or
+    after it, never between, so its older settings can't go with a newer seq (K1)."""
+    if args and args[0] in ("connect", "disconnect", "host", "pc-layout"):
         with shown_state():
             return _remote_command(args)
     return _remote_command(args)

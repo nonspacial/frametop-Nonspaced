@@ -452,11 +452,13 @@ def _row_on(row, base, up, snaps, rects, placed, pool, out):
     return used
 
 
-def arrange(monitors, eye, centre, snaps=None, joins=None):
+def arrange(monitors, eye, centre, snaps=None, joins=None, reference=None):
     """The KDE layout of `monitors`: [{"name", "size": (w, h) logical, "panel": ft-screens' "get"
     of its panel or None, "hidden": bool}], seen from `eye` (world x, y, z), centred on the one
-    named `centre` (with no panel, the first in the list that has one: the list is in screen
-    order). Otherwise the order of `monitors` doesn't change the layout. `snaps`: {name: snap
+    named `centre`. With no panel of it: read from `reference` (a pose, "get"'s: a PC's Screen 1),
+    the seam behind it and the shown panel nearest it (centre to centre) leading; with none given,
+    the first in the list that has a panel (the list is in screen order). Otherwise the order of
+    `monitors` doesn't change the layout. `snaps`: {name: snap
     point} to take instead of the nearest. `joins` (arrange_joined's): which side of the centre row
     each joined row is on, and which ride on a tilted one (carried).
 
@@ -469,8 +471,17 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
     if not with_panel:
         return {"positions": {}, "off": sorted((m["name"] for m in monitors), key=str), "primary": None, "snaps": {}}
     c = by_name.get(centre)
-    origin_panel = (c if c and c.get("panel") else with_panel[0])["panel"]
-    origin = yaw_pitch(tuple(a - b for a, b in zip(origin_panel["center"], eye)))[0]
+    if c and c.get("panel"):
+        lead = c
+    elif reference is not None:
+        # (K3: a PC with only virtual panels here, its primary none of theirs) the one nearest the
+        # reference, a shown one first, by name at a tie: whatever the list's order
+        pool = [m for m in with_panel if not m.get("hidden")] or with_panel
+        lead = min(pool, key=lambda m: (round(math.dist(m["panel"]["center"], reference["center"]), 9), str(m["name"])))
+    else:
+        lead = with_panel[0]
+    origin_panel = lead["panel"]
+    origin = yaw_pitch(tuple(a - b for a, b in zip((reference if lead is not c and reference is not None else origin_panel)["center"], eye)))[0]
     centre_wall = wall(origin_panel, eye, origin)
     origin_name = next(m["name"] for m in with_panel if m["panel"] is origin_panel)
     read = carried({m["name"]: m["panel"] for m in with_panel}, eye, origin, centre_wall, joins or {}, origin_name)
@@ -487,7 +498,7 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
     shown = [items[m["name"]] for m in with_panel if not m.get("hidden")]
     if not shown:
         return {"positions": {}, "off": off, "primary": None, "snaps": {}}
-    first = items.get(centre) if c and c.get("panel") else items[with_panel[0]["name"]]
+    first = items[lead["name"]]
     if first not in shown:   # the centre panel hidden: the joined one nearest its centre point, else the nearest (#23)
         # (of its row first: #23; screens/centrepanel.h's StandIn is the same rule in VR, by the same
         # measure: the distance between the panels' centres in the room, so both pick the same panel
@@ -544,11 +555,11 @@ def given_snaps(placed, joins):
     return out
 
 
-def arrange_joined(monitors, eye, centre, joins):
+def arrange_joined(monitors, eye, centre, joins, reference=None):
     """arrange(), the panels joined in VR at the snap points they're snapped at there (given_snaps)."""
-    got = arrange(monitors, eye, centre, joins=joins)
+    got = arrange(monitors, eye, centre, joins=joins, reference=reference)
     snaps = given_snaps(got["snaps"], joins or {})
-    return arrange(monitors, eye, centre, snaps, joins) if snaps else got
+    return arrange(monitors, eye, centre, snaps, joins, reference) if snaps else got
 
 
 def row_spot(snaps, name):

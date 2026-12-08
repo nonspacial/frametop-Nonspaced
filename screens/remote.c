@@ -466,10 +466,11 @@ static bool start_stream(struct remote *r) {
     return true;
 }
 
-// Asks a running ft-stream to end (it releases a Remote Monitor on the way out). `end`: its panel goes
-// ("quit end": the headset off, disconnected, put away, removed), so a PC monitor's stream tells its host
-// it ended on purpose (#15: the PC's desk layout comes back without the grace a lost stream waits); else
-// it starts over ("quit": new settings, a route), and says nothing of the kind.
+// Asks a running ft-stream to end. `end`: its panel goes ("quit end": the headset off, disconnected, put
+// away, removed), so its stream tells its host it ended on purpose ("Disconnect Monitor": a Remote Monitor
+// released, and #15: the PC's desk layout comes back without the grace a lost stream waits); else it
+// starts over ("quit": new settings, a route), says nothing of the kind, and the host keeps a Remote
+// Monitor for the launch after (stream/hostrelease.h).
 static void stop_stream(struct remote *r, bool end) {
     if (r->fd >= 0) send(r->fd, end ? "quit end" : "quit", end ? 8 : 4, MSG_NOSIGNAL | MSG_DONTWAIT);   // (past what waits: that goes nowhere now)
     disconnect(r);

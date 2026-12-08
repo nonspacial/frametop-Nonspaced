@@ -696,6 +696,25 @@ class Seam(Layouts):
         self.assertEqual(results[0], results[2])
 
 
+class TheReference(Layouts):
+    def test_with_no_centre_panel_the_wall_is_read_from_the_reference(self):
+        """Council round 4, K3: no panel of the centre (a PC with only virtual panels here) and a reference
+        pose given (Screen 1's): the seam is behind it and the panel nearest it leads, so the list's order
+        changes nothing."""
+        import itertools
+        ms = [monitor(n, (1920, 1080), panel(a, 0.0, 1.6, 0.9)) for n, a in (("A", -150.0), ("B", -30.0), ("C", 90.0))]
+        ahead = panel(0.0, 0.0, 1.0, 0.56)
+        results = set()
+        for order in itertools.permutations(ms):
+            result = kde_layout.arrange(list(order), EYE, "X", reference=ahead)
+            results.add((tuple(sorted(result["positions"].items())), result["primary"]))
+        self.assertEqual(len(results), 1, results)
+        (positions, primary), = results
+        p = dict(positions)
+        self.assertEqual(sorted(p, key=lambda n: p[n][0]), ["A", "B", "C"], "left to right as seen from it")
+        self.assertEqual(primary, "B", "the one nearest it leads")
+
+
 class Hidden(Layouts):
     def row(self, hide):
         return [monitor(n, (1920, 1080), panel(a, 0.0, 1.6, 0.9), hidden=n in hide)
