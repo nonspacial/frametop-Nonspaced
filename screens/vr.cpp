@@ -6264,6 +6264,9 @@ vr::TrackedDeviceIndex_t g_mouseDevice = kNone;  // the 3D mouse's device, from 
 struct HandAim {
     ft_touch_aim aim = {-1, 0};
     vr::TrackedDeviceIndex_t device = kNone;
+    int64_t heardMs = 0;   // SteamVR last said something of this laser on the aim's panel then...
+    Mat heardAt{};         // ...with the laser here (LaserPose)
+    bool heardPose = false;
 };
 static HandAim g_handAim[FT_HANDS];
 static bool g_beamDue = false;   // a whole poll ran this tick: the touch beam may be drawn (ft_vr_draw_touch_beam)
@@ -6633,6 +6636,30 @@ void ftvr::MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREven
         const int hand = HandOf(ev.trackedDeviceIndex);
         if (hand >= 0 && hand < FT_HANDS)
             ft_touch_aim_on(&g_handAim[hand].aim, index, overlay), g_handAim[hand].device = ev.trackedDeviceIndex;
+    }
+    for (HandAim &a : g_handAim)   // (its laser is on there: AimLaserOff)
+        if (ev.eventType != vr::VREvent_FocusLeave && a.aim.panel == index && a.device == ev.trackedDeviceIndex)
+            a.heardMs = NowMs(), a.heardPose = LaserPose(a.device, &a.heardAt);
+}
+
+// A hand's laser mouse that went off with no leave (its grip: SteamVR's laser off): its aim goes, and with the
+// right's the touch's modifier and beam (touchmods.h's ft_touch_aim_gone). Each tick, after the panels' events.
+static void AimLaserOff() {
+    for (int h = 0; h < FT_HANDS; ++h) {
+        HandAim &a = g_handAim[h];
+        Mat now;
+        if (a.aim.panel < 0 || !a.heardPose || !LaserPose(a.device, &now)) continue;
+        double dot = 0, moved = 0;
+        for (int k = 0; k < 3; ++k) {
+            dot += a.heardAt.m[k][2] * now.m[k][2];
+            moved += (a.heardAt.m[k][3] - now.m[k][3]) * (a.heardAt.m[k][3] - now.m[k][3]);
+        }
+        const double turned = std::acos(std::clamp(dot, -1.0, 1.0)) * 180 / M_PI;
+        const bool held = g_press.buttons && g_press.device == a.device;
+        if (!ft_touch_aim_gone(uint32_t(std::min<int64_t>(NowMs() - a.heardMs, UINT32_MAX)), turned, std::sqrt(moved), held)) continue;
+        std::printf("screen %d: the %s laser's mouse went off there (it moved, and SteamVR said nothing of it): no aim\n",
+                    a.aim.panel + 1, h == FT_HAND_RIGHT ? "right" : "left");
+        ft_touch_aim_init(&a.aim);
     }
 }
 
@@ -7431,6 +7458,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateCatcher();
     PlaceTileBorder();   // (after everything that moves panels this tick)
     PlaceCentreGlow();
+    AimLaserOff();      // (before compositor.c's touch_step reads the aim)
     g_beamDue = true;   // (the touch beam: after the tick's touch decision, ft_vr_draw_touch_beam)
     SaveTileMemoryDue();
 }

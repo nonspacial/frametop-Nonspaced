@@ -774,7 +774,7 @@ int main(void) {
         assert(relay(&w, &t, &h, KEY_A, 1, false, 101) == FT_RELAY_REMOTE && relay(&w, &t, &h, KEY_A, 0, false, 101) == FT_RELAY_REMOTE);
         TOUCH(0);
         assert(sent(&w, 4, (int[]){AL, 1, 101, KEY_A, 1, 101, KEY_A, 0, 101, AL, 0, 101}));
-        // ...one its host turns away (its queue full: Astra R4) isn't, and nobody holds it there: the host has a
+        // ...one its host turns away (its queue full) isn't, and nobody holds it there: the host has a
         // lone Alt down, whose release still needs its guard (it used to count, and the host got a bare Alt tap)
         TOUCH(FT_TOUCH_X);
         w.full = true;
@@ -1035,7 +1035,7 @@ int main(void) {
     assert(!ft_touch_sync_first(FT_TOUCH_IN_ENTER) && !ft_touch_sync_first(FT_TOUCH_IN_LEAVE) &&
            !ft_touch_sync_first(FT_TOUCH_IN_MOVE));
 
-    // Astra R1: a remote display turns the touch's Alt-down away (its queue full). The touch doesn't hold it
+    // A remote display turns the touch's Alt-down away (its queue full). The touch doesn't hold it
     // there: a click there would go without it (ft_touch_short: compositor.c drops that click), and lifting X
     // sends its host nothing (it used to send a lone F24 tap, and the beam showed Alt over unmodified clicks).
     // Pressed again each step, it goes once there's room, and comes up its own way, its guard first.
@@ -1102,7 +1102,7 @@ int main(void) {
         assert(sent(&w, 4, (int[]){AL, 1, 101, F24, 1, 101, F24, 0, 101, AL, 0, 101}));
     }
 
-    // Opus F2: "keys release" (compositor.c's release_all_keys, ft_touch_release_all), in its order: the touch's
+    // "keys release" (compositor.c's release_all_keys, ft_touch_release_all), in its order: the touch's
     // lone Alt on 101 comes up its own way first, its guard first; then the display typing is on is blurred,
     // holding nothing of the touch's (a "blur keep" first kept Shift on a host whose touch was let go); then
     // nobody holds anything. Still touched, the touch holds nothing until let go.
@@ -1129,7 +1129,7 @@ int main(void) {
         assert(sent(&w, 0, NULL));
     }
 
-    // Astra R2: Y touched, the trigger pressed on a popup and let go over its window before the next poll. The
+    // Y touched, the trigger pressed on a popup and let go over its window before the next poll. The
     // window's queue drains first: its release came before the popup's press, went to the app, and the press then
     // started a carry with the trigger up. In the order they happened (ft_laser_order) the press starts the carry
     // and its release ends it: no carry runs after, and neither reaches the app.
@@ -1155,7 +1155,7 @@ int main(void) {
         assert(o[0] == 3 && o[1] == 1 && o[2] == 2 && o[3] == 0);
     }
 
-    // Astra R4 (council round 6): the queues drain at different moments. The window's press happened at 7 ms
+    // The queues drain at different moments. The window's press happened at 7 ms
     // and was drained at 10 ms (3 ms old); the popup's release happened at 9 ms and was drained at 15 ms (6 ms
     // old). By age alone the release went first: it reached the app, and the press then started a carry with
     // the trigger up. By when each happened (drained less age, one clock) the press goes first: the carry
@@ -1176,7 +1176,7 @@ int main(void) {
         assert(!ft_laser_ages_flat(z, 2) && !ft_laser_ages_flat(z, 0));
     }
 
-    // Astra R3: the laser from a popup back onto its window. The window's enter is drained first, then the
+    // The laser from a popup back onto its window. The window's enter is drained first, then the
     // popup's older last move and its leave: the move took the aim back to the popup and the leave cleared it
     // (Shift came up on that panel). In the order they happened, the aim ends on the window.
     {
@@ -1198,7 +1198,7 @@ int main(void) {
         assert(a.panel == -1);   // (drain order: the bug)
     }
 
-    // Astra R2 (council round 6): the wearer's touch holds Shift on a Moonlight PC's panel (101), and someone of a
+    // The wearer's touch holds Shift on a Moonlight PC's panel (101), and someone of a
     // Together room given that PC presses and lets go of Left Shift there. Their key is one more holder: the host
     // never hears it, and keeps the touch's Shift down (their release used to clear it, and ft-screens still
     // counted it held: the next click went through unmodified). The other way round, theirs first, the touch's
@@ -1248,12 +1248,13 @@ int main(void) {
         assert(sent(&w, 0, NULL));
     }
 
-    // Opus F3 (council round 6): the touch's lone Alt on a Moonlight PC (101), then a keyboard's Win held there.
-    // ft-stream holds Win back until the next key (stream/streamkeys.h), so the host has Alt alone: lifting X
-    // sends its F24 guard, as with nothing else held (the Win counted as another modifier, and as input: a bare
-    // Alt went). A KWin window's host has the Win (no guard), and a key after the Win sends it (no guard either).
-    for (int c = 0; c < 3; ++c) {
-        struct wire w = {.app = c == 1 ? "kwin:{x}" : "display:X"};
+    // The touch's lone Alt on a Moonlight PC (101), then a keyboard's Win held there. ft-stream holds Win back
+    // until the next key (stream/streamkeys.h), so the host has Alt alone: lifting X sends its F24 guard, as with
+    // nothing else held (counted as another modifier, and as input, the Win let a bare Alt go). A Frametop
+    // windows instance's window (window:) streams through Moonlight the same way. A KWin window's host has the
+    // Win (no guard), and a key after the Win sends it (no guard either).
+    for (int c = 0; c < 4; ++c) {
+        struct wire w = {.app = c == 1 ? "kwin:{x}" : c == 3 ? "window:1.2.3.4" : "display:X"};
         struct ft_touch u;
         struct ft_holds g = {0};
         ft_touch_init(&u);
@@ -1265,16 +1266,26 @@ int main(void) {
         assert(sent(&w, c == 2 ? 4 : 2, (int[]){AL, 1, 101, META, 1, 101, KEY_E, 1, 101, KEY_E, 0, 101}));
         ft_touch_heard(&u, 0);
         deliver(&w, &u, &g, update(&u, &r, ft_holds_other_mods(&g, u.on, FT_BY_TOUCH)), false, false);
-        if (c == 0) assert(sent(&w, 3, (int[]){F24, 1, 101, F24, 0, 101, AL, 0, 101}));
+        if (c == 0 || c == 3) assert(sent(&w, 3, (int[]){F24, 1, 101, F24, 0, 101, AL, 0, 101}));
         else assert(sent(&w, 1, (int[]){AL, 0, 101}));
     }
     assert(ft_touch_meta_waits("display:{G}") && ft_touch_meta_waits("primary") && !ft_touch_meta_waits("kwin:{x}") &&
-           !ft_touch_meta_waits("window:1.2.3.4") && !ft_touch_meta_waits("apple:mac") && !ft_touch_meta_waits("peer:3") &&
-           !ft_touch_meta_waits(NULL) && !ft_touch_meta_waits(""));
+           !ft_touch_meta_waits("apple:mac") && !ft_touch_meta_waits("peer:3") && !ft_touch_meta_waits(NULL) && !ft_touch_meta_waits(""));
 
-    // Opus F4 (council round 6): the right controller (3) aims at panel 2's window; a leave from that overlay
-    // by the headset (0), another controller (4) or the 3D mouse (7) leaves the aim alone (the headset's cleared
-    // both hands' aim); the controller's own leave, or one from no device, clears it (as vr.cpp's MoveAllAim).
+    // A hand's laser mouse goes off with no leave (its grip: SteamVR's laser off, story 30): the controller turned
+    // or moved well past a pixel's worth, and SteamVR said nothing of that laser on the panel for a while. Its aim
+    // goes, so the touch's modifier and the beam go with it. A still controller, a quiet moment, a laser that
+    // only trembled, or a press held by that controller (a drag) keep it.
+    assert(ft_touch_aim_gone(FT_TOUCH_AIM_QUIET_MS, FT_TOUCH_AIM_TURN_DEG, 0, false));
+    assert(ft_touch_aim_gone(FT_TOUCH_AIM_QUIET_MS + 500, 0, FT_TOUCH_AIM_MOVE_M, false));
+    assert(!ft_touch_aim_gone(FT_TOUCH_AIM_QUIET_MS - 1, 30, 1, false));                     // (SteamVR spoke just now)
+    assert(!ft_touch_aim_gone(60000, FT_TOUCH_AIM_TURN_DEG * 0.9, FT_TOUCH_AIM_MOVE_M * 0.9, false));   // (held still)
+    assert(!ft_touch_aim_gone(60000, 30, 1, true));                                            // (a drag of its own)
+    assert(FT_TOUCH_AIM_TURN_DEG >= 1 && FT_TOUCH_AIM_MOVE_M >= 0.01);   // far past a pixel (0.02 degrees at 2 m)
+
+    // The right controller (3) aims at panel 2's window; a leave from that overlay by the headset (0), another
+    // controller (4) or the 3D mouse (7) leaves the aim alone (the headset's cleared both hands' aim); the
+    // controller's own leave, or one from no device, clears it (as vr.cpp's MoveAllAim).
     {
         const uint32_t none = 0xFFFFFFFFu, right = 3;
         const uint32_t devs[] = {0, 4, 7, right, none};

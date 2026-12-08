@@ -619,8 +619,15 @@ bool ft_remote_key(int index, uint32_t code, bool pressed) {
                    snprintf(msg, sizeof msg, "key %u %d", code, pressed ? 1 : 0));
 }
 
-// A lone Alt's F24 guard takes the places its Alt's press kept for it (its press's and its release's). A
-// modifier's press that finds no room is turned away quietly: the touch presses it again each step until
+// A lone Alt's F24 guard (`code` F24, pressed) takes the places its Alt's press kept for it (its press's and its
+// release's), whoever's Alt it guards: the wearer's touch's, or someone of a Together room's (ft-screens makes
+// theirs: peerinput.h).
+static void guard_takes(struct remote *r, uint32_t code, bool pressed) {
+    if (code == KEY_F24 && pressed)
+        for (int k = 0, g; k < 2 && (g = down_at(r, FT_REMOTE_GUARD)) >= 0; ++k) forget_down(r, (unsigned)g);
+}
+
+// A modifier's press that finds no room is turned away quietly: the touch presses it again each step until
 // there is (compositor.c's touch_step), and that's no error each tick.
 bool ft_remote_touch_key(int index, uint32_t code, bool pressed) {
     struct remote *r = key_to(index, pressed);
@@ -629,8 +636,7 @@ bool ft_remote_touch_key(int index, uint32_t code, bool pressed) {
         wlr_log(WLR_DEBUG, "remote %d: no room for the touch's key %u yet", r->index + 1, code);
         return false;
     }
-    if (code == KEY_F24 && pressed)
-        for (int k = 0, g; k < 2 && (g = down_at(r, FT_REMOTE_GUARD)) >= 0; ++k) forget_down(r, (unsigned)g);
+    guard_takes(r, code, pressed);
     return say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "key %u %d touch", code, pressed ? 1 : 0);
 }
 
@@ -710,10 +716,13 @@ void ft_remote_peer_event(const struct ft_event *e) {
     }
 }
 
+// Their F24 is the guard ft-screens makes for their lone touch Alt: marked so, in the places their Alt kept.
 bool ft_remote_peer_key(int index, uint32_t code, bool pressed) {
     struct remote *r = peer_input(index, pressed);
-    return r && say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "peerkey %u %d%s", code, pressed ? 1 : 0,
-                            code == KEY_F24 ? " touch" : "");
+    if (!r) return false;
+    guard_takes(r, code, pressed);
+    return say_ordered(r, pressed ? FT_SAY_PRESS : FT_SAY_RELEASE, code, "peerkey %u %d%s", code, pressed ? 1 : 0,
+                       code == KEY_F24 ? " touch" : "");
 }
 
 bool ft_remote_held(void) {

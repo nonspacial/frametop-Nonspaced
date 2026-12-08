@@ -80,7 +80,7 @@ int main() {
     k.Send(KEY_LEFTMETA, false);
     assert((sent == std::vector<Sent>{{VK_WIN, true, kMeta}, {VK_WIN, false, 0}}));
 
-    // Opus F3 (council round 6): X touched (the touch's Alt down), then a keyboard's Win held. Win waits here, so
+    // X touched (the touch's Alt down), then a keyboard's Win held. Win waits here, so
     // the host has Alt alone, and ft-screens sends the touch Alt's F24 guard as X is lifted: it reaches the host
     // as VK_F24 with Alt alone (it was taken for the relay's guard of a held-back Meta and dropped, and a bare Alt
     // went). The Win still waits: alone, its release is a tap.

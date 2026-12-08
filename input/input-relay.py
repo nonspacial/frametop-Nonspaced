@@ -2185,7 +2185,7 @@ class Relay:
         """A key word for ft-screens ("key C V", `word` after it): False if it went nowhere. While a controller
         mapping acts, or a key of one waits for room there, it goes behind them (touchmods.Keys): a mapping's
         key-up with no room in ft-screens' socket waits, in order, and its key-down never goes twice."""
-        if self.touch_keys.takes():
+        if self.touch_keys.takes(code, value, word):
             return self.touch_keys.put(code, value, self.touch_send, time.monotonic(), word)
         try:
             self.screens_sock.sendto(f"key {code} {value}{word}".encode(), SCREENS)
@@ -2194,14 +2194,15 @@ class Relay:
         return True
 
     def touch_send(self, msg):
-        """A touch set to ft-screens: False if its socket had no room (touchmods.tell)."""
+        """A touch set, or a key that waited (touchmods.Keys), to ft-screens: touchmods.SENT, NO_ROOM (its socket
+        had no room: it goes again) or NOBODY (ft-screens isn't running: nothing of it is down there)."""
         try:
             self.screens_sock.sendto(msg.encode(), SCREENS)
         except BlockingIOError:
-            return False
+            return touchmods.NO_ROOM
         except OSError:
-            pass  # ft-screens not running: nothing of theirs is down there
-        return True
+            return touchmods.NOBODY
+        return touchmods.SENT
 
     def to_here(self, code, value):
         """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>

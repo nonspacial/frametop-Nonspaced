@@ -51,7 +51,9 @@ public:
     // From the session: someone in the room said a message it doesn't read. False when it
     // wasn't theirs to say.
     bool Said(int link, uint16_t kind, const std::vector<uint8_t> &body, double now);
-    void Down(int link) { link_.erase(link); }
+    // A link went: what the Frame on it said it takes, and how a touch's key went on it, are that connection's
+    // (one back at the same address and login may be an earlier build).
+    void Down(int link);
     // Often (each look at the links is enough; ten times a second while busy()).
     void Tick(double now);
     bool busy() const { return desk_.holder() != room::Desk::kNobody; }
@@ -108,8 +110,12 @@ private:
     std::map<uint8_t, double> asked_;   // ...and the ones they asked for, and when
     std::map<int, Mine> mine_;          // what the wearer's own programs may still send, by the person it goes to
     std::string who_[proto::kPeople];   // who was in each place when its asks and grants were made
-    uint32_t theirs_[proto::kPeople] = {};   // what each place's Frame said it takes (proto::Takes; 0: unsaid)
-    std::map<std::pair<uint8_t, int32_t>, uint8_t> touchAs_;   // a touch's key down on a panel, and the act it went as
+    std::map<int, uint32_t> takesOn_;   // what the Frame on each link said it takes (proto::Takes; none: unsaid)
+    struct Went {
+        int link;     // the link to the panel's owner it went on
+        uint8_t as;   // the act it went as
+    };
+    std::map<std::pair<uint8_t, int32_t>, Went> touchAs_;   // a touch's key down on a panel
     double told_ = -1e9;
     size_t passed_ = 0, dropped_ = 0;
 };
