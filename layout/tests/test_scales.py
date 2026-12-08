@@ -134,7 +134,7 @@ class FromTheContainer(unittest.TestCase):
         self.ft_layout = str(ROOT / "layout" / "ft-layout")
         self.sessions = []   # the desktop's session as each KWin step saw it
 
-    def desktop(self, container, host_exec="/usr/bin/distrobox-host-exec"):
+    def frame(self, container, host_exec="/usr/bin/distrobox-host-exec"):
         """The Frame as ft-layout sees it: plasmashell (pid 4242) running the desktop, its environ
         unreadable from inside the container. distrobox-host-exec runs the command on the host:
         ft-layout's main again, out of the container. The KWin step (apply_scales) notes the
@@ -190,7 +190,7 @@ class FromTheContainer(unittest.TestCase):
         return status, out.getvalue()
 
     def test_scale_in_the_container_reaches_the_desktop_through_the_host(self):
-        runs = self.desktop(container=True)
+        runs = self.frame(container=True)
         status, out = self.scale()
         self.assertEqual(status, 0, out)
         self.assertEqual(self.sessions, ["unix:path=/tmp/dbus-test"])   # the desktop's own bus, found on the host
@@ -201,19 +201,19 @@ class FromTheContainer(unittest.TestCase):
         self.assertEqual(runs[0][-2:], [self.ft_layout, "scale"])
 
     def test_scale_on_the_host_reads_the_desktop_itself(self):
-        runs = self.desktop(container=False)
+        runs = self.frame(container=False)
         status, out = self.scale()
         self.assertEqual((status, runs, self.sessions), (0, [], ["unix:path=/tmp/dbus-test"]))
 
     def test_no_host_route_keeps_the_error(self):
         # No distrobox-host-exec (the host's command would be ft-layout itself, here): no loop.
-        runs = self.desktop(container=True, host_exec=None)
+        runs = self.frame(container=True, host_exec=None)
         status, out = self.scale()
         self.assertEqual((status, runs, self.sessions), (1, [], []))
         self.assertIn("the Frametop desktop isn't running", out)
 
     def test_streams_only_has_no_kwin_to_reach(self):
-        runs = self.desktop(container=True)
+        runs = self.frame(container=True)
         open(self.m.STREAMS_ONLY_PATH, "w").close()
         status, out = self.scale()
         self.assertEqual((status, runs), (1, []))
@@ -221,7 +221,7 @@ class FromTheContainer(unittest.TestCase):
     def test_follow_after_a_command_starts_the_host_run_and_moves_on(self):
         # kwin_follow runs under the layout lock (reset, capture, save, use, desktopless' shown_again),
         # which the host's `scale` waits for: started, not waited on.
-        self.desktop(container=True)
+        self.frame(container=True)
         out = io.StringIO()
         with patch.object(self.m.subprocess, "Popen") as popen, contextlib.redirect_stdout(out):
             self.m.kwin_follow()
