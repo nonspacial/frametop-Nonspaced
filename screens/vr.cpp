@@ -6568,8 +6568,13 @@ bool SetParkedJoin(int index, const edgesnap::Join &j) {
     return true;
 }
 
-bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve) {
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep, bool *kept) {
     if (g_screens.count(index)) return false;   // (its panel's there: `place` places it)
+    if (kept) *kept = false;
+    if (keep && g_parked.count(index)) {   // (this run's place stays)
+        if (kept) *kept = true;
+        return true;
+    }
     const edgesnap::Join join = g_parked.count(index) ? g_parked.at(index).join : edgesnap::Join{};
     Parked k{};
     k.pose = pose, k.metres = metres, k.curve = curve, k.pinned = kNone, k.pinRel = Identity(), k.alone = true;

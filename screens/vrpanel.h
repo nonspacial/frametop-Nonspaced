@@ -586,7 +586,7 @@ std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *jo
 // panel's there.
 bool ParkedJoin(int index, edgesnap::Join *j);
 bool SetParkedJoin(int index, const edgesnap::Join &j);
-bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve);
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep = false, bool *kept = nullptr);
 // vrjoins.cpp: a re-placing's join for panel i, on its panel or, put away, where it's parked (Sol, #23 S10);
 // false, neither.
 bool TakeJoin(int i, const edgesnap::Join &j);

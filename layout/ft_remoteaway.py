@@ -53,6 +53,16 @@ def back(L):
     runs already is left alone, and a new one is placed like the others."""
     layout = L.load_layout()
     on = connected(L, layout)
+    away = [d["id"] for _, h, d in L.remote_displays(layout) if not d.get("off") and ft_hostmonitors.put_away(h, d)]
+    if away:
+        # hidden with their monitors put away: ft-screens keeps their places as ghosts, which a desktop
+        # start with no head pose couldn't give it (Sol, #23 round 2, S11); one it has stays
+        try:
+            sock = L.screens_socket()
+            eye, heading = L.remote_anchor(sock, layout)
+            L.place_remotes(sock, layout, L.native_count(layout), eye, heading, only=set(away), keep_parked=True)
+        except RuntimeError as e:
+            L.log(f"hidden displays not parked now: {e}")
     if not on:
         return
     L.sync_monitors([h for _, h, _ in on])

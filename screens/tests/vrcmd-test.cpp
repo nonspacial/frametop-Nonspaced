@@ -128,6 +128,11 @@ int main() {
     check("park 101 x y z yaw pitch roll metres height curve",
           Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2", c) == Park && c.n == 101 && near(c.x, 0.5) && near(c.yaw, 10) &&
               near(c.pitch, -5) && near(c.w, 1.536) && near(c.da, 0.864) && near(c.db, 2) && GroupOf(Park) == PanelGroup);
+    c = {};
+    check("park ... keep: a place it has already stays (Sol, #23 round 2)", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 keep", c) == Park &&
+                                                                               !std::strcmp(c.word, "keep"));
+    check("...without it, none", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2", c) == Park && !c.word[0]);
+    check("park with another word: unknown", V("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 maybe") == Unknown);
     check("park needs every number", V("park 101 0.5 1.6 -2 10 -5 0 1.5 0.8") == Unknown && V("park 101 a 1.6 -2 10 -5 0 1.5 0.8 0") == Unknown);
     check("conceal 2 with another word: unknown", V("conceal 2 sideways") == Unknown && V("conceal 2 slide more") == Unknown);
     check("hide, show, toggle are prefixes", V("hidex") == HideShowToggle && V("toggled") == HideShowToggle);

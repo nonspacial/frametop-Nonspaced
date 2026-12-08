@@ -774,7 +774,9 @@ def set_hidden(which, hidden):
 
 def _set_hidden(which, hidden):
     import ft_hostmonitors
+    import ft_desktopless
     layout = load_layout()
+    ft_desktopless.migrate(layout)   # (an older layout's mode-made hidden, before this one's: Sol, #23 round 2, S7)
     n = screen_count(layout)
     remotes = {num: d for num, _, d in remote_displays(layout)}
     if which == "all":
@@ -826,16 +828,33 @@ def _set_hidden(which, hidden):
         each("conceal", [i + 1 for i in picked] + [num for num in picked_remote if present(num)])
         each("remote", [f"{num} stop" for num in away if num in running])   # (its row closed first: it's in it until now)
         if hosts:
-            sync_monitors(hosts)
+            # the layout that names it hidden first, then the plan: with every real monitor hidden while a
+            # virtual one streams, the PC takes a plan of them all off only once the layout says why
+            # (Sol, #23 round 2, S12)
             send_pc_layouts(hosts)
+            sync_monitors(hosts)
         return
     back = [num for num in was_away if not remotes[num].get("off")]
     if hosts:
         sync_monitors(hosts)    # its monitor on in the plan,
         send_pc_layouts(hosts)  # off the VR layout's off list,
-        for h in hosts:         # and on, before its stream is asked for (Sol S2)
-            ft_hostmonitors.wait_on(h, [ft_hostmonitors.monitor_of(remotes[num]) for num in back if host_of[num] is h
-                                        and ft_hostmonitors.monitor_of(remotes[num])], log)
+        # and on, before its stream is asked for (Sol S2); not on in time, it's hidden again and stays to
+        # show (round 2): the PC told so, and the file left as it was, so the next show starts again
+        failed = []
+        for h in hosts:
+            mine = [num for num in back if host_of[num] is h]
+            ids = [ft_hostmonitors.monitor_of(remotes[num]) for num in mine if ft_hostmonitors.monitor_of(remotes[num])]
+            if not ft_hostmonitors.wait_on(h, ids, log):
+                failed += mine
+        if failed:
+            for num in failed:
+                remotes[num]["hidden"] = True
+                log(f"screen {num}: not shown: its monitor didn't come on; show it again to try")
+            save_layout(layout)
+            back = [num for num in back if num not in failed]
+            again = list({id(host_of[num]): host_of[num] for num in failed}.values())
+            send_pc_layouts(again)
+            sync_monitors(again)
     new = set()
     for num in back:
         try:
@@ -849,7 +868,8 @@ def _set_hidden(which, hidden):
             place_remotes(sock, layout, native_count(layout), eye, heading, only=new)
         except RuntimeError as e:
             log(f"not placed now: {e}")
-    each("reveal", [i + 1 for i in picked] + [num for num in picked_remote if present(num) or num in back])
+    each("reveal", [i + 1 for i in picked] + [num for num in picked_remote
+                                              if (present(num) or num in back) and not remotes[num].get("hidden")])
     if hosts:
         send_pc_layouts(hosts)   # (and again once its row has opened: ft-screens' pc-layout)
 
@@ -857,7 +877,8 @@ def _set_hidden(which, hidden):
 def reconcile_streams(sock, layout, displays):
     """ft-screens following each of `displays` [(number, host, display)] (Sol, #23 S8, S9): one whose
     stream runs (ft_hostmonitors.streams) started (left alone if it runs) and placed if it's new; one put
-    away while hidden stopped, its place kept (place_remotes parks it); one disconnected, nothing."""
+    away while hidden stopped, its place kept (place_remotes parks it, keeping one ft-screens has this run:
+    Sol, #23 round 2, S8); one disconnected, nothing."""
     import ft_hostmonitors
     running = remotes_running(sock) or {}
     unplaced = set()
@@ -873,7 +894,7 @@ def reconcile_streams(sock, layout, displays):
             unplaced.add(d["id"])
     if unplaced:
         eye, heading = remote_anchor(sock, layout)
-        place_remotes(sock, layout, native_count(layout), eye, heading, only=unplaced)
+        place_remotes(sock, layout, native_count(layout), eye, heading, only=unplaced, keep_parked=True)
     return unplaced
 
 
@@ -1360,13 +1381,14 @@ def tile_key(d):
     return f"key={app} " if app else ""
 
 
-def park_remote(sock, n, d, t, eye, heading):
+def park_remote(sock, n, d, t, eye, heading, keep=False):
     """A display hidden with its monitor put away (#23): no stream, so no panel, but ft-screens keeps
-    its place (`park`) as a ghost its row closes over, until it's shown (Sol S11)."""
+    its place (`park`) as a ghost its row closes over, until it's shown (Sol S11). `keep`: one it has
+    already stays (Sol round 2, S8)."""
     center = tuple(e + v for e, v in zip(eye, turn_yaw(t["pos"], heading)))
     w, h = remote_size(d)
     sock.ask("park %d %.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f %.3f" % (n, *center, t["face"][0] + heading, t["face"][1], t["roll"],
-                                                                      w, h, float(d.get("curve", 0))))
+                                                                      w, h, float(d.get("curve", 0))) + (" keep" if keep else ""))
 
 
 def place_remote(sock, n, d, t, eye, heading):
@@ -1694,8 +1716,10 @@ def start_remotes(sock, layout, only=None):
     return True
 
 
-def place_remotes(sock, layout, count, eye, heading, only=None):
-    """The remote displays (those in `only`, or all) round this head. How many it placed."""
+def place_remotes(sock, layout, count, eye, heading, only=None, keep_parked=False):
+    """The remote displays (those in `only`, or all) round this head. How many it placed. One hidden
+    with its monitor put away is parked (park_remote); `keep_parked`, a place ft-screens has for it
+    already this run stays."""
     import ft_hostmonitors
     displays = remote_displays(layout)
     placed = 0
@@ -1705,7 +1729,7 @@ def place_remotes(sock, layout, count, eye, heading, only=None):
         if only is None or d.get("id") in only:
             try:
                 if not ft_hostmonitors.streams(host, d):
-                    park_remote(sock, n, d, t, eye, heading)   # (put away while hidden: its place, no stream)
+                    park_remote(sock, n, d, t, eye, heading, keep_parked)   # (put away while hidden: its place, no stream)
                     import ft_joins
                     ft_joins.send_remote(sock, layout, n, d, count)
                     continue
@@ -1823,7 +1847,16 @@ def remote_add_save(layout, host_name, address, port, d, kind=None):
 
 
 def remote_command(args):
-    """ft-layout remote list|monitors|auth|add|set|host|connect|disconnect|remove (see the usage)."""
+    """ft-layout remote list|monitors|auth|add|set|host|connect|disconnect|remove (see the usage).
+    Connect, disconnect and a host's settings (its monitors switch) hold the hide and show lock from
+    reading the layout through its streams and the PC's layout (Sol, #23 round 2, S5)."""
+    if args and args[0] in ("connect", "disconnect", "host"):
+        with shown_state():
+            return _remote_command(args)
+    return _remote_command(args)
+
+
+def _remote_command(args):
     what = args[0] if args else ""
     if what == "list" and len(args) == 1:
         layout = load_layout()
@@ -1898,16 +1931,17 @@ def remote_command(args):
                 log(f"its hidden displays: {e}")
             if monitors:
                 if sock:
-                    with shown_state():
-                        reconcile_streams(sock, layout, mine)
+                    reconcile_streams(sock, layout, mine)
                 ft_hostmonitors.sync(host, log)
+                send_pc_layouts([host])  # its real monitors follow VR
             else:
                 if not ft_hostmonitors.release(host, log):
                     _set_release_owed({host.get("name")}, True)  # asked again before its next display stream
-                if sock:
-                    with shown_state():
-                        reconcile_streams(sock, layout, mine)
-            send_pc_layouts([host])  # its real monitors follow VR, or go back to their desk places
+                send_pc_layouts([host])  # (back to their desk places: that layout first, and the PC says they're on,
+                ids = [ft_hostmonitors.monitor_of(d) for _, _, d in mine if ft_hostmonitors.monitor_of(d)]
+                # before a hidden one's stream is asked for: Sol, #23 round 2, S9)
+                if sock and ft_hostmonitors.wait_on(host, ids, log, force=True):
+                    reconcile_streams(sock, layout, mine)
         if not restart:
             return
         # Its streams start over the new way, their panels where they are (ft-screens keeps
@@ -1949,8 +1983,7 @@ def remote_command(args):
             # (no virtual monitor made while it's hidden: Sol, #23 S8), only its place.
             try:
                 sock = screens_socket()
-                with shown_state():
-                    unplaced = reconcile_streams(sock, layout, found)
+                unplaced = reconcile_streams(sock, layout, found)
             except RuntimeError as e:
                 log(f"saved; not started now: {e}")
                 return

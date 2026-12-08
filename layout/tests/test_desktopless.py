@@ -547,6 +547,28 @@ class Desktopless(unittest.TestCase):
         self.assertTrue(self.d.migrate(layout))
         self.assertEqual([d["hidden"] for d in host["displays"]], ["desktopless", True])
         self.assertFalse(self.d.migrate(layout), "once")
+        # the user hides it afterwards, still in the mode: theirs, never migrated (Sol, #23 round 2, S7)
+        host["displays"][0]["hidden"] = True
+        self.assertFalse(self.d.migrate(layout))
+        self.assertIs(host["displays"][0]["hidden"], True)
+
+    def test_a_layout_made_in_the_mode_now_is_never_migrated(self):
+        self.d.command(["on"])
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"][0]["hidden"] = True   # the user's, after the mode came on
+        self.assertFalse(self.d.migrate(layout))
+        self.assertIs(layout["hosts"][0]["displays"][0]["hidden"], True)
+
+    def test_off_turns_the_frames_outputs_back_on(self):
+        """The mode hid the Frame's screens, and a scale pass meanwhile turned their outputs off (Sol, #23
+        round 2, S14): off, KWin's outputs follow, the shown screens' on again."""
+        self.d.command(["on"])
+        followed = []
+        old = self.m.kwin_follow
+        self.m.kwin_follow = lambda: followed.append(1)
+        self.addCleanup(setattr, self.m, "kwin_follow", old)
+        self.d.command(["off"])
+        self.assertEqual(followed, [1])
 
     def test_on_records_the_pcs_it_holds(self):
         self.d.command(["on"])

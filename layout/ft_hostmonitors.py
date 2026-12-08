@@ -225,12 +225,13 @@ def sync(host, log, request=None):
         log(f"{name}: monitors not changed: {e}")
 
 
-def wait_on(host, ids, log, request=None, timeout=5.0, step=0.5):
+def wait_on(host, ids, log, request=None, timeout=5.0, step=0.5, force=False):
     """Whether the host's monitors `ids` are on, asked until they are or `timeout` seconds have
     passed: a panel shown again (#23, Sol S2) asks for its monitor's stream only once the plan and the
     VR layout have it on, else the PC refuses the stream. True at once for a host whose monitors
-    aren't Frametop's (the switch off)."""
-    if not controls(host) or not ids:
+    aren't Frametop's (the switch off), unless `force` (the switch just turned off: the PC putting
+    them back, Sol #23 round 2, S9)."""
+    if (not controls(host) and not force) or not ids or host.get("kind", "vibepollo") != "vibepollo":
         return True
     deadline = time.monotonic() + timeout
     while True:
@@ -243,7 +244,7 @@ def wait_on(host, ids, log, request=None, timeout=5.0, step=0.5):
             if set(ids) <= on:
                 return True
         if time.monotonic() >= deadline:
-            log(f"{host.get('name')}: {', '.join(ids)} not on yet; its stream is asked for anyway")
+            log(f"{host.get('name')}: {', '.join(ids)} not on yet")
             return False
         time.sleep(step)
 

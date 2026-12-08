@@ -83,17 +83,18 @@ MODE_HIDDEN = "desktopless"
 def migrate(layout):
     """A layout saved with the mode on by a build before MODE_HIDDEN (Sol, #23 S7): each held PC's
     display the mode hid (`hidden: true`, not the user's: before.remotes) gets the mode's marker, so
-    its monitor isn't put away. True when it changed anything (the caller saves)."""
+    its monitor isn't put away. Once (the state's `marked`, which a mode turned on now has from the
+    start): a hide the user makes afterwards stays theirs (round 2). True when it changed anything
+    (the caller saves)."""
     s = state(layout)
-    if not s.get("on"):
+    if not s.get("on") or s.get("marked"):
         return False
+    s["marked"] = True
     mine = set(s.get("before", {}).get("remotes", []))
-    changed = False
     for _, d in displays_of(layout, held_hosts(layout)):
         if d.get("hidden") is True and d.get("id") not in mine:
             d["hidden"] = MODE_HIDDEN
-            changed = True
-    return changed
+    return True
 
 
 def pulled_hosts(layout):
@@ -344,7 +345,7 @@ def hide_desktops(layout):
     s = state(layout)
     displays = displays_of(layout, pulled_hosts(layout))
     if not s.get("on"):
-        s = dict(kept(s, True), before={"screens": hidden_screens(layout),
+        s = dict(kept(s, True), marked=True, before={"screens": hidden_screens(layout),
                                          "remotes": [d["id"] for _, d in displays if d.get("hidden")],
                                          "hosts": [host_name(h) for h, _ in pulled_hosts(layout)]})
         layout["desktopless"] = s
@@ -453,6 +454,9 @@ def turn_off(layout):
     layout["desktopless"] = kept(s, False)
     L.save_layout(layout)
     conceal(sock, shown, False)
+    # KWin's outputs follow: a scale pass while the mode hid the Frame's screens turned theirs off
+    # (ft_layout.disabled_screens), and bare reveals don't turn them on (Sol, #23 round 2, S14)
+    L.kwin_follow()
     if frame:
         # (after the screens show: a window whose screen is still hidden docks onto the first that shows)
         dock()

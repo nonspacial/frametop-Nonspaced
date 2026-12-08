@@ -54,9 +54,11 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         // a PC monitor's panel hidden with its monitor put away, no stream (#23): its place kept
         if (n < 1 || !(parsed.w > 0 && parsed.da > 0 && parsed.db >= 0))
             return (void)std::snprintf(reply, size, "error park <screen> x y z yaw pitch roll metres height curve");
-        if (!ParkHidden(n - 1, PanelPose(x, y, z, yaw, pitch, roll), parsed.w, parsed.da, parsed.db))
+        const bool keep = !std::strcmp(word, "keep");   // (a place it has already stays)
+        bool kept = false;
+        if (!ParkHidden(n - 1, PanelPose(x, y, z, yaw, pitch, roll), parsed.w, parsed.da, parsed.db, keep, &kept))
             return (void)std::snprintf(reply, size, "error screen %d has its panel: place it", n);
-        std::snprintf(reply, size, "ok");
+        std::snprintf(reply, size, kept ? "ok kept" : "ok");
         return;
     }
     case vrcmd::Place: {

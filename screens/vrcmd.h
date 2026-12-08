@@ -116,10 +116,15 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     float *r = c.r;
     // "park N X Y Z YAW PITCH ROLL METRES HEIGHT CURVE": a PC monitor's panel hidden with its monitor put
     // away has no stream and so no panel: its place kept (as `place` takes it), a ghost its row closes over
-    // until it's shown (#23); w the width, da the height, db the curve
-    if (char more; std::sscanf(cmd, "park %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %c", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch, &c.roll,
-                               &c.w, &c.da, &c.db, &more) == 10)
-        return Park;
+    // until it's shown (#23); w the width, da the height, db the curve; word "keep": a place it has already
+    // stays (a display connected again, the headset back on: Sol, #23 round 2)
+    if (char more; !std::strncmp(cmd, "park ", 5)) {
+        c.word[0] = 0;
+        const int got = std::sscanf(cmd, "park %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %15s %c", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch,
+                                    &c.roll, &c.w, &c.da, &c.db, c.word, &more);
+        if (got == 10 || (got == 11 && !std::strcmp(c.word, "keep"))) return Park;
+        c.word[0] = 0;
+    }
     if (std::sscanf(cmd, "place %d %lf %lf %lf %lf %lf %lf", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch, &c.roll) == 7)
         return Place;
     if (std::sscanf(cmd, "width %d %lf", &c.n, &c.w) == 2) return Width;
