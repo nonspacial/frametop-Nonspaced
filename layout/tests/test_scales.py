@@ -4,7 +4,10 @@ import copy
 import importlib.util
 import io
 import os
+import fcntl
 import pathlib
+import signal
+import subprocess
 import tempfile
 import time
 import unittest
@@ -138,6 +141,8 @@ class FromTheContainer(unittest.TestCase):
         self.sessions = []   # the desktop's session as each KWin step saw it
         self.launches = []   # what was started to reach the host, or to run ft-layout again
         self.during = None   # called while the host's run is under way (another request coming in)
+        self.hanging = 0     # how many of the next host runs don't answer in time
+        self.apply_hook = None   # the KWin step's own work, on the host
 
     def frame(self, container, tools=(SPAWN, EXEC), fake_launch=True):
         """The Frame as ft-layout sees it: plasmashell (pid 4242) running the desktop, its environ
@@ -159,7 +164,17 @@ class FromTheContainer(unittest.TestCase):
         def popen(cmd, **kwargs):
             self.launches.append(cmd)
             proc = Mock(pid=0)
-            if any(t in cmd for t in tools):
+            if any(t in cmd for t in tools) and self.hanging:
+                self.hanging -= 1
+
+                def hang(timeout=None):
+                    if timeout is None:   # (after its kill)
+                        return -9
+                    if self.during:
+                        self.during()
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                proc.wait.side_effect = hang
+            elif any(t in cmd for t in tools):
                 def on_host(timeout=None):
                     if self.during:   # (another request in the container, while this one's on its way)
                         self.during()
@@ -177,6 +192,8 @@ class FromTheContainer(unittest.TestCase):
             env = self.m.nested_env()
             if not env:
                 raise RuntimeError("the Frametop desktop isn't running")
+            if self.apply_hook:
+                self.apply_hook()
             self.sessions.append(env["DBUS_SESSION_BUS_ADDRESS"])
             return ["output.1.disable"]
 
@@ -196,6 +213,7 @@ class FromTheContainer(unittest.TestCase):
         stack.enter_context(patch.object(self.m, "apply_scales", side_effect=apply_scales))
         if fake_launch:
             stack.enter_context(patch.object(self.m.subprocess, "Popen", side_effect=popen))
+            stack.enter_context(patch.object(self.m.os, "killpg"))   # (a fake's pid is 0: never ours)
 
     def scale(self):
         out = io.StringIO()
@@ -213,7 +231,9 @@ class FromTheContainer(unittest.TestCase):
         # host-spawn itself, on the host's bus: distrobox-host-exec would download it when it wants a newer one
         self.assertEqual(self.launches, [["env", "-C", os.path.expanduser("~"),
                                           f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/host/run/user/{os.getuid()}/bus",
-                                          self.SPAWN, "--no-pty", self.ft_layout, "scale"]])
+                                          self.SPAWN, "--no-pty", self.ft_layout, "scale",
+                                          "--within", f"{self.m.HOST_SCALE_WITHIN:g}"]])
+        self.assertLess(self.m.HOST_SCALE_WITHIN, self.m.HOST_SCALE_TIMEOUT)   # (the host's ends first)
 
     def test_without_host_spawn_through_distrobox_host_exec(self):
         self.frame(container=True, tools=(self.EXEC,))
@@ -257,7 +277,7 @@ class FromTheContainer(unittest.TestCase):
                     status, out = self.scale()
                 self.assertLess(time.monotonic() - started, 10)
                 self.assertEqual(status, 1)
-                self.assertIn("didn't finish", out)
+                self.assertIn("gave up waiting", out)
                 pid = int(open(child).read())
                 for _ in range(50):   # (reaped by whoever adopted it)
                     try:
@@ -283,6 +303,52 @@ class FromTheContainer(unittest.TestCase):
         self.assertIn("already under way", asked[0][1])
         self.assertEqual(len(self.launches), 2)   # this one's, then the one asked for meanwhile
         self.assertEqual(len(self.sessions), 2)
+
+    def test_the_host_run_ends_itself_at_its_deadline(self):
+        # The launcher left behind doesn't end the host's run (flatpak's session helper keeps it going):
+        # the host's `scale --within` ends itself, what it started, and its hold on the layout lock.
+        self.frame(container=False, fake_launch=False)
+        child = os.path.join(self.tmp.name, "child")
+        self.apply_hook = lambda: subprocess.run(["sh", "-c", f"echo $$ > {child}; exec sleep 30"])
+        handler = signal.getsignal(signal.SIGALRM)
+        out = io.StringIO()
+        started = time.monotonic()
+        with contextlib.redirect_stdout(out):
+            status = self.m.main(["ft-layout", "scale", "--within", "0.5"])
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual((status, self.sessions), (1, []))
+        self.assertIn("didn't finish in 0.5 s", out.getvalue())
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+        self.assertEqual(signal.getsignal(signal.SIGALRM), handler)
+        with open(self.m.LOCK_PATH, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # (not held: raises if it were)
+        pid = int(open(child).read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_asked_again_during_a_run_that_timed_out_still_goes(self):
+        # A hide queued behind a host run that didn't answer: its pass still runs, after.
+        self.frame(container=True)
+        self.hanging = 1
+        asked = []
+        def another():
+            if not asked:
+                asked.append(self.scale())
+        self.during = another
+        status, out = self.scale()
+        self.assertIn("already under way", asked[0][1])
+        self.assertIn("gave up waiting", out)
+        self.assertEqual((status, len(self.launches), len(self.sessions)), (0, 2, 1), out)
+        self.assertFalse(os.path.exists(self.m.HOST_SCALE_AGAIN))
+
+    def test_a_host_that_keeps_hanging_gets_one_more_try(self):
+        self.frame(container=True)
+        self.hanging = 99
+        self.during = self.scale   # (asked again during every run)
+        status, out = self.scale()
+        self.assertEqual((status, len(self.launches), self.sessions), (1, 2, []), out)
+        self.assertIn("dropped", out)
+        self.assertFalse(os.path.exists(self.m.HOST_SCALE_AGAIN))
 
     def test_follow_after_a_command_hands_on_to_a_scale_run(self):
         # kwin_follow runs under the layout lock (reset, capture, save, use, desktopless' shown_again),
