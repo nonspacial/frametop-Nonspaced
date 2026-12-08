@@ -2101,6 +2101,31 @@ def touch_modifiers():
     check("touch: a key-down a full queue turned away sends nothing with its key-up; the next mapped tap sends both",
           (lost, [m for m in got if m.startswith("key 30 ")]), (True, ["key 30 1", "key 30 0"]))
 
+    # Two Meta taps' F24 guards (f24_guard), the queue draining between them. The first comes while the mapping
+    # keys' queue is full: the pair is refused whole, leaving no lost release behind. The second, once the queue
+    # has gone, sends both its down and its up (the refused down's loss ate the next guard's up: F24 stayed down
+    # in ft-screens). A third, with room in the queue but none in the socket, waits as a pair and goes in order.
+    typed()
+    limit = Room(r.screens_sock, 0)
+    r.screens_sock = limit
+    r.touch_keys.queue = ["key 48 0"] * touchmods.KEYS
+    key(META, 1); key(META, 0)
+    left = set(r.touch_keys.lost)
+    limit.free = None   # room again: the queue goes
+    got = until(lambda g: g.count("key 48 0") == touchmods.KEYS and not r.touch_keys.queue)
+    key(META, 1); key(META, 0)
+    got += until(lambda g: "key 125 0" in g, 1.0)
+    check("touch: a guard a full queue refused leaves no lost release; the next guard's down and up both reach ft-screens",
+          (left, [m for m in got if m != "key 48 0"]), (set(), ["key 125 1"] + F24 + ["key 125 0"]))
+    limit.free = 1   # the Meta's press goes; the guard finds no room and waits, its up behind its down
+    key(META, 1); key(META, 0)
+    waited = list(r.touch_keys.queue)
+    limit.free = None
+    got = until(lambda g: "key 125 0" in g)
+    r.screens_sock = limit.sock
+    check("touch: a guard with no room in the socket waits as a pair, and goes in order before Meta's release",
+          (waited, got), (F24 + ["key 125 0"], ["key 125 1"] + F24 + ["key 125 0"]))
+
     # What ft-screens' socket says of a datagram (touch_send): it went, it had no room (it goes again), or nobody
     # is listening (ft-screens isn't running), and a mapping's key that goes nowhere is lost, as one sent
     # straight there is (screens_key: False), not counted as gone.

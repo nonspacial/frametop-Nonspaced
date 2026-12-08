@@ -2168,10 +2168,10 @@ class Relay:
     def f24_guard(self):
         """F24 down and up on the desktop before a Meta's release, so it isn't a tap there (see the top).
         Marked as the relay's own guard ("key 194 1 guard"): ft-screens drops it where a touch modifier
-        is down (that keeps the tap from being one already, and a terminal would type it)."""
-        for value in (1, 0):
-            if not self.screens_key(KEY_F24, value, " guard"):
-                return  # ft-screens not running
+        is down (that keeps the tap from being one already, and a terminal would type it). The two go as a pair
+        (touchmods.Keys.pair), behind any keys that wait: refused whole when the queue is full, and a down that's
+        taken always has its up behind it."""
+        self.touch_keys.pair(KEY_F24, self.touch_send, time.monotonic(), " guard")
 
     def touch_tell(self, now):
         """ft-screens hears the touch set (touchmods.TouchSet), when it's due: empty while paused or
