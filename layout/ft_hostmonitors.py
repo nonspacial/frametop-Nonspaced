@@ -14,7 +14,12 @@ PC's answer as its `error` and in that monitor's `refused`: the monitor stays as
 ft_layout sends the plan whenever the panels change (connect, disconnect, set, remove, and
 before it starts their streams). Nothing here stops a stream: a PC that doesn't answer, or
 can't do it, is logged and its panels stream as before.
+
+Every call to the PC (this plan, and ft_pclayout's KDE layout) goes the way its streams go (reach():
+its Steam Link dongle's address on its route, as ft-stream picks it), with the token and pin of the
+host's own address.
 """
+import socket
 import time
 
 import ft_hostapi  # conf/, on ft_layout's path
@@ -203,9 +208,57 @@ def port_of(host):
                  if d.get("port") and not d.get("window") and (monitor_of(d) or d.get("app") == "monitor")), 0)
 
 
+ROUTE_PROBE_S = 1.0   # how long a direct address has to answer (ft-stream's Route waits as long)
+ROUTE_KEEP_S = 10.0   # one ft-layout's calls to a host reuse which address answered this long
+_routes = {}
+
+
+def answers(address, port, timeout):
+    """Whether `address` takes a connection on `port` within `timeout` seconds."""
+    try:
+        with socket.create_connection((address, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def reach(host):
+    """The address the host's display streams go to now, as ft-stream picks it (stream/ft-stream.cpp's
+    Route): route "network", its own; else its first direct address that answers (its Steam Link dongle
+    on the Frame's hotspot), else its own on route "auto", and None on route "dongle" (no stream goes
+    then either). A PC reached only through its dongle is asked there, never only at the address it
+    has on the home network. Kept ROUTE_KEEP_S."""
+    address = host["address"]
+    route = host.get("route", "auto")
+    direct = [a for a in host.get("direct") or [] if isinstance(a, str) and a]
+    if route == "network" or (not direct and route != "dongle"):
+        return address
+    port = ft_hostapi.web_ui_port(address, port_of(host))
+    key = (address, route, tuple(direct), port)
+    kept = _routes.get(key)
+    if kept and time.monotonic() - kept[1] < ROUTE_KEEP_S:
+        return kept[0]
+    got = next((a for a in direct if answers(a, port, ROUTE_PROBE_S)), None)
+    if got is None and route != "dongle":
+        got = address
+    _routes[key] = (got, time.monotonic())
+    return got
+
+
+def call(host, method, path=PATH, body=None, timeout=3.0, request=None):
+    """(HTTP status, answer) of one call to the host's Vibepollo: at reach()'s address, with the token
+    (and pin) of its own address, on its displays' instance (port_of). (0, None) when no address is up
+    (route dongle, its dongle not answering)."""
+    address = reach(host)
+    if address is None:
+        return 0, None
+    return (request or ft_hostapi.request)(address, method, path, body=body, timeout=timeout, port=port_of(host),
+                                           token_address=host["address"])
+
+
 def ask(host, timeout=3.0, request=None):
     """(HTTP status, answer) of the host's GET: its monitors, their modes and its plan."""
-    return (request or ft_hostapi.request)(host["address"], "GET", PATH, timeout=timeout, port=port_of(host))
+    return call(host, "GET", timeout=timeout, request=request)
 
 
 def sync(host, log, request=None):
@@ -225,7 +278,7 @@ def sync(host, log, request=None):
         body = plan_body(host, listed, virtual_streams(host))
         if body is None:
             return
-        status, answer = request(host["address"], "POST", PATH, body=body, timeout=20.0, port=port_of(host))
+        status, answer = call(host, "POST", body=body, timeout=20.0, request=request)
         error = answer.get("error") if isinstance(answer, dict) else None
         if status != 200:
             log(f"{name}: monitors not changed: {error or f'it answered {status}'}")
@@ -281,7 +334,7 @@ def _drop_plan(host, request=None):
     log goes on (" (it answered 500)", ": timed out"), or "" when it did."""
     request = request or ft_hostapi.request
     try:
-        status, _ = request(host["address"], "POST", PATH, body={"monitors": {}}, timeout=20.0, port=port_of(host))
+        status, _ = call(host, "POST", body={"monitors": {}}, timeout=20.0, request=request)
         return "" if status == 200 else f" (it answered {status})"
     except (OSError, ValueError) as e:
         return f": {e}"

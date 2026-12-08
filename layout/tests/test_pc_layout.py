@@ -100,6 +100,7 @@ class FakePC:
     def __init__(self, events, reply=None):
         self.events, self.reply, self.posted, self.asked, self.during_post = events, reply or answer(), [], [], None
         self.status = 200   # the GET's (0: the PC didn't answer)
+        self.post_timeouts = []   # each layout POST's
 
     def __call__(self, address, method, path, body=None, timeout=2.0, port=0, **kw):
         if method == "GET":
@@ -107,6 +108,8 @@ class FakePC:
             return self.status, self.reply if self.status == 200 else None
         if self.during_post:
             self.during_post()
+        if path == ft_pclayout.PATH:
+            self.post_timeouts.append(timeout)
         self.posted.append((path, body, address))
         self.events.append("layout" if path == ft_pclayout.PATH else f"POST {path}")
         return 200, {"status": True}
@@ -354,6 +357,96 @@ class WhatIsSent(unittest.TestCase):
                          ("above", "pc-s90d", "right"))
         self.assertEqual(ft_pclayout.kde_spot(host, answer(), panels_for(host), "pc-v2"), ("above", "pc-s90d", "centre"),
                          "snapped to nothing: the nearest")
+
+
+class TheGlowWithTheSwitchOff(unittest.TestCase):
+    """With the switch off, the glow is where the POST puts the virtual monitor (anchored_rects), not
+    where the rule alone has it."""
+
+    def setup(self, small_panel=None):
+        host = {"name": "PC", "address": "192.0.2.7", "monitors": False, "backend": "kscreen", "displays": [
+            {"id": "big", "client": "frametop-pc-1", "app": "display:BIG", "size": [3000, 1500]},
+            {"id": "va", "client": "frametop-pc-a", "app": "monitor", "size": [1000, 600]}]}
+        big = {"width": 3000, "height": 1500, "refresh_mhz": 60000}
+        small = {"width": 1000, "height": 600, "refresh_mhz": 60000}
+        # the desk: BIG, the primary, and SMALL right under BIG's left end
+        reply = {"backend": "kscreen", "monitors": [
+            {"id": "BIG", "on": True, "primary": True, "mode": big, "scale": 1.0, "position": {"x": 0, "y": 0}},
+            {"id": "SMALL", "on": True, "mode": small, "scale": 1.0, "position": {"x": 0, "y": 1500}}],
+            "frametop_clients": {"scale_percent": 100, "clients": {}}}
+        # the virtual monitor dragged under BIG at its left end in VR
+        left = -math.degrees(math.atan(1.0 / 2))
+        panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "va": flat(left, -1.1, 1.0, 0.6)}
+        if small_panel is not None:
+            host["displays"].append(dict({"id": "small", "client": "frametop-pc-2", "app": "display:SMALL",
+                                          "size": [1000, 600]}, **small_panel))
+            panels["small"] = flat(50.0, 0.0, 1.0, 0.6)   # beside BIG in VR: the switch off leaves it at its desk place
+        return host, reply, panels
+
+    def test_the_glow_names_the_monitor_its_on_after_the_push(self):
+        host, reply, panels = self.setup()
+        b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 0, "y": 2100}}, "past SMALL, which is in the way")
+        host["monitors"] = True   # (the rule's own: under BIG, at its left)
+        self.assertEqual(ft_pclayout.kde_spot(host, reply, panels, "va"), ("below", "big", "left"))
+        host["monitors"] = False
+        self.assertIsNone(ft_pclayout.kde_spot(host, reply, panels, "va"),
+                          "under SMALL in KDE, which has no panel here: no glow, not BIG's")
+
+    def test_on_a_monitor_with_a_shown_panel_it_glows_there(self):
+        host, reply, panels = self.setup({})
+        self.assertEqual(ft_pclayout.kde_spot(host, reply, panels, "va"), ("below", "small", "left"))
+        host, reply, panels = self.setup({"hidden": True})
+        self.assertIsNone(ft_pclayout.kde_spot(host, reply, panels, "va"), "its panel hidden: nothing to glow on")
+
+
+class TheStreamsRoute(unittest.TestCase):
+    """A PC reached through its Steam Link dongle: its GET and POSTs go where its streams go (ft-stream's
+    Route), with the token and pin of its own address."""
+
+    def setUp(self):
+        hm._routes.clear()
+        self.addCleanup(hm._routes.clear)
+        self.addCleanup(setattr, hm, "answers", hm.answers)
+        self.up = {"10.35.78.20"}   # the dongle answers; the home network's address doesn't
+        hm.answers = lambda address, port, timeout: address in self.up
+        self.calls = []
+
+    def request(self, address, method, path, body=None, timeout=2.0, port=0, token_address=None, **kw):
+        self.calls.append((method, address, token_address))
+        if address == "192.0.2.7":
+            return 0, None   # unreachable
+        return (200, answer()) if method == "GET" else (200, {"status": True})
+
+    def host(self, route):
+        h = pc()
+        h.update(route=route, direct=["10.35.78.20"])
+        return h
+
+    def test_route_dongle_with_only_the_direct_address_up(self):
+        ft_pclayout.send(self.host("dongle"), lambda h: panels_for(h), [].append, self.request)
+        self.assertEqual(self.calls, [("GET", "10.35.78.20", "192.0.2.7"), ("POST", "10.35.78.20", "192.0.2.7")])
+        self.calls.clear()
+        hm.sync(self.host("dongle"), [].append, self.request)
+        self.assertEqual({c for c in self.calls}, {("GET", "10.35.78.20", "192.0.2.7"), ("POST", "10.35.78.20", "192.0.2.7")})
+
+    def test_auto_takes_the_dongle_while_it_answers_and_network_never(self):
+        ft_pclayout.send(self.host("auto"), lambda h: panels_for(h), [].append, self.request)
+        self.assertEqual([c[1] for c in self.calls], ["10.35.78.20", "10.35.78.20"])
+        self.calls.clear()
+        hm._routes.clear()
+        self.up = set()
+        ft_pclayout.send(self.host("auto"), lambda h: panels_for(h), [].append, self.request)
+        self.assertEqual(self.calls, [("GET", "192.0.2.7", "192.0.2.7")], "its dongle down: its own address")
+        self.calls.clear()
+        self.up = {"10.35.78.20"}
+        ft_pclayout.send(self.host("network"), lambda h: panels_for(h), [].append, self.request)
+        self.assertEqual([c[1] for c in self.calls], ["192.0.2.7"])
+
+    def test_route_dongle_with_its_dongle_down_asks_nothing(self):
+        self.up = set()
+        ft_pclayout.send(self.host("dongle"), lambda h: panels_for(h), [].append, self.request)
+        self.assertEqual(self.calls, [])
 
 
 def flat(across, up, w, h, d=2.0):
@@ -860,6 +953,36 @@ class WhenItIsSent(unittest.TestCase):
         self.assertEqual(self.sent()[0]["off"], [], "off the off list before its stream starts")
         self.assertEqual(self.screens.words, ["reveal 101 slide"])
         self.assertEqual(self.sent()[-1], unnumbered(USERS))
+
+    def test_a_shows_first_layout_doesnt_wait_on_a_slow_pc(self):
+        """Its first layout (off the VR layout's off list) waits for the PC SHOW_ASK_S and SHOW_POST_S,
+        once, not a whole send's 35 s and its retry: the send after it's shown is a whole one."""
+        self.screens.running = [102, 103, 104]
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"][0]["hidden"] = True
+        self.m.save_layout(layout)
+        self.addCleanup(setattr, hm, "on_of", hm.on_of)
+        hm.on_of = lambda host, ids, log, request=None, **kw: set(ids)
+        self.m.set_hidden("101", False)
+        self.assertEqual(self.pc.post_timeouts, [self.m.SHOW_POST_S, ft_pclayout.POST_TIMEOUT_S])
+        self.assertEqual([t for _, t in self.pc.asked], [self.m.SHOW_ASK_S, ft_pclayout.ASK_S])
+        self.assertLessEqual(self.m.SHOW_ASK_S + self.m.SHOW_POST_S, 10.0)
+        self.pc.post_timeouts.clear()
+        self.pc.during_post = lambda: None
+        real = self.pc.__call__
+        busy = []
+
+        def slow(address, method, path, body=None, timeout=2.0, port=0, **kw):
+            if method == "POST" and path == ft_pclayout.PATH and timeout < ft_pclayout.POST_TIMEOUT_S:
+                busy.append(timeout)
+                return 503, {"error": "busy"}
+            return real(address, method, path, body, timeout, port, **kw)
+        ft_hostapi.request = slow
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"][0]["hidden"] = True
+        self.m.save_layout(layout)
+        self.m.set_hidden("101", False)
+        self.assertEqual(busy, [self.m.SHOW_POST_S], "a busy PC isn't asked again: the send after the show has it")
 
     def test_a_show_the_pc_doesnt_confirm_stays_to_do_again(self):
         """Its monitor not on in time (#23): no stream asked for, and the display stays

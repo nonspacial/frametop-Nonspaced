@@ -377,6 +377,12 @@ def _row_anchor(snaps, name):
 
 
 def anchored(got, ms, answer):
+    """{client: (x, y)} of anchored_rects' virtual monitors: their places in the body."""
+    rects = anchored_rects(got, ms, answer)
+    return {n: rects[n][:2] for n in (m["name"] for m in ms if m.get("virtual")) if n in rects}
+
+
+def anchored_rects(got, ms, answer):
     """The virtual monitors' places with the real ones where the PC's desk layout has them (the
     switch off): each at its snap point on (or beside) the monitor the rule put it on (or beside),
     that monitor at its desk place (a real one) or placed first (a virtual one). A row above or
@@ -387,7 +393,9 @@ def anchored(got, ms, answer):
     right, at its top. A row with a real monitor in it is fixed by that monitor's desk place: each
     other panel of it at its offset from that monitor in the row, both ways. Each virtual monitor
     placed shares an edge with another monitor (a corner isn't enough): one left touching only a
-    corner goes beside its nearest neighbour in its row, past what's in the way. {client: (x, y)}."""
+    corner goes beside its nearest neighbour in its row, past what's in the way. {name: (x, y, w, h)}
+    of every monitor in the PC's desktop then, real (at their desk places) and virtual: what's sent, and
+    what the glow shows (kde_spot)."""
     rects = desk_rects(answer)
     if not rects:
         return {}
@@ -467,7 +475,34 @@ def anchored(got, ms, answer):
         side = 1 if pos[name][0] > pos[on][0] else -1
         rects[name] = clear(_beside(under, w, h, side, point), (side, 0))
         return rects[name]
-    return {n: place(n, {n})[:2] for n in virtual}
+    for n in virtual:
+        place(n, {n})
+    return rects
+
+
+def _support(rects, name, members):
+    """Where `name`, of the row `members`, sits in `rects` (anchored_rects): (above|below, the monitor whose
+    edge it's on, left|centre|right, as _over places a row of that width there), or None: on no monitor's
+    edge, or off every snap point (pushed past one in the way)."""
+    r = rects.get(name)
+    if r is None:
+        return None
+    best = None
+    for o_name, o in rects.items():
+        if o_name in members:
+            continue
+        overlap = min(r[0] + r[2], o[0] + o[2]) - max(r[0], o[0])
+        kind = "above" if r[1] + r[3] == o[1] else "below" if o[1] + o[3] == r[1] else None
+        if kind and overlap > 0 and (best is None or overlap > best[0]):
+            best = (overlap, kind, o_name)
+    if best is None:
+        return None
+    _, kind, under = best
+    o = rects[under]
+    row = [rects[n] for n in members if n in rects and (rects[n][1] + rects[n][3] == o[1] if kind == "above" else rects[n][1] == o[1] + o[3])]
+    lo, hi = min(x[0] for x in row), max(x[0] + x[2] for x in row)
+    point = next((p for p in ("left", "centre", "right") if _over(o, hi - lo, 0, kind == "above", p)[0] == lo), None)
+    return (kind, under, point) if point else None
 
 
 def put_away_clients(host):
@@ -534,7 +569,7 @@ def _body_for(host, answer, panels, seq):
 ASK_S = 5.0   # how long a send waits for the PC's GET /api/frametop/monitors (its POST: POST_TIMEOUT_S)
 
 
-def send(host, panels, log, request=None, answer=None, centre=None, ask_timeout=ASK_S):
+def send(host, panels, log, request=None, answer=None, centre=None, ask_timeout=ASK_S, post_timeout=POST_TIMEOUT_S):
     """Sends the host its VR layout, made from its panels (`panels(host)`: {display id: panel in
     the head frame}, asked once the PC has answered). Only to a KDE PC (KScreen), on the instance of
     its displays (ft_hostmonitors.port_of). `answer`: its GET /api/frametop/monitors already (else
@@ -542,8 +577,9 @@ def send(host, panels, log, request=None, answer=None, centre=None, ask_timeout=
     desktop, or with None once it hasn't (asleep): ft_layout tells ft-screens the PC's centre panel
     (centre_panel), or only its panels. The clients of the virtual monitors it sized by a guess, the PC
     not having made them yet (pending_clients), when it took the layout (set(): none). `ask_timeout`: how
-    long its GET waits (a sleeping PC holds a send up that long). Never raises: what went wrong goes to
-    log()."""
+    long its GET waits (a sleeping PC holds a send up that long); `post_timeout`, its POST (shorter than
+    POST_TIMEOUT_S: a busy PC isn't asked again, the next send has it). The PC is asked where its streams
+    go (ft_hostmonitors.call). Never raises: what went wrong goes to log()."""
     if not applies(host):
         return set()
     request = request or ft_hostapi.request
@@ -571,9 +607,8 @@ def send(host, panels, log, request=None, answer=None, centre=None, ask_timeout=
         if frame_boot:
             body["boot"] = frame_boot
         for attempt in (1, 2):
-            status, reply = request(host["address"], "POST", PATH, body=body, timeout=POST_TIMEOUT_S,
-                                    port=ft_hostmonitors.port_of(host))
-            if status != 503 or attempt == 2:
+            status, reply = ft_hostmonitors.call(host, "POST", PATH, body=body, timeout=post_timeout, request=request)
+            if status != 503 or attempt == 2 or post_timeout < POST_TIMEOUT_S:
                 break
             time.sleep(BUSY_RETRY_S)   # busy (a virtual monitor being made): once more, after it
         if status != 200:
@@ -592,14 +627,16 @@ def send(host, panels, log, request=None, answer=None, centre=None, ask_timeout=
         return set()
 
 
-def send_all(hosts, panels, log, request=None, centre=None, ask_timeout=ASK_S):
+def send_all(hosts, panels, log, request=None, centre=None, ask_timeout=ASK_S, post_timeout=POST_TIMEOUT_S):
     """send() to each host that gets one, all at once (each may wait for its PC, its GET up to
-    `ask_timeout`): {host name: the clients send() sized by a guess} for the hosts with any."""
+    `ask_timeout`, its POST `post_timeout`): {host name: the clients send() sized by a guess} for the
+    hosts with any."""
     hosts = [h for h in {id(h): h for h in hosts}.values() if applies(h)]
     if not hosts:
         return {}
     with concurrent.futures.ThreadPoolExecutor(len(hosts)) as pool:
-        sent = list(pool.map(lambda h: send(h, panels, log, request, centre=centre, ask_timeout=ask_timeout), hosts))
+        sent = list(pool.map(lambda h: send(h, panels, log, request, centre=centre, ask_timeout=ask_timeout,
+                                            post_timeout=post_timeout), hosts))
     return {h.get("name") or h.get("address"): got for h, got in zip(hosts, sent) if got}
 
 
@@ -611,7 +648,10 @@ def kde_spot(host, answer, panels, display_id, join=None, broken=()):
     (#20's snap-point glow) shows it; a row of several panels over one monitor snaps as one
     (kde_layout.row_spot). `join`: the edge snap it has now (the display id it's snapped to, rel,
     point), in place of the one it's kept with; `broken`: the display ids whose joins to it won't
-    hold where it would drop, left out as the drop leaves them."""
+    hold where it would drop, left out as the drop leaves them. With the switch off, it's where the
+    POST puts it (anchored_rects: against the desk layout, past a monitor in the way), on the monitor
+    whose edge it's on there, at the snap point it's at there (none: at none). None as well when that
+    monitor has no shown panel here: a real one with no panel, or a hidden one, has nothing to glow."""
     ms, centre, by_name = monitors(host, answer, panels)
     name_of = {d: n for n, d in by_name.items()}
     name = name_of.get(display_id)
@@ -622,5 +662,11 @@ def kde_spot(host, answer, panels, display_id, join=None, broken=()):
     js = {n: j for n, j in joins(host, by_name).items() if n != name and not (by_name.get(n) in broken and j[0] == name)}
     if join and name_of.get(join[0]):
         js[name] = (name_of[join[0]], join[1], join[2])
-    spot = kde_layout.row_spot(kde_layout.arrange_joined(ms, (0.0, 0.0, 0.0), centre, js)["snaps"], name)
-    return (spot[0], by_name[spot[1]], spot[2]) if spot and by_name.get(spot[1]) else None
+    got = kde_layout.arrange_joined(ms, (0.0, 0.0, 0.0), centre, js)
+    spot = kde_layout.row_spot(got["snaps"], name)
+    if spot and not ft_hostmonitors.controls(host):
+        anchor = _row_anchor(got["snaps"], name)
+        members = {n for n in got["positions"] if _row_anchor(got["snaps"], n) == anchor}
+        spot = _support(anchored_rects(got, ms, answer), name, members)
+    shown = {d["id"] for d in connected_panels(host) if not d.get("hidden")}
+    return (spot[0], by_name[spot[1]], spot[2]) if spot and by_name.get(spot[1]) in shown else None

@@ -155,11 +155,12 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      the others in their panel's mode (Frametop's Vibepollo)
   ft-layout remote connect ID...     start their streams again (and keep them on)
   ft-layout remote disconnect ID...  stop their streams and panels until connected again
-  ft-layout remote pc-layout [N...]  (ft-screens) remote panels N moved: their KDE PCs' layouts
-                                     follow where their panels are (ft_pclayout; all: no N)
-  ft-layout remote pc-centre N...    (ft-screens) remote panels N went live with their PC's centre
-                                     panel unknown: the PC asked which is its primary, and
-                                     ft-screens told (`centre`), nothing else sent
+  ft-layout remote pc-layout [N...]  (ft-screens) remote panels N moved, or their streams went live:
+                                     their KDE PCs' layouts follow where their panels are, at
+                                     their outputs' live sizes (ft_pclayout; all: no N)
+  ft-layout remote pc-centre N...    (an older ft-screens) remote panels N went live with their
+                                     PC's centre panel unknown: the PC asked which is its
+                                     primary, and ft-screens told (`centre`), nothing else sent
   ft-layout remote pc-refresh NAME... [--resized=JSON]  (ft-layout's own) a KDE PC's layout went
                                      with a virtual monitor the PC hadn't made yet, sized by a guess
                                      (or, --resized, one whose stream started over at another size):
@@ -238,6 +239,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 LAYOUT_PATH = os.path.expanduser("~/.config/frametop-layout.json")
@@ -747,29 +749,34 @@ def send_hidden(sock, layout):
             return
 
 
+# A show's first layout (off the VR layout's off list, before its stream): how long it waits for each PC's
+# GET and POST. The send after the panel's back is a whole one.
+SHOW_ASK_S, SHOW_POST_S = 1.0, 5.0
+
 # One at a time: a hide or show and a profile's or the desktop's start, from loading the layout through
 # the streams and panels following it, so none goes on from what another left half done (#23).
-# After LOCK_PATH where both are held. Re-entrant within one ft-layout.
+# After LOCK_PATH where both are held (and after ft_remoteaway's). Re-entrant within one thread of an
+# ft-layout; another thread waits as another ft-layout does.
 SHOWN_LOCK = LOCK_PATH + ".shown"
-_shown_held = [0]
+_shown_held = threading.local()
 
 
 @contextlib.contextmanager
 def shown_state():
-    if _shown_held[0]:
-        _shown_held[0] += 1
+    if getattr(_shown_held, "depth", 0):
+        _shown_held.depth += 1
         try:
             yield
         finally:
-            _shown_held[0] -= 1
+            _shown_held.depth -= 1
         return
     with open(SHOWN_LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        _shown_held[0] = 1
+        _shown_held.depth = 1
         try:
             yield
         finally:
-            _shown_held[0] = 0
+            _shown_held.depth = 0
 
 
 def set_hidden(which, hidden):
@@ -855,7 +862,10 @@ def _set_hidden(which, hidden):
     back = [num for num in was_away if not remotes[num].get("off")]
     if hosts:
         sync_monitors(hosts)    # its monitor on in the plan,
-        send_pc_layouts(hosts)  # off the VR layout's off list,
+        # off the VR layout's off list (waiting a little for a slow PC, not a whole send's 35 s and its
+        # retry: the send after it's shown has it again, and the wait for its monitor below says if
+        # it's on),
+        send_pc_layouts(hosts, ask_timeout=SHOW_ASK_S, post_timeout=SHOW_POST_S)
         # and on, before its stream is asked for (else the PC refuses it); not on in time, it's hidden again
         # and stays to show: the PC told so, and the file left as it was, so the next show starts again
         # (each monitor on its own: one unplugged holds back only its own panel). A PC with no stream
@@ -1495,15 +1505,15 @@ def sync_monitors(hosts):
 PC_LAYOUT_LOCK = LOCK_PATH + ".pc-layout"
 
 
-def send_pc_layouts(hosts, refresh=True, ask_timeout=None):
+def send_pc_layouts(hosts, refresh=True, ask_timeout=None, post_timeout=None):
     """Each KDE PC's VR layout from its panels (ft_pclayout, #19), once they're placed: on connect,
     disconnect and remove, profile and desktop start, the headset back on (after the streams
     start, so none waits on it), a size or switch change, and when a PC panel's move ends (remote
     pc-layout). One ft-layout's sends at a time (PC_LAYOUT_LOCK), each numbered (its seq), so an
     older one never lands over a newer one. ft-screens is asked where the panels are only for a
     PC that answered. `ask_timeout`: how long each PC's GET waits (None: ft_pclayout's own), shorter where
-    something waits on the send (the headset back on: the streams)."""
-    import threading
+    something waits on the send (the headset back on: the streams); `post_timeout`, its POST (None:
+    ft_pclayout's own, POST_TIMEOUT_S), shorter where a later send follows anyway (a show)."""
     import ft_pclayout   # (its own module: a PC's KDE layout)
     forget_pc_spots()   # (the glow asks the PC afresh: what this sends changes it)
     if not any(ft_pclayout.applies(h) or pc_centre_word(h, None) for h in hosts):
@@ -1512,7 +1522,8 @@ def send_pc_layouts(hosts, refresh=True, ask_timeout=None):
     with open(PC_LAYOUT_LOCK, "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         pending = _send_pc_layouts(hosts, ft_pclayout, threading.Lock(), {}, learned,
-                                   ft_pclayout.ASK_S if ask_timeout is None else ask_timeout)
+                                   ft_pclayout.ASK_S if ask_timeout is None else ask_timeout,
+                                   ft_pclayout.POST_TIMEOUT_S if post_timeout is None else post_timeout)
     if learned:
         remember_backends(learned)   # (after the PC layout lock: a hide holds the shown lock, then that one)
     if pending and refresh:
@@ -1605,7 +1616,7 @@ def remember_backends(learned):
             log(f"{', '.join(sorted(learned))}: their desktops not saved: {e}")
 
 
-def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned, ask_timeout):
+def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned, ask_timeout, post_timeout):
 
     def connect():   # (under the lock)
         if not room:
@@ -1641,7 +1652,7 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned, ask_timeout):
     for h in {id(h): h for h in hosts}.values():
         if not ft_pclayout.applies(h):
             centre(h, None)
-    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre, ask_timeout=ask_timeout))
+    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre, ask_timeout=ask_timeout, post_timeout=post_timeout))
 
 
 def pc_key(host):
@@ -2082,7 +2093,7 @@ def _remote_command(args):
             running = remotes_running(sock) or {}
             for n, h, d in remote_displays(layout):
                 if h is host and n in running and not d.get("off"):
-                    sock.ask(f"remote {n} stop")
+                    sock.ask(f"remote {n} stop again")   # (not its end: its PC keeps its session)
                     start_remote(sock, n, h, d)
                     log(f"{d['id']}: starting over")
         except RuntimeError as e:
@@ -2376,8 +2387,9 @@ def _remote_command(args):
             sock = screens_socket()
             if rerouted and n in (remotes_running(sock) or {}):
                 # ft-screens starts a stream over only when what it passes changes, and a route's
-                # settings are ft-stream/ft-appless's own, so it starts over here, its panel where it is.
-                sock.ask(f"remote {n} stop")
+                # settings are ft-stream/ft-appless's own, so it starts over here, its panel where it is
+                # (not its end: its PC keeps its session).
+                sock.ask(f"remote {n} stop again")
             start_remote(sock, n, host, d)  # starts over with the new settings
         except RuntimeError as e:
             log(f"saved; not applied now: {e}")

@@ -136,6 +136,31 @@ class Away(unittest.TestCase):
         away.join()
         self.assertEqual(events, ["monitors back", "plans sent"])
 
+    def test_a_hide_during_the_wake_waits_for_it(self):
+        """A hide made between the wake's first layout and its streams starting (another ft-layout) waits
+        for the wake under the hide and show lock, then goes from what the wake left: the wake never
+        starts a stream, or sends a layout, for a panel hidden since it read the layout."""
+        self.m.SHOWN_LOCK = str(pathlib.Path(self.tmp.name) / "shown.lock")
+        ra = importlib.import_module("ft_remoteaway")
+        self.addCleanup(setattr, ra, "LOCK", ra.LOCK)
+        ra.LOCK = str(pathlib.Path(self.tmp.name) / "away.lock")
+        self.screens = Screens(set(), {101: "ok restored", 103: "ok", 104: "ok running"})
+        events, hider = [], []
+        ask = self.screens.ask
+        self.screens.ask = lambda text, timeout=10.0: (events.append(" ".join(text.split()[:3])) if " start" in text else None, ask(text, timeout))[1]
+        self.m._set_hidden = lambda which, hidden: events.append(f"hide {which}")
+
+        def send(hosts, refresh=True, ask_timeout=None, post_timeout=None):
+            events.append("layout")
+            if not hider:   # the wake's first send: the user hides panel 101 meanwhile
+                hider.append(threading.Thread(target=self.m.set_hidden, args=("101", True)))
+                hider[0].start()
+                hider[0].join(0.3)
+        self.m.send_pc_layouts = send
+        self.m.remote_command(["away", "off"])
+        hider[0].join(5)
+        self.assertEqual(events, ["layout", "remote 101 start", "remote 103 start", "remote 104 start", "layout", "hide 101"])
+
     def test_anything_else_is_the_usage(self):
         with self.assertRaisesRegex(RuntimeError, "remote away on\\|off"):
             self.m.remote_command(["away"])

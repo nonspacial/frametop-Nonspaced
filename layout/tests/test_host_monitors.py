@@ -206,7 +206,7 @@ class Sending(unittest.TestCase):
         self.replies = {"GET": (200, {"status": True, "monitors": list(listed().values())}),
                         "POST": (200, {"status": True})}
 
-    def request(self, address, method, path, body=None, timeout=2.0, port=0):
+    def request(self, address, method, path, body=None, timeout=2.0, port=0, **kw):
         self.sent.append((address, method, path, body, port))
         return self.replies[method]
 
