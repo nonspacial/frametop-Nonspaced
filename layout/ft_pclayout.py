@@ -8,7 +8,7 @@ answers GET /api/frametop/monitors). The result goes to the PC on POST /api/fram
 the token Frametop already has for its monitors:
 
   {"real_monitors": BOOL, "monitors": {ID: {"x", "y"}}, "virtual": {CLIENT: {"x", "y"}},
-   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}}
+   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}, "primary": ID|CLIENT, "hidden": [ID]}
 
 final places in one frame, anchored on a real monitor ("anchor": its id and its place in the frame:
 with the switch on the centre panel's monitor, the PC's primary; off, the desk's primary at its
@@ -34,10 +34,12 @@ monitor is still in its desk mode waiting for the plan's first stream; a size it
 it), else as they are on the PC now.
 
 A panel's monitor isn't in it while the panel has no place yet (not placed since it connected):
-neither placed nor off, so it stays as it is. A hidden panel still streams (at 1 Hz: ft-screens
-tells its stream its attention), so its monitor stays in the layout where it is, as if shown:
-turning it off would end that stream, and nothing here turns it on again when it's unhidden
-(hiding and unhiding move the rows in #23).
+neither placed nor off, so it stays as it is. A panel the user hides puts its monitor away
+(ft_hostmonitors.put_away, #23): a real one (the switch on) is off in the VR layout and the rest
+close up, the joined panel nearest its place standing in for it as the centre if it was the centre
+panel (kde_layout); a virtual one is left out, its stream stopped so the PC lets it go. Shown again,
+both come back where they were. With the switch off a hidden real monitor's panel is laid out as if
+shown (its stream goes on, slowly), and so is a panel desktopless mode hides.
 
 ft_layout sends it once the panels are placed (connect, profile and desktop start, the headset
 back on, a switch or size change), and when a PC display panel's move ends (ft-screens' "arrange
@@ -73,20 +75,37 @@ def is_virtual(d):
     return d.get("app") == "monitor" and not d.get("window")
 
 
-def shown_panels(host):
-    """The host's connected display panels of its monitors, real or virtual."""
+def connected_panels(host):
+    """The host's connected display panels of its monitors, real or virtual, hidden or not."""
     return [d for d in host.get("displays", []) if not d.get("off") and (ft_hostmonitors.monitor_of(d) or is_virtual(d))]
+
+
+def shown_panels(host):
+    """The host's connected display panels of its monitors whose monitors are in the VR layout: all
+    but those put away while hidden (ft_hostmonitors.put_away, #23)."""
+    return [d for d in connected_panels(host) if not ft_hostmonitors.put_away(host, d)]
+
+
+def primary_of(answer):
+    """The PC's primary monitor's id for its centre panel, from its GET /api/frametop/monitors: the one
+    of the desk layout it recorded (KDE, while one is), else the one now, so a primary turned off while
+    its panel's hidden (#23), the PC having handed its primary on, is still it. None: no primary."""
+    desk = answer.get("desk") if isinstance(answer.get("desk"), list) else None
+    return next((m.get("id") for m in (desk if desk is not None else answer.get("monitors") or [])
+                 if isinstance(m, dict) and m.get("id") and m.get("primary")), None)
 
 
 def centre_panel(host, answer):
     """The host's centre panel (GLOSSARY.md) for ft-screens' swaps and slides (#50): (the display id
     of the panel of its primary monitor, or None: no primary, or no connected panel of it here, so
     Screen 1 is its panels' centre; [the display ids of its connected display panels]). `answer`:
-    its GET /api/frametop/monitors, which says which monitor is primary, whatever its desktop. Of
-    two panels of the primary, the first shown; a hidden one is still the centre panel (hiding it
-    hands KDE's primary on, #23, not the centre)."""
-    shown = shown_panels(host)
-    primary = next((m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("id") and m.get("primary")), None)
+    its GET /api/frametop/monitors, which says which monitor is primary, whatever its desktop: the
+    one of the desk layout it recorded (KDE, while one is), else the one now, so hiding the centre
+    panel, which turns its monitor off and the PC's primary to another (#23), leaves it the centre
+    panel. Of two panels of the primary, the first shown; a hidden one is still the centre panel
+    (hiding it hands KDE's primary on, not the centre)."""
+    shown = connected_panels(host)
+    primary = primary_of(answer)
     mine = [d for d in shown if primary and ft_hostmonitors.monitor_of(d) == primary]
     centre = next((d for d in mine if not d.get("hidden")), mine[0] if mine else None)
     return (centre["id"] if centre else None), [d["id"] for d in shown]
@@ -169,34 +188,36 @@ def saved_panel(d, size):
 
 def monitors(host, answer, panels):
     """kde_layout.arrange's monitors for the host, in the PC's order (its real monitors as it
-    lists them, then Frametop's virtual ones), and the centre (its primary monitor): ([monitor],
+    lists them, then Frametop's virtual ones), and the centre (its primary monitor, primary_of's, as
+    centre_panel has it: Sol, #23 S4): ([monitor],
     centre, {name: the display id of its panel}). panels: {display id: its panel in the head
     frame, or None: no place yet}. A real monitor without a connected panel is off; one whose
-    panel has no place yet is left out (unknown: neither placed nor off). A hidden panel is laid
-    out as if shown: it still streams."""
+    panel has no place yet is left out (unknown: neither placed nor off). One whose panels are all
+    put away while hidden (#23) is off too, as hidden, at its panel's place if it has one, so a joined
+    panel stands in for it if it's the centre; a virtual one is left out. Any other hidden panel is
+    laid out as if shown: it still streams."""
     out, by_name = [], {}
-    shown = shown_panels(host)
-    centre = None
+    shown = connected_panels(host)
+    centre = primary_of(answer)
     for m in answer.get("monitors") or []:
         mid = m.get("id")
         if not mid:
             continue
-        if m.get("primary") and centre is None:
-            centre = mid
         mine = [d for d in shown if ft_hostmonitors.monitor_of(d) == mid]
+        away = bool(mine) and all(ft_hostmonitors.put_away(host, d) for d in mine)
         placed = [d for d in mine if panels.get(d["id"])]
-        if mine and not placed:
+        if mine and not placed and not away:
             continue  # its panel isn't placed yet: unknown
         d = next((d for d in placed if not d.get("hidden")), placed[0] if placed else None)
         size = real_size(host, m) or (logical(*d["size"], float(m.get("scale") or 1.0)) if d and d.get("size") else None)
         if size is None:
             continue  # off, and nothing says its size: it stays as it is
-        out.append({"name": mid, "size": size, "panel": panels[d["id"]] if d else None, "hidden": False})
+        out.append({"name": mid, "size": size, "panel": panels[d["id"]] if d else None, "hidden": away})
         if d:
             by_name[mid] = d["id"]
     for d in shown:
-        if not is_virtual(d) or not d.get("client") or not panels.get(d["id"]):
-            continue  # (not placed yet: unknown)
+        if not is_virtual(d) or not d.get("client") or not panels.get(d["id"]) or ft_hostmonitors.put_away(host, d):
+            continue  # (not placed yet: unknown; put away: let go)
         w, h = (int(v) // 2 * 2 for v in d.get("size", [2560, 1440]))  # as its stream asks (ft_layout.stream_size)
         out.append({"name": d["client"], "size": logical(w, h, virtual_scale(answer, d["client"], w, h)),
                     "panel": panels[d["id"]], "hidden": False, "virtual": True})
@@ -210,7 +231,7 @@ def joins(host, by_name):
     name: display id}, as monitors() gives it."""
     name_of = {d: n for n, d in by_name.items()}
     out = {}
-    for d in shown_panels(host):
+    for d in connected_panels(host):
         j = d.get("join")
         if isinstance(j, dict) and d["id"] in name_of and name_of.get(j.get("to")) and j.get("to") != d["id"]:
             out[name_of[d["id"]]] = (name_of[j["to"]], j.get("rel"), j.get("point"))
@@ -373,11 +394,21 @@ def body_for(host, answer, panels, seq=None):
             "monitors": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n not in virtual},
             "virtual": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n in virtual},
             "off": [n for n in got["off"] if n not in virtual], "seq": seq}
+    # those off for their hidden panels, not for having none (#23, Sol S12): while one is, the PC lets a
+    # virtual monitor keep its desktop on, every real monitor off
+    hidden = sorted(m["name"] for m in ms if m.get("hidden") and not m.get("virtual") and m["name"] in body["off"])
+    if hidden:
+        body["hidden"] = hidden
     # Its frame anchored on the centre panel's monitor (the PC's primary): the PC writes every
     # place relative to where that one is live, so KDE moving the whole desktop never mixes frames.
     anchor = got["primary"] if got["primary"] in body["monitors"] else next(iter(sorted(body["monitors"])), None)
     if anchor:
         body["anchor"] = {"id": anchor, **body["monitors"][anchor]}
+    # The PC's primary (Sol, #23 S3): the centre panel's monitor, or while it's hidden the one standing in
+    # for it (kde_layout), by its id or a virtual monitor's client; the PC makes it KDE's primary and
+    # checks it, and puts its own back with the desk layout.
+    if got["primary"] in body["monitors"] or got["primary"] in body["virtual"]:
+        body["primary"] = got["primary"]
     return body
 
 

@@ -83,7 +83,7 @@ layout/ft-layout pin N|all left|right|head|dashboard   # pin as they are now; un
 layout/ft-layout plan       # print the arrangement as JSON (no VR needed)
 layout/ft-layout scale      # per-screen scale, positions (as the screens are around you), and taskbar screen, to KWin
 layout/ft-layout toggle     # hide or show all screens
-layout/ft-layout hide N|all # hide a screen on its own, whatever the visibility mode; show N|all brings it back, hidden lists them
+layout/ft-layout hide N|all # hide a screen on its own, whatever the visibility mode (its joined row closes up); show N|all brings it back, hidden lists them
 display-settings/install.sh # Reset Screen Layout and Hide/Show Screens, and the Meta+Shift+R shortcut
 ```
 

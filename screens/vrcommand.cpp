@@ -50,6 +50,17 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     float(&r)[12] = parsed.r;
     const int got = parsed.got;
     switch (verb) {
+    case vrcmd::Park: {
+        // a PC monitor's panel hidden with its monitor put away, no stream (#23): its place kept
+        if (n < 1 || !(parsed.w > 0 && parsed.da > 0 && parsed.db >= 0))
+            return (void)std::snprintf(reply, size, "error park <screen> x y z yaw pitch roll metres height curve");
+        const bool keep = !std::strcmp(word, "keep");   // (a place it has already stays)
+        bool kept = false;
+        if (!ParkHidden(n - 1, PanelPose(x, y, z, yaw, pitch, roll), parsed.w, parsed.da, parsed.db, keep, &kept))
+            return (void)std::snprintf(reply, size, "error screen %d has its panel: place it", n);
+        std::snprintf(reply, size, kept ? "ok kept" : "ok");
+        return;
+    }
     case vrcmd::Place: {
         Screen *s = Find(n);
         if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
@@ -375,8 +386,12 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
         const Screen *one = std::strcmp(word, "all") ? Find(std::atoi(word)) : nullptr;
         if (std::strcmp(word, "all") && (!one || one->floating))
             return (void)std::snprintf(reply, size, "error no screen %s", word);
-        EachScreen(word, [&](Screen &s) { s.alone = hide; });
+        std::vector<int> each;
+        EachScreen(word, [&](Screen &s) { s.alone = hide, each.push_back(ScreenIndexOf(s)); });
         UpdateVisibility();
+        // the user's own hide or show: joined rows close up or open out, and KDE follows (#23, vrhideslide.cpp)
+        if (parsed.slide)
+            for (int i : each) SlideHidden(i, !hide);
         std::snprintf(reply, size, "ok");
         return;
     }
@@ -507,7 +522,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   wrist <degrees>           a pinned screen shows while you see its front within this
 //   gesture <left|right> <degrees>   the gesture mode: look within this of that controller
 //   hide | show | toggle      the manual switch (see g_manual)
-//   conceal <screen|all> | reveal <screen|all>   a screen hidden on its own, whatever the mode
+//   conceal <screen|all> [slide] | reveal <screen|all> [slide]   a screen hidden on its own, whatever the mode;
+//                 slide: the user's own, so its joined row closes up or opens out (#23)
 //   concealed     -> "ok [<screen> ...]"   the screens hidden on their own
 //   controllers always|outside_games|dashboard   when controllers' lasers work the screens
 //   steamvrmode <gamepad 0|1> <theater app id|0> 0 [<steam page in theater 0|1> [<game in theater app id|0>]]   ft-dashpatch:

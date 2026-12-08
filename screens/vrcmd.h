@@ -26,7 +26,7 @@ enum Verb {
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet, Tilt, Centre,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet, Tilt, Centre, Park,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
@@ -56,6 +56,7 @@ struct Cmd {
     double da = 0, db = 0;                // carryturn
     char appId[128] = {};                 // floatapp: the window's app (ft-floatd's desktop file name); `on`: "asked"
     char host[64] = {};                   // centre: the PC (ft-layout's key for it)
+    bool slide = false;                   // conceal, reveal: "slide", a user's own hide or show: joined rows slide (#23)
     const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ");
                                           // centre: the PC's display panels (screen numbers, after the centre's)
 };
@@ -69,7 +70,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 inline Group GroupOf(Verb v) {
     switch (v) {
     case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock:
-    case Join: case Joins: case KdeSpotSet: case Tilt: case Centre:
+    case Join: case Joins: case KdeSpotSet: case Tilt: case Centre: case Park:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -113,6 +114,17 @@ inline bool ScreenNumbers(const char *s, bool none = false) {
 
 inline Verb Parse(const char *cmd, Cmd &c) {
     float *r = c.r;
+    // "park N X Y Z YAW PITCH ROLL METRES HEIGHT CURVE": a PC monitor's panel hidden with its monitor put
+    // away has no stream and so no panel: its place kept (as `place` takes it), a ghost its row closes over
+    // until it's shown (#23); w the width, da the height, db the curve; word "keep": a place it has already
+    // stays (a display connected again, the headset back on: Sol, #23 round 2)
+    if (char more; !std::strncmp(cmd, "park ", 5)) {
+        c.word[0] = 0;
+        const int got = std::sscanf(cmd, "park %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %15s %c", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch,
+                                    &c.roll, &c.w, &c.da, &c.db, c.word, &more);
+        if (got == 10 || (got == 11 && !std::strcmp(c.word, "keep"))) return Park;
+        c.word[0] = 0;
+    }
     if (std::sscanf(cmd, "place %d %lf %lf %lf %lf %lf %lf", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch, &c.roll) == 7)
         return Place;
     if (std::sscanf(cmd, "width %d %lf", &c.n, &c.w) == 2) return Width;
@@ -179,7 +191,14 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "gesture %15s %lf", c.hand, &c.w) == 2) return Gesture;
     if (std::strcmp(cmd, "gamepadpill") == 0) return GamepadPill;
     if (std::strncmp(cmd, "concealed", 9) == 0) return Concealed;
-    if (std::sscanf(cmd, "conceal %15s", c.word) == 1 || std::sscanf(cmd, "reveal %15s", c.word) == 1) return ConcealReveal;
+    // "conceal N|all [slide]", "reveal N|all [slide]": slide, the user's own (ft-layout hide, Frametop Settings), so
+    // the joined rows close up or open out (#23); a profile's or desktopless mode's slides nothing
+    if (!std::strncmp(cmd, "conceal ", 8) || !std::strncmp(cmd, "reveal ", 7)) {
+        char extra[16] = {}, more = 0;
+        const int got = std::sscanf(std::strchr(cmd, ' ') + 1, "%15s %15s %c", c.word, extra, &more);
+        c.slide = got == 2 && !std::strcmp(extra, "slide");
+        if (got == 1 || c.slide) return ConcealReveal;
+    }
     if (!std::strncmp(cmd, "hide", 4) || !std::strncmp(cmd, "show", 4) || !std::strncmp(cmd, "toggle", 6))
         return HideShowToggle;
     if (std::sscanf(cmd, "pause %15s", c.word) == 1) return Pause;

@@ -716,9 +716,15 @@ class Backend(QObject):
 
     @Slot(str, bool)
     def setShown(self, display_id, shown):
-        n, d = self._edit(display_id, lambda d: d.pop("hidden", None) if shown else d.__setitem__("hidden", True))
-        if n is not None and self._running and not d.get("off"):
-            self._ask(f"{'reveal' if shown else 'conceal'} {n}")
+        """Its panel hidden or shown again by the user (ft-layout hide N, show N; #23): its joined row
+        closes up or opens back out, and a PC monitor's panel turns its monitor off while it's hidden
+        (ft_hostmonitors.put_away), so ft-layout saves it and does the rest, ft-screens running or not."""
+        try:
+            n, _, _ = ft_layout.find_display(ft_layout.load_layout(), display_id)
+        except RuntimeError as e:
+            self.message.emit(str(e), True)
+            return
+        self._run("Showing the display" if shown else "Hiding the display", "show" if shown else "hide", str(n))
 
     @Slot(str)
     def removeDisplay(self, display_id):
