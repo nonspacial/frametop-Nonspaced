@@ -105,7 +105,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout launchers                write each profile's launcher entry again (and drop stale ones)
   ft-layout plan                     print the arrangement as JSON (no VR needed)
   ft-layout scale                    per-screen scale, positions (as the screens are around
-                                     you), and primary to KWin
+                                     you), and primary to KWin; run in Frametop's container (as
+                                     ft-screens runs it), it does that on the host, which runs
+                                     `scale --within SECONDS`: ended at that deadline
   ft-layout screen-args              ft-screens' --screen arguments for the session script
   ft-layout remote-view              the primary screen's place in the workspace, for the VNC bridge
   ft-layout toggle                   hide or show all screens (ft-screens)
@@ -227,6 +229,8 @@ import json
 import math
 import os
 import re
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -247,6 +251,14 @@ LOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "ft-layout
 # what ft-screens runs after the screens moved or one changed its resolution, and one dropped left
 # KWin's outputs where they were, a wider screen lying over its neighbours (2026-11-29).
 SCALE_LOCK_WAIT = 20.0
+# `scale` from Frametop's container goes to the host (scale_from_container, #60): the host run's own deadline
+# (`scale --within`: its lock wait and kscreen-doctor runs, with room), how long the container waits for it
+# (longer: the host's ends first), held while one is on its way, and asked for again meanwhile.
+HOST_SCALE_WITHIN = 80.0
+HOST_SCALE_TIMEOUT = 90.0
+HOST_SCALE_DEADLINE_EXIT = 124   # the host run's exit at its deadline (as coreutils' timeout); ft-layout's own are 0-2
+HOST_SCALE_PENDING = LOCK_PATH + ".host"
+HOST_SCALE_AGAIN = LOCK_PATH + ".host-again"
 FLOAT = "\0frametop_float"  # ft-floatd: the apps' windows (profiles)
 # Streams only (FT_STREAMS_ONLY=1 in the session): ft-screens runs without KWin and Plasma, so
 # it shows the remote displays and no screens of the desktop. The session script keeps this
@@ -266,6 +278,7 @@ sys.path.insert(0, os.path.join(REPO, "conf"))
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (JSON files read and written safely)
 import ftipc  # noqa: E402  (questions to the datagram sockets)
+import fthost  # noqa: E402  (commands on the SteamOS host, from the container)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import layout_geometry  # noqa: E402  (where the screens go, as pure math)
 import kde_layout  # noqa: E402  (the KDE layout from where the panels are, as pure math)
@@ -2634,6 +2647,108 @@ def nested_env():
     return None
 
 
+def kwin_on_host():
+    """Whether KWin's step goes to the host from this run (#60): ft-screens runs in Frametop's container
+    and starts its ft-layout runs there, in the container's own user namespace, where the desktop's
+    /proc/<pid>/environ can't be read (nested_env finds no desktop) and there's no kscreen-doctor. The
+    host has both, as an ssh shell or Frametop Settings does. Not in streams only: no KWin anywhere."""
+    return fthost.in_container() and not streams_only() and nested_env() is None
+
+
+def scale_host_command():
+    """`ft-layout scale` as it runs on the host, from the container. host-spawn itself where the
+    container has it: distrobox-host-exec downloads it first when it wants a newer one, with no deadline
+    (Sol, #60 S1), and its session bus is the host's under /run/host, as distrobox-host-exec gives it.
+    Else distrobox-host-exec (fthost); with neither, an error that says so."""
+    me = os.path.join(REPO, "layout", "ft-layout")
+    spawn = shutil.which("host-spawn")
+    if spawn:
+        return ["env", "-C", os.path.expanduser("~"),
+                f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/host/run/user/{os.getuid()}/bus", spawn, "--no-pty", me, "scale",
+                "--within", f"{HOST_SCALE_WITHIN:g}"]
+    cmd = fthost.host_command(me, "scale", "--within", f"{HOST_SCALE_WITHIN:g}")
+    if cmd[0] == me:
+        raise RuntimeError("the Frametop desktop can't be reached from Frametop's container: "
+                           "no host-spawn or distrobox-host-exec to run ft-layout scale on the host")
+    return cmd
+
+
+def scale_from_container():
+    """`ft-layout scale` on the host (scale_host_command), one at a time: asked for while one is on its
+    way (HOST_SCALE_PENDING held), it's asked for again (HOST_SCALE_AGAIN) and that one runs it once more
+    after its own. The host run ends itself at HOST_SCALE_WITHIN (scale_within): flatpak's session helper
+    keeps it going when its launcher here ends (Sol, #60 round 2). This side waits HOST_SCALE_TIMEOUT,
+    then ends the launcher and whatever it started here (a download of host-spawn) and gives up waiting.
+    The host run's own deadline (HOST_SCALE_DEADLINE_EXIT) counts as a timeout too. Asked for again behind
+    a run that timed out, it still goes, once (S3); one asked for behind that one too, if it times out as
+    well, is dropped, said in the log. Exit status: the host run's; 1 on a timeout."""
+    cmd = scale_host_command()
+    open(HOST_SCALE_AGAIN, "w").close()
+    status, timeouts = 0, 0
+    while True:
+        with open(HOST_SCALE_PENDING, "w") as pending:
+            if not take_lock(pending):
+                log("kwin: a run on the host is already under way; it does this one too")
+                return 0
+            while os.path.exists(HOST_SCALE_AGAIN):
+                if timeouts > 1:
+                    try:
+                        os.unlink(HOST_SCALE_AGAIN)
+                    except FileNotFoundError:
+                        pass
+                    log("kwin: the host didn't answer twice; dropped the run asked for meanwhile")
+                    return 1
+                try:
+                    os.unlink(HOST_SCALE_AGAIN)
+                except FileNotFoundError:
+                    pass
+                try:
+                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
+                except OSError as e:
+                    log(f"kwin: can't run on the host: {e}")
+                    return 1
+                try:
+                    status = proc.wait(timeout=HOST_SCALE_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    if proc.pid > 0:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                    proc.wait()
+                    log(f"kwin: gave up waiting {HOST_SCALE_TIMEOUT:g} s for ft-layout scale on the host "
+                        f"(it ends itself at {HOST_SCALE_WITHIN:g} s)")
+                    status, timeouts = 1, timeouts + 1
+                if status == HOST_SCALE_DEADLINE_EXIT:   # (the host's own deadline: a timeout too, Sol #60 round 3)
+                    status, timeouts = 1, timeouts + 1
+        if not os.path.exists(HOST_SCALE_AGAIN):   # (asked for after the last look, while this held it)
+            return status
+
+
+class ScaleDeadline(BaseException):
+    """scale_within's alarm: a BaseException, so no `except` in the KWin step (RuntimeError, OSError)
+    takes it for its own; subprocess.run ends its child (kscreen-doctor) on the way out."""
+
+
+def scale_within(argv, seconds):
+    """`ft-layout scale --within SECONDS`, as the container starts it on the host: main(argv), ended at
+    `seconds` with what it started, its hold on the layout lock let go. Flatpak's session helper keeps a
+    host command going after its launcher in the container is gone (Sol, #60 round 2), so the deadline is
+    the host run's own."""
+    def ring(signum, frame):
+        raise ScaleDeadline()
+    before = signal.signal(signal.SIGALRM, ring)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        return main(argv)
+    except ScaleDeadline:
+        log(f"kwin: ft-layout scale didn't finish in {seconds:g} s; ended")
+        return HOST_SCALE_DEADLINE_EXIT
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def outputs(env):
     """KWin's outputs for the screens, in screen order (WL-0, WL-1, ...)."""
     try:
@@ -2848,7 +2963,17 @@ def kwin_follow():
         changes = apply_scales()
         log("kwin: " + (" ".join(changes) if changes else "unchanged"))
     except RuntimeError as e:
-        log(f"kwin: {e}")
+        if not kwin_on_host():
+            log(f"kwin: {e}")
+            return
+        # `ft-layout scale` here, which takes it to the host (scale_from_container), started, not waited
+        # on: this run holds the layout lock, which the host's run waits for.
+        try:
+            subprocess.Popen([os.path.join(REPO, "layout", "ft-layout"), "scale"], stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+            log("kwin: on the host")
+        except OSError as err:
+            log(f"kwin: {err}")
 
 
 def remote_view():
@@ -2896,6 +3021,19 @@ def main(argv):
         print(__doc__.split("Usage")[1].split("\n", 1)[1])
         return 0 if len(argv) >= 2 else 2
     cmd = argv[1]
+    if cmd == "scale" and argv[2:3] == ["--within"]:   # (on the host, from the container: scale_host_command)
+        try:
+            seconds = float(argv[3])
+        except (IndexError, ValueError):
+            print("usage: ft-layout scale [--within SECONDS]", file=sys.stderr)
+            return 2
+        return scale_within(argv[:2], seconds)
+    if cmd == "scale" and kwin_on_host():   # (in ft-screens' container: on the host, which waits for the lock)
+        try:
+            return scale_from_container()
+        except RuntimeError as e:
+            log(f"error: {e}")
+            return 1
     try:
         if cmd == "plan":
             layout = load_layout()
