@@ -243,6 +243,19 @@ class Keys:
         self.queue.append(msg)
         return self.flush(send, now) != NOBODY or not mine
 
+    def pair(self, code, send, now, word=""):
+        """Key `code` down and up as one ("key C 1", then "key C 0", `word` after each: the relay's F24 guard),
+        after what waits. A full queue refuses both, and the pair leaves no lost release behind (put would keep
+        its down's loss, to eat the up of the next pair that went straight there). Once its down is taken, its
+        up is too, behind it, whatever room the socket has. True if it went or waits, False if refused or nobody
+        was listening."""
+        if len(self.queue) >= KEYS:
+            self.lost.discard((code, word))
+            return False
+        mine = not self.queue
+        self.queue += [f"key {code} 1{word}", f"key {code} 0{word}"]
+        return self.flush(send, now) != NOBODY or not mine
+
     def flush(self, send, now):
         """What waits goes, in order, until the socket has no room: True once nothing waits; NOBODY if nobody
         was listening for the first (it, and the rest, went nowhere: nothing of them is down there)."""

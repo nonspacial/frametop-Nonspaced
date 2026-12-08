@@ -6645,6 +6645,14 @@ void ftvr::MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREven
 // A hand's laser mouse that went off with no leave (its grip: SteamVR's laser off): its aim goes, and with the
 // right's the touch's modifier and beam (touchmods.h's ft_touch_aim_gone). Each tick, after the panels' events.
 static void AimLaserOff() {
+    static std::vector<uint32_t> holders;   // (what each device holds: ft_touch_aim_held)
+    holders.clear();
+    holders.push_back(g_press.buttons ? g_press.device : kNone);
+    holders.push_back(LayoutHolder());
+    for (const auto &[i, s] : g_screens) {
+        if (s.drag != Drag::None) holders.push_back(s.dragDevice);
+        if (s.barPressMs >= 0) holders.push_back(s.barPressDevice);
+    }
     for (int h = 0; h < FT_HANDS; ++h) {
         HandAim &a = g_handAim[h];
         Mat now;
@@ -6655,7 +6663,7 @@ static void AimLaserOff() {
             moved += (a.heardAt.m[k][3] - now.m[k][3]) * (a.heardAt.m[k][3] - now.m[k][3]);
         }
         const double turned = std::acos(std::clamp(dot, -1.0, 1.0)) * 180 / M_PI;
-        const bool held = g_press.buttons && g_press.device == a.device;
+        const bool held = ft_touch_aim_held(a.device, holders.data(), int(holders.size()), kNone);
         if (!ft_touch_aim_gone(uint32_t(std::min<int64_t>(NowMs() - a.heardMs, UINT32_MAX)), turned, std::sqrt(moved), held)) continue;
         std::printf("screen %d: the %s laser's mouse went off there (it moved, and SteamVR said nothing of it): no aim\n",
                     a.aim.panel + 1, h == FT_HAND_RIGHT ? "right" : "left");

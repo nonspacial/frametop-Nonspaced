@@ -779,10 +779,16 @@ static inline void ft_touch_remote_blur(struct ft_touch *t, struct ft_holds *h, 
 // modifiers come up first, on the target they went down on, their own way (ft_touch_letgo_keys: a lone Alt's
 // F24 first; a bare Alt-up there opened an app's menu), and still touched hold nothing until let go; then
 // remote display `typing`, where typing is (-1: none), is blurred, now holding nothing of the touch's; then
-// nobody holds anything anywhere. (The desktop's keys come up after: release_keys.)
+// someone of a Together room's keys come up where they're still held (another remote display: clearing their
+// hold left their key down on its host with nobody holding it); then nobody holds anything anywhere. (The
+// desktop's keys come up after: release_keys.)
+static inline bool ft_touch_peer_send(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_io *io, int target, uint32_t code,
+                                      bool pressed);
 static inline void ft_touch_release_all(struct ft_touch *t, struct ft_holds *h, const struct ft_touch_io *io, int typing) {
     ft_touch_send_step(t, h, io, ft_touch_letgo_keys(t, ft_holds_other_mods(h, t->on, FT_BY_TOUCH)));
     if (typing >= 0) ft_touch_remote_blur(t, h, io, typing);
+    for (unsigned i = h->n; i-- > 0;)   // (a hold let go is swapped for the last, which was seen already)
+        if (h->h[i].by & FT_BY_PEER) ft_touch_peer_send(t, h, io, h->h[i].target, h->h[i].code, false);
     ft_holds_clear(h);
 }
 
@@ -895,6 +901,17 @@ static inline void ft_touch_aim_leave(struct ft_touch_aim *a, uint64_t overlay) 
 #define FT_TOUCH_AIM_MOVE_M 0.03
 static inline bool ft_touch_aim_gone(uint32_t quiet_ms, double turned, double moved, bool held) {
     return !held && quiet_ms >= FT_TOUCH_AIM_QUIET_MS && (turned >= FT_TOUCH_AIM_TURN_DEG || moved >= FT_TOUCH_AIM_MOVE_M);
+}
+// Whether controller `dev` holds something (ft_touch_aim_gone's `held`): it's one of the n `holders`, the devices
+// of the laser's press, each panel's drag or carry, each bar's waiting press, and Move All Windows' held panel
+// (`none`, OpenVR's k_unTrackedDeviceIndexInvalid, for one that's off). Y's move-all uses its press up with no
+// laser press, and its panel follows the laser, so SteamVR may send no move: counting the press alone cleared
+// the aim mid-carry.
+static inline bool ft_touch_aim_held(uint32_t dev, const uint32_t *holders, int n, uint32_t none) {
+    if (dev == none) return false;
+    for (int i = 0; i < n; ++i)
+        if (holders[i] == dev) return true;
+    return false;
 }
 
 // Whether a leave by device `dev` is the leave of the aim device `mine` set (the hand's own controller): that
