@@ -6,8 +6,8 @@
 //   Each word names its PC and replaces that PC's panels whole: one left out (set to another app, removed)
 // isn't the PC's any more, and a centre panel that isn't leaves its PC's centre unknown. A word that
 // couldn't ask the PC (asleep) keeps the centre it had while its panels are the same, else leaves it
-// unknown, and an unknown one is asked again when one of its panels goes live (Known; ft-layout remote
-// pc-centre). Nothing else changes them: a panel stopped and made again at its number (a route change,
+// unknown, and an unknown one is told again when one of its panels goes live (its PC's layout sent then,
+// pclayoutqueue.h, tells it). Nothing else changes them: a panel stopped and made again at its number (a route change,
 // new settings) is still its PC's, with the same centre (#50).
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
 #pragma once

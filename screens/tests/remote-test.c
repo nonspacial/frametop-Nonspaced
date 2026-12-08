@@ -162,6 +162,15 @@ static int fake_stream(const char *host, const char *app) {
         else if (!strncmp(m, "key ", 4) && strstr(m, " touch")) note("tkey", getpid(), host, app);   // (a touch modifier's)
         else if (!strncmp(m, "key ", 4)) note("key", getpid(), host, app);
         else if (!strncmp(m, "peerkey ", 8)) note("Key", getpid(), host, app);
+        else if (!strcmp(m, "quit")) note("quit", getpid(), host, app);   // (to start over)
+        else if (!strcmp(m, "quit end")) note("Quit", getpid(), host, app);   // (its panel goes)
+    }
+    // what came before the SIGTERM it read too, as ft-stream does on its way out
+    for (char m[256]; open;) {
+        const ssize_t n = recv(3, m, sizeof m - 1, MSG_DONTWAIT);
+        if (n <= 0) break;
+        m[n] = 0;
+        if (!strcmp(m, "quit") || !strcmp(m, "quit end")) note(m[4] ? "Quit" : "quit", getpid(), host, app);
     }
     note("term", getpid(), host, app);
     usleep(300000);  // its Disconnect Monitor
@@ -212,6 +221,8 @@ struct proc {
     // f: focus, b: blur, B: a blur keeping Shift and Alt, m: move, l: leave, p and r: a button
     // pressed and raised, s: scroll, k: key, K: peerkey, t: a touch modifier's key, in order
     char said[32];
+    // how it was asked to end: q "quit" (to start over), Q "quit end" (its panel goes), 0 neither
+    char quit;
     // The "stall" and "ring" apps' keys and buffers given back, in order: "d42 u42 R0 "
     char wire[256];
 };
@@ -246,6 +257,7 @@ static void read_log(void) {
         else if (p && (!strcmp(what, "reaped") || !strcmp(what, "killed"))) p->gone = t, p->killed = what[0] == 'k';
         else if (p && what[0] == '~' && strlen(p->wire) + strlen(what) < sizeof p->wire - 1)
             strcat(strcat(p->wire, what + 1), " ");
+        else if (p && (!strcmp(what, "quit") || !strcmp(what, "Quit"))) p->quit = what[0];
         else if (p && strstr(" focus blur Blur move leave press raise scroll key Key tkey ", spaced(what)) &&
                  strlen(p->said) < sizeof p->said - 1)
             p->said[strlen(p->said)] = what[0];
@@ -853,6 +865,27 @@ static bool apple_backend(void) {
     return true;
 }
 
+// A panel that goes (`remote N stop`: the headset off, disconnected, put away) tells its ft-stream so ("quit
+// end": a PC monitor's stream then tells its host it ended on purpose, #15); one that starts over (new
+// settings, or `remote N stop again`: a host's or a route's) says only "quit".
+static bool end_or_again(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    run(300);
+    start(101, "192.0.2.7", "display:X", 30);   // new settings
+    run(1200);
+    cmd("remote 101 stop again");
+    start(101, "192.0.2.7", "display:X", 60);
+    run(1200);
+    cmd("remote 101 stop");
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 3);
+    EXPECT(g_procs[0].quit == 'q');
+    EXPECT(g_procs[1].quit == 'q');
+    EXPECT(g_procs[2].quit == 'Q');
+    return true;
+}
+
 int main(int argc, char **argv) {
     if (argc > 8 && !strcmp(argv[1], "stream")) {
         snprintf(g_log, sizeof g_log, "%s/events.log", getenv("XDG_RUNTIME_DIR"));
@@ -885,7 +918,7 @@ int main(int argc, char **argv) {
         {"input before live", input_before_live}, {"full socket", full_socket},
         {"release where pressed", release_where_pressed}, {"owed buffers", owed_buffers},
         {"refocus", refocus}, {"guarded alt", guarded_alt}, {"guarded peer alt", guarded_peer_alt}, {"what took", what_took},
-        {"a PC monitor going live", monitor_live},
+        {"a PC monitor going live", monitor_live}, {"its end or starting over", end_or_again},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

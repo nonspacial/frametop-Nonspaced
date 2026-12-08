@@ -143,13 +143,6 @@ void TellCentre(const std::string &host, int centre, const std::vector<int> &mem
     std::fflush(stdout);
 }
 
-// A PC's display panel's stream gone live (remote.c): its PC's centre panel asked again if no one has said
-// it yet (the PC asleep when its layout went: #50).
-void CentreLive(int index) {
-    if (g_centres.Known(index)) return;
-    RunLayout(std::vector<std::string>{"remote", "pc-centre", std::to_string(index + 1)});
-}
-
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred) {
     for (const auto &[i, j] : deferred) g_deferred[i] = j;
 }

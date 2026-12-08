@@ -997,6 +997,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     int64_t lastReport = MonoNs(), cpu0 = CpuNs(), lastShown = 0, allHeldSince = -1;
     int64_t micCheck = 0;
     int shown = 0, dropped = 0, rested = 0, lastSent = -1;
+    bool ending = false;  // ft-screens' "quit end": its panel goes, so this stream ends on purpose
     while (!g_stop) {
         pollfd p[3] = {{dec.fd, POLLIN | POLLPRI | POLLOUT, 0}, {g_wake, POLLIN, 0}, {viewer.fd, POLLIN, 0}};
         if (poll(p, 3, 50) > 0 && (p[0].revents & POLLERR)) usleep(1000);
@@ -1037,8 +1038,9 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
                 if (i >= 0 && i < 3) owned[i] = false;
             } else if (msg.rfind("attention ", 0) == 0) {
                 g_hidden = msg == "attention hidden";
-            } else if (msg == "quit") {
+            } else if (msg == "quit" || msg == "quit end") {
                 g_stop = 1;
+                ending = msg == "quit end";
             }
         }
         // ft-screens closed its end. (Asking again here once lost whatever came in between:
@@ -1143,6 +1145,15 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     if (appId == kRemoteMonitor) {
         code = client.Launch(cfg, kDisconnectMonitor, false, &message);
         std::printf("release monitor: %d %s\n", code, message.c_str());
+    }
+    // One of the host's own monitors, its panel gone on purpose (the headset off, disconnected, put away):
+    // its client says so, as a Remote Monitor's does above, so Frametop's Vibepollo puts its desk layout
+    // back now, not after the grace a lost stream waits (#15). Its "quit end" read here too when the
+    // SIGTERM after it ended the loop first. Not a restart's "quit", nor one the host ended or a reroute.
+    for (std::string msg; !ending && viewer.Read(&msg, false) && !msg.empty();) ending = msg == "quit end";
+    if (appId == kFrametopDisplay && ending && !ended && !g_rerouted) {
+        code = client.Launch(cfg, kDisconnectMonitor, false, &message);
+        std::printf("ended on purpose, told the host: %d %s\n", code, message.c_str());
     }
     g_clip.Close();  // a sync under way ends within seconds (the host says no now)
     return ended > 1 ? 1 : 0;

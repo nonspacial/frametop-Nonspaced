@@ -10,6 +10,7 @@ plans go out again, each KDE PC's VR layout goes from the panels' known or saved
 streams start (the PC keeps it for the connect they make, #19), the streams start, each panel where
 it was, and the layout goes again once they're placed.
 
+Each goes under the hide and show lock (ft_layout.shown_state), so a hide or show waits for it.
 The panels stay connected in the layout throughout: `off` is the user's. ft-screens itself
 starts no display's stream while the headset is off, so one connected or applied meanwhile
 waits too, and starts here.
@@ -102,9 +103,13 @@ def back(L):
 
 
 def command(L, args):
-    """ft-layout remote away on|off."""
+    """ft-layout remote away on|off. Under the hide and show lock too (L.shown_state), from loading the
+    layout through the last send: a hide or show made meanwhile waits for it, then goes from what it
+    left, so the headset back on never starts a stream, or sends a layout, for a panel hidden since it
+    read the layout."""
     if args not in (["on"], ["off"]):
         raise RuntimeError("remote away on|off")
     with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return away(L) if args == ["on"] else back(L)
+        with L.shown_state():
+            return away(L) if args == ["on"] else back(L)

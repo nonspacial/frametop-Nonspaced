@@ -157,6 +157,7 @@
 #include "trackwatch.h"
 #include "universefix.h"
 #include "parkkeep.h"
+#include "pclayoutqueue.h"
 #include "remoteaway.h"
 #include "steampanels.h"
 #include "../frunner/reserve.h"
@@ -2121,14 +2122,10 @@ void ArrangeDesktopSoon() { g_arrangeAt = g_tick + 45; }  // about half a second
 
 // A PC's KDE layout follows its panels the same way (#19): `ft-layout remote pc-layout N...` once a
 // move of one of its display panels (a monitor's or a virtual monitor's, not a window's) has settled,
-// for those panels' PCs only.
-long g_pcLayoutAt = -1;
-std::set<int> g_pcLayoutPanels;   // the panels moved (screen numbers), whose PCs it goes to
+// and once one's stream has gone live (pclayoutqueue.h), for those panels' PCs only.
+pclayoutqueue::Queue g_pcLayouts;
 
-void PcLayoutSoon(int index) {
-    g_pcLayoutPanels.insert(index + 1);
-    g_pcLayoutAt = g_tick + 45;
-}
+void PcLayoutSoon(int index) { g_pcLayouts.Moved(index + 1, g_tick); }
 
 void ArrangeAfterMove(const Screen &s) {
     if (s.Desktop()) ArrangeDesktopSoon();
@@ -2136,11 +2133,9 @@ void ArrangeAfterMove(const Screen &s) {
 }
 
 void UpdateArrange() {
-    if (g_pcLayoutAt >= 0 && g_tick >= g_pcLayoutAt) {
-        g_pcLayoutAt = -1;
+    if (const auto due = g_pcLayouts.Due(g_tick); !due.empty()) {
         std::vector<std::string> args = {"remote", "pc-layout"};
-        for (int n : g_pcLayoutPanels) args.push_back(std::to_string(n));
-        g_pcLayoutPanels.clear();
+        for (int n : due) args.push_back(std::to_string(n));
         RunLayout(args);
     }
     if (g_arrangeAt < 0 || g_tick < g_arrangeAt) return;
@@ -6714,7 +6709,8 @@ bool ft_vr_remote_create(int index, const char *label, double metres, bool *rest
 }
 
 void ft_vr_remote_live(int index) {
-    if (g_vr && g_screens.count(index)) CentreLive(index);
+    // its PC awake, its output at its live size: the PC's layout goes again (its centre panel told with it)
+    if (g_vr && g_screens.count(index)) g_pcLayouts.Live(index + 1, g_tick);
 }
 
 void ft_vr_remote_named(int index, const char *host, const char *app) {

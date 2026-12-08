@@ -68,7 +68,7 @@ class RouteSettingsTest(unittest.TestCase):
         h = Harness()
         h.m.remote_command(["set", "mac-desktop", "direct.bitrate=15000"])
         starts = h.starts()
-        self.assertEqual(starts[0], "remote 101 stop")
+        self.assertEqual(starts[0], "remote 101 stop again")
         self.assertTrue(starts[1].startswith("remote 101 start frametop-mac-desktop mac.local Desktop "
                                              "2560x1440 60 4000 "), starts[1])
         self.assertEqual(len(starts), 2)
@@ -127,7 +127,7 @@ class RouteSettingsTest(unittest.TestCase):
         self.assertEqual(d["routes"], {"network": {"size": [1920, 1080], "bitrate": 4000}})  # made even
         self.assertEqual(d["size"], [2560, 1440])  # the display's own, the dongle's, stays
         starts = h.starts()  # and the running stream starts over, ft-stream taking the route's size itself
-        self.assertEqual(starts[0], "remote 101 stop")
+        self.assertEqual(starts[0], "remote 101 stop again")
         self.assertIn(" 2560x1440 60 4000 ", starts[1])
         h.layout = h.saved[-1]
         h.m.remote_command(["set", "mac-desktop", "network.size=", "network.bitrate="])
@@ -174,7 +174,7 @@ class RouteSettingsTest(unittest.TestCase):
         h.m.nested_env = lambda: self.fail("route changes must not need KWin")
         h.m.remote_command(["set", "mac-desktop", "network.fps=30", "network.bitrate=2000"])
         self.assertEqual(h.display()["routes"], {"network": {"fps": 30, "bitrate": 2000}})
-        self.assertEqual(h.starts()[0], "remote 101 stop")
+        self.assertEqual(h.starts()[0], "remote 101 stop again")
         self.assertTrue(h.starts()[1].startswith("remote 101 start "))
 
     def test_list_without_routes_is_as_before_plus_the_bitrate(self):
