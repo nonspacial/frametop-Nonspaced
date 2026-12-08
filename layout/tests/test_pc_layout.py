@@ -227,8 +227,33 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual(set(b["monitors"]), {"HDMI-A-1"})
         self.assertEqual(set(b["virtual"]), {"frametop-pc-3"})
         self.assertEqual((b["monitors"]["HDMI-A-1"]["x"], b["virtual"]["frametop-pc-3"]["x"]), (0, 3072), "the row closes up")
+        self.assertEqual(b["virtual_off"], ["frametop-pc-4"], "named, so the PC turns off an output it still has")
         host["displays"][0]["hidden"] = host["displays"][3]["hidden"] = False
         self.assertEqual(self.body(host), USERS, "shown again: back as it was")
+
+    def test_a_virtual_monitor_hidden_in_a_row_of_two_is_put_away(self):
+        """The row HDMI-A-1 | Virtual-1 | Virtual-2 (Astra F1, Opus B1): Virtual-1's panel hidden. The row
+        closes up, Virtual-2 taking Virtual-1's place, and Virtual-1 is named put away, so the PC turns it
+        off rather than keep it on under Virtual-2; the switch off the same. Shown again, it's placed again."""
+        for switch in (True, False):
+            host = pc(monitors=switch)
+            host["displays"] = host["displays"][1:3] + [dict(host["displays"][3])]
+            host["displays"][2]["join"] = {"to": "pc-v1", "rel": "right", "point": "centre"}
+            host["displays"][1]["join"] = {"to": "pc-s90d", "rel": "right", "point": "centre"}
+            panels = panels_for(pc())
+            v2 = dict(panels["pc-v1"])   # Virtual-2's panel right of Virtual-1's
+            v2["center"] = (v2["center"][0] + 1.2, v2["center"][1], v2["center"][2])
+            panels["pc-v2"] = v2
+            shown = ft_pclayout.body_for(host, answer(), panels, seq=SEQ)
+            self.assertNotIn("virtual_off", shown)
+            host["displays"][1]["hidden"] = True
+            hidden = ft_pclayout.body_for(host, answer(), panels, seq=SEQ)
+            self.assertEqual(hidden["virtual_off"], ["frametop-pc-3"], f"switch {switch}")
+            self.assertNotIn("frametop-pc-3", hidden["virtual"])
+            self.assertEqual(hidden["virtual"]["frametop-pc-4"], shown["virtual"]["frametop-pc-3"],
+                             "Virtual-2 closed up into Virtual-1's place")
+            host["displays"][1]["hidden"] = False
+            self.assertEqual(ft_pclayout.body_for(host, answer(), panels, seq=SEQ), shown, "shown again: as it was")
 
     def test_the_primary_is_named_and_handed_on_while_its_panel_is_hidden(self):
         """The layout names the PC's primary (#23): the centre panel's monitor, or while it's
@@ -686,7 +711,7 @@ class WhenItIsSent(unittest.TestCase):
         self.screens = Screens(self.events)
         self.m.screens_socket = lambda: self.screens
         self.refreshed = []   # (pc-refresh runs of its own: recorded, not started)
-        self.m.refresh_pc_layouts = lambda names: self.refreshed.append(names)
+        self.m.refresh_pc_layouts = lambda names, resized=None: self.refreshed.append(names if resized is None else (names, resized))
 
         self.real_place = self.m.place_remotes
 
@@ -957,6 +982,30 @@ class WhenItIsSent(unittest.TestCase):
         self.assertEqual(self.sent(), [unnumbered(USERS)])
         self.assertEqual(self.refreshed, [["PC"]], "no second refresh")
 
+    def test_a_virtual_monitor_set_to_another_size_goes_again_once_the_pc_has_resized_it(self):
+        """Astra F3: Virtual-1's panel set to another size. The layout goes before its stream starts over,
+        sized by the output as it still is (live, so not pending); its stream starts over and pc-refresh
+        waits for the output to change, then sends it at its new size, so no gap is left. A route's own
+        size the same."""
+        for kv in ("size=2560x1440", "direct.size=2560x1440"):
+            self.refreshed.clear()
+            self.m.save_layout({"hosts": [pc()]})
+            self.pc.reply = answer()
+            self.m.remote_command(["set", "pc-v1", kv])
+            self.assertIn((["PC"], {"PC": {"frametop-pc-3": ["Virtual-1", 3840, 2160]}}), self.refreshed, kv)
+            resized = self.refreshed[-1][1]
+            self.pc.posted.clear()
+            self.addCleanup(setattr, self.m, "PC_REFRESH_WAIT_S", self.m.PC_REFRESH_WAIT_S)
+            self.m.PC_REFRESH_WAIT_S, self.m.PC_REFRESH_STEP_S = 0.05, 0.01
+            self.m.pc_refresh({"PC"}, resized)
+            self.assertEqual(self.sent(), [], "the old output as it was: waited for")
+            self.pc.reply["virtual_outputs"][0]["mode"] = {"width": 2560, "height": 1440, "refresh_mhz": 60000}
+            self.m.pc_refresh({"PC"}, resized)
+            self.assertEqual(len(self.sent()), 1, kv)
+            ms, _, _ = ft_pclayout.monitors(self.m.load_layout()["hosts"][0], self.pc.reply,
+                                            panels_for(self.m.load_layout()["hosts"][0]))
+            self.assertEqual(next(m["size"] for m in ms if m["name"] == "frametop-pc-3"), (1506, 848), "its new size")
+
     def test_a_refresh_gives_up_on_a_virtual_monitor_never_made(self):
         self.pc.reply["virtual_outputs"] = []
         self.addCleanup(setattr, self.m, "PC_REFRESH_WAIT_S", self.m.PC_REFRESH_WAIT_S)
@@ -1165,6 +1214,9 @@ class WhenItIsSent(unittest.TestCase):
         self.assertEqual(self.sent(), [unnumbered(USERS), unnumbered(USERS)])
         seqs = [body["seq"] for _, body, _ in self.pc.posted]
         self.assertLess(seqs[0], seqs[1], "the correction is the newer one")
+        self.assertEqual([t for _, t in self.pc.asked], [ra.WAKE_ASK_S, ft_pclayout.ASK_S],
+                         "Opus N1: before the streams, a PC asleep holds every PC's streams up 1 s at most")
+        self.assertLessEqual(ra.WAKE_ASK_S, 1.0)
 
     def test_connect_sends_it_once_the_panel_is_placed(self):
         """The Samsung's panel connected: it has no place until it's placed, so the layout goes

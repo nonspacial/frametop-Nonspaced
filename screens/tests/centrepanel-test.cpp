@@ -41,6 +41,13 @@ static void standIn() {
     const std::map<int, P> withUp = {{1, {-1.3, 1.6, -2}}, {2, {1.4, 1.6, -2}}, {7, {0, 2.4, -2}}};
     check("of its own row first: L, not U above it", centrepanel::StandIn(0, {{1, 0}, {2, 0}, {7, 0, false}}, withUp, at) == 1);
     check("...none in its row: U", centrepanel::StandIn(0, {{7, 0, false}}, withUp, at) == 7);
+    // Unequal heights (layout/tests/test_kde_layout.py's test_the_stand_in_is_by_centre_to_centre_distance_as_in_vr,
+    // the eye at 0,1.2,0 and the panels 2 m off): L (8) tall, 44 degrees left and 0.45 m lower; R (9) short,
+    // 45 degrees right, level. Centre to centre, R is nearer: the KDE layout picks R too.
+    const double c0[3] = {0, 1.2, -2};
+    const double l44 = 44 * 3.14159265358979 / 180, r45 = 45 * 3.14159265358979 / 180;
+    const std::map<int, P> heights = {{8, {-2 * std::sin(l44), 1.2 - 0.45, -2 * std::cos(l44)}}, {9, {2 * std::sin(r45), 1.2, -2 * std::cos(r45)}}};
+    check("unequal heights: the nearer centre to centre, as the KDE layout", centrepanel::StandIn(0, {{8, 0}, {0, 9}}, heights, c0) == 9);
     const std::map<int, P> tie = {{5, {1, 1.6, -2}}, {6, {-1, 1.6, -2}}};
     check("as near: the lower id", centrepanel::StandIn(0, {{6, 0}, {0, 5}}, tie, at) == 5);
     Table t;

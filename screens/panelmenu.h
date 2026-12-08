@@ -141,6 +141,15 @@ inline std::vector<Row> Rows(Page p, const Kind &k, bool back) {
     return p == Page::Placement ? Placement(k) : p == Page::Edges ? Edges(k, back) : Main(k);
 }
 
+// Whether page `p`'s rows (from `back`) can have the Tilt row for a panel of kind `k`: only then is its
+// tilt plan worth building (vrbarmenu.cpp's KindOf; Placement and the edges' pages never show it). Read off
+// the rows themselves, so it follows them.
+inline bool ShowsTilt(Page p, Kind k, bool back) {
+    k.tilts = true;
+    const auto rows = Rows(p, k, back);
+    return std::any_of(rows.begin(), rows.end(), [](const Row &r) { return r.item == Item::Tilt; });
+}
+
 inline std::string Label(const Row &r) {
     switch (r.item) {
         case Item::Curve: return "Curved";

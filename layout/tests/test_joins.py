@@ -213,6 +213,44 @@ class Joins(unittest.TestCase):
         self.assertEqual(saved["screens"][1]["join"], {"to": 1, "rel": "right", "point": "centre"})
         self.assertEqual(ft_joins.kde_joins(self.m.load_layout(), None, 3), {1: (0, "right", "centre")})
 
+    def test_a_resize_and_the_join_it_breaks_keep_both_in_either_order(self):
+        """Astra F6: one resize that breaks a join starts two ft-layout runs, screen-size and join, each
+        saving the screens' list whole. Each holds the panels' lock from its load to its save, so whichever
+        loads first, neither puts the other's change back."""
+        import threading
+        import time
+        import ft_screensize
+        self.m.LOCK_PATH = str(pathlib.Path(self.tmp.name) / "lock")
+        real_load = self.m.load_layout
+        for first in ("join", "size"):
+            lay = layout_with_remote()
+            lay["screens"][2]["join"] = {"to": 2, "rel": "above", "point": "left"}
+            self.m.save_layout(lay)
+            loads, loaded = {}, threading.Event()
+
+            def load():
+                me = threading.current_thread().name
+                loads[me] = loads.get(me, 0) + 1
+                layout = real_load()
+                # (each one's load for its edit: join's first, screen-size's second, after its count)
+                if me == first and loads[me] == (1 if me == "join" else 2):
+                    loaded.set()
+                    time.sleep(0.3)   # the other one's whole run fits in here, were it not held off
+                return layout
+            runs = {"join": threading.Thread(target=ft_joins.command, args=(["3", "none"],), name="join"),
+                    "size": threading.Thread(target=ft_screensize.command, args=(["2", "2560x1440", "2.0"], FakeScreens(3)),
+                                             name="size")}
+            with mock.patch.object(self.m, "load_layout", load), mock.patch.object(ft_screensize, "L", self.m):
+                runs[first].start()
+                self.assertTrue(loaded.wait(5))
+                second = runs["size" if first == "join" else "join"]
+                second.start()
+                for t in runs.values():
+                    t.join(10)
+            saved = self.saved()
+            self.assertEqual(saved["screens"][1]["size"], [2560, 1440], f"{first} first: the resize kept")
+            self.assertNotIn("join", saved["screens"][2], f"{first} first: the broken join kept broken")
+
     def test_live_reads_the_joins_not_the_glow(self):
         got = ft_joins.live(FakeScreens(3, "2:1:right:top 3:1:above:centre"))
         self.assertEqual(got, {2: (1, "right", "top"), 3: (1, "above", "centre")})

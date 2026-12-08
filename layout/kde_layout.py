@@ -489,12 +489,16 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
         return {"positions": {}, "off": off, "primary": None, "snaps": {}}
     first = items.get(centre) if c and c.get("panel") else items[with_panel[0]["name"]]
     if first not in shown:   # the centre panel hidden: the joined one nearest its centre point, else the nearest (#23)
-        # (of its row first: #23; screens/centrepanel.h's StandIn is the same rule in VR)
+        # (of its row first: #23; screens/centrepanel.h's StandIn is the same rule in VR, by the same
+        # measure: the distance between the panels' centres in the room, so both pick the same panel
+        # whatever their heights; as near to a nanometre: by name)
         beside = {a: (b, rel, point) for a, (b, rel, point) in (joins or {}).items() if is_beside(rel)}
         near = ([p for p in shown if p["name"] in joined(first["name"], beside)]
                 or [p for p in shown if p["name"] in joined(first["name"], joins or {})]
                 or [p for p in shown if same_row(p, first)] or shown)
-        first = min(near, key=lambda p: (abs(_mid_x(p) - _mid_x(first)), abs(_mid_y(p) - _mid_y(first)), _name(p)))
+        centres = {m["name"]: m["panel"]["center"] for m in with_panel}
+        at = centres[first["name"]]
+        first = min(near, key=lambda p: (round(math.dist(centres[p["name"]], at), 9), _name(p)))
     out = {}
     centre_row = row_of(first, shown)
     rects = {n: [x, y, w, h] for n, (x, y, w, h) in _line(centre_row, first, snaps, out).items()}

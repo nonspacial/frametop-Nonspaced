@@ -8,7 +8,8 @@ answers GET /api/frametop/monitors). The result goes to the PC on POST /api/fram
 the token Frametop already has for its monitors:
 
   {"real_monitors": BOOL, "monitors": {ID: {"x", "y"}}, "virtual": {CLIENT: {"x", "y"}},
-   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}, "primary": ID|CLIENT, "hidden": [ID]}
+   "off": [ID], "seq": N, "anchor": {"id": ID, "x", "y"}, "primary": ID|CLIENT, "hidden": [ID],
+   "virtual_off": [CLIENT]}
 
 final places in one frame, anchored on a real monitor ("anchor": its id and its place in the frame:
 with the switch on the centre panel's monitor, the PC's primary; off, the desk's primary at its
@@ -37,14 +38,19 @@ monitor is still in its desk mode waiting for the plan's first stream; a size it
 it), else as they are on the PC now. A virtual monitor's is its output's live mode, rotation and
 scale when the PC has it (the GET's `frametop_clients` output in its `virtual_outputs`), else
 (pending: not made yet) its stream's launch size at the scale the PC will give it; a layout sent with
-one pending is sent again once the PC has made it (ft-layout remote pc-refresh).
+one pending is sent again once the PC has made it (ft-layout remote pc-refresh). A stream started over
+at another size (its size or mode set, or a route's size) leaves its old output live until the
+replacement makes it anew, so that layout is sent again once the output or its mode has changed
+(pc-refresh's `resized`).
 
 A panel's monitor isn't in it while the panel has no place yet (not placed since it connected):
 neither placed nor off, so it stays as it is. A panel the user hides puts its monitor away
 (ft_hostmonitors.put_away, #23): a real one (the switch on) is off in the VR layout and the rest
 close up, the joined panel nearest its place standing in for it as the centre if it was the centre
-panel (kde_layout); a virtual one is left out, its stream stopped so the PC lets it go. Shown again,
-both come back where they were. With the switch off a hidden real monitor's panel is laid out as if
+panel (kde_layout); a virtual one is left out and named in `virtual_off` (whatever the switch), so
+the PC turns its output off while it still has one, and the monitors that close up over its place never
+land on it; its stream stopped, its "Disconnect Monitor" has the PC let it go. Shown again, both come
+back where they were. With the switch off a hidden real monitor's panel is laid out as if
 shown (its stream goes on, slowly), and so is a panel desktopless mode hides.
 
 ft_layout sends it once the panels are placed (connect, profile and desktop start, the headset
@@ -191,10 +197,21 @@ def virtual_size(answer, client, d):
     return logical(w, h, virtual_scale(answer, client, w, h)), True
 
 
-def pending_clients(host, answer):
-    """The clients of the host's shown virtual monitor panels whose monitors the PC hasn't made yet."""
+def pending_clients(host, answer, resized=None):
+    """The clients of the host's shown virtual monitor panels whose monitors the PC hasn't made yet,
+    and each of `resized` ({client: output_state before its stream started over at another size})
+    whose output is still that one as it was: the replacement stream hasn't made it at its new size."""
+    resized = resized or {}
     return {d["client"] for d in shown_panels(host)
-            if is_virtual(d) and d.get("client") and live_output(answer, d["client"]) is None}
+            if is_virtual(d) and d.get("client") and (live_output(answer, d["client"]) is None
+                                                       or output_state(answer, d["client"]) == resized.get(d["client"]))}
+
+
+def output_state(answer, client):
+    """[output id, width, height] of Frametop's virtual monitor `client`'s live output on the PC (its
+    mode as listed, unturned), or None: none live. A stream started over at another size changes it."""
+    out = live_output(answer, client)
+    return [out["id"], int(out["mode"]["width"]), int(out["mode"]["height"])] if out else None
 
 
 def logical(w, h, scale):
@@ -453,9 +470,24 @@ def anchored(got, ms, answer):
     return {n: place(n, {n})[:2] for n in virtual}
 
 
+def put_away_clients(host):
+    """The clients of the host's connected virtual monitor panels put away while hidden (#23): the
+    body's `virtual_off`, so the PC turns off an output one still has."""
+    return sorted(d["client"] for d in connected_panels(host)
+                  if is_virtual(d) and d.get("client") and ft_hostmonitors.put_away(host, d))
+
+
 def body_for(host, answer, panels, seq=None):
     """The POST body for the host from its panels, or None: nothing shown to lay out (or, with
     the switch off, nothing of Frametop's to place)."""
+    body = _body_for(host, answer, panels, seq)
+    away = put_away_clients(host)
+    if body is not None and away:
+        body["virtual_off"] = away
+    return body
+
+
+def _body_for(host, answer, panels, seq):
     ms, centre, by_name = monitors(host, answer, panels)
     seq = seq if seq is not None else next_seq()
     if not any(m["panel"] for m in ms):
@@ -499,15 +531,19 @@ def body_for(host, answer, panels, seq=None):
     return body
 
 
-def send(host, panels, log, request=None, answer=None, centre=None):
+ASK_S = 5.0   # how long a send waits for the PC's GET /api/frametop/monitors (its POST: POST_TIMEOUT_S)
+
+
+def send(host, panels, log, request=None, answer=None, centre=None, ask_timeout=ASK_S):
     """Sends the host its VR layout, made from its panels (`panels(host)`: {display id: panel in
     the head frame}, asked once the PC has answered). Only to a KDE PC (KScreen), on the instance of
     its displays (ft_hostmonitors.port_of). `answer`: its GET /api/frametop/monitors already (else
     asked here). `centre(host, answer)`, if given, runs once the PC has answered, whatever its
     desktop, or with None once it hasn't (asleep): ft_layout tells ft-screens the PC's centre panel
     (centre_panel), or only its panels. The clients of the virtual monitors it sized by a guess, the PC
-    not having made them yet (pending_clients), when it took the layout (set(): none). Never raises:
-    what went wrong goes to log()."""
+    not having made them yet (pending_clients), when it took the layout (set(): none). `ask_timeout`: how
+    long its GET waits (a sleeping PC holds a send up that long). Never raises: what went wrong goes to
+    log()."""
     if not applies(host):
         return set()
     request = request or ft_hostapi.request
@@ -516,7 +552,7 @@ def send(host, panels, log, request=None, answer=None, centre=None):
     try:
         if answer is None:
             try:
-                status, answer = ft_hostmonitors.ask(host, timeout=5.0, request=request)
+                status, answer = ft_hostmonitors.ask(host, timeout=ask_timeout, request=request)
             except (OSError, ValueError):
                 status, answer = 0, None
             if status != 200 or not isinstance(answer, dict):
@@ -556,14 +592,14 @@ def send(host, panels, log, request=None, answer=None, centre=None):
         return set()
 
 
-def send_all(hosts, panels, log, request=None, centre=None):
-    """send() to each host that gets one, all at once (each may wait for its PC): {host name: the
-    clients send() sized by a guess} for the hosts with any."""
+def send_all(hosts, panels, log, request=None, centre=None, ask_timeout=ASK_S):
+    """send() to each host that gets one, all at once (each may wait for its PC, its GET up to
+    `ask_timeout`): {host name: the clients send() sized by a guess} for the hosts with any."""
     hosts = [h for h in {id(h): h for h in hosts}.values() if applies(h)]
     if not hosts:
         return {}
     with concurrent.futures.ThreadPoolExecutor(len(hosts)) as pool:
-        sent = list(pool.map(lambda h: send(h, panels, log, request, centre=centre), hosts))
+        sent = list(pool.map(lambda h: send(h, panels, log, request, centre=centre, ask_timeout=ask_timeout), hosts))
     return {h.get("name") or h.get("address"): got for h, got in zip(hosts, sent) if got}
 
 
