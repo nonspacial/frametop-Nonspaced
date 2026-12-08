@@ -729,6 +729,20 @@ class Hidden(Layouts):
                                 joins={"L": ("C", "left", "centre"), "U": ("C", "above", "centre")})
         self.assertEqual(up["primary"], "L", "of the centre row first, not the one joined above it (#23)")
 
+    def test_the_stand_in_is_by_centre_to_centre_distance_as_in_vr(self):
+        """Astra F5, Opus N3: L (tall, top edges level with C, so its centre lower) joined left of the hidden
+        centre panel C, a little nearer across; R (short) joined right, level. Measured centre to centre in
+        the room, as VR's StandIn (screens/centrepanel.h) measures, R is nearer: both pick R. The same
+        numbers are in screens/tests/centrepanel-test.cpp."""
+        ms = [monitor("L", (1920, 2160), panel(-44.0, -0.45, 1.6, 1.8)),
+              monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9), hidden=True),
+              monitor("R", (960, 540), panel(45.0, 0.0, 0.8, 0.45))]
+        joins = {"L": ("C", "left", "top"), "R": ("C", "right", "centre")}
+        c = ms[1]["panel"]["center"]
+        nearest = min(("L", "R"), key=lambda n: math.dist(next(m for m in ms if m["name"] == n)["panel"]["center"], c))
+        self.assertEqual(nearest, "R", "(the case: R nearer centre to centre, L nearer across)")
+        self.assertEqual(kde_layout.arrange(ms, EYE, "C", joins=joins)["primary"], "R")
+
     def test_nothing_shown(self):
         result = kde_layout.arrange(self.row({"L", "C", "R"}), EYE, "C")
         self.assertEqual((result["positions"], result["primary"]), ({}, None))

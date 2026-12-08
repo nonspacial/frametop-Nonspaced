@@ -152,9 +152,10 @@ inline std::vector<int> Reached(int c, const std::vector<Link> &links, bool besi
 // The panel standing in for centre panel `c` while it's hidden on its own (#23, as decided on #5 point 9: the
 // joined panel nearest the centre point becomes the centre, as the KDE layout makes it primary, until the
 // centre panel is shown again): of the panels in `room` (id -> its centre; the caller gives c's own layout's)
-// joined to c through `links` (through hidden panels too), the one nearest c's centre point `at`, then the
-// lower id; of its own row first (joined side by side), as the KDE layout takes it (kde_layout.py's
-// arrange), then through any join. -1: none joined in the room.
+// joined to c through `links` (through hidden panels too), the one nearest c's centre point `at` (the
+// distance between their centres in the room: kde_layout.py's arrange measures the same, so both pick the
+// same one whatever their heights), then the lower id; of its own row first (joined side by side), as the
+// KDE layout takes it, then through any join. -1: none joined in the room.
 inline int StandIn(int c, const std::vector<Link> &links, const std::map<int, std::array<double, 3>> &room, const double at[3]) {
     for (const bool besideOnly : {true, false}) {
         int best = -1;

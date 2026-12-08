@@ -106,10 +106,14 @@ def keep(layout, n, join, count):
 
 def command(args):
     changes = parse(args)
-    layout = L.load_layout()
-    count = L.screen_count(layout)
-    said = [keep(layout, n, j, count) for n, j in changes]
-    L.save_layout(layout)
+    # Held from the load to the save (Astra F6): a resize that breaks a join runs this beside screen-size
+    # (or a window's size), and each saves the panels' list whole, so the later one would put the other's
+    # change back.
+    with L.editing_panels():
+        layout = L.load_layout()
+        count = L.screen_count(layout)
+        said = [keep(layout, n, j, count) for n, j in changes]
+        L.save_layout(layout)
     for s in said:
         L.log(s)
 

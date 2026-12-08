@@ -160,9 +160,10 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout remote pc-centre N...    (ft-screens) remote panels N went live with their PC's centre
                                      panel unknown: the PC asked which is its primary, and
                                      ft-screens told (`centre`), nothing else sent
-  ft-layout remote pc-refresh NAME...  (ft-layout's own) a KDE PC's layout went with a virtual
-                                     monitor the PC hadn't made yet, sized by a guess: sent again
-                                     once the PC has made it, with its size there (30 s at most)
+  ft-layout remote pc-refresh NAME... [--resized=JSON]  (ft-layout's own) a KDE PC's layout went
+                                     with a virtual monitor the PC hadn't made yet, sized by a guess
+                                     (or, --resized, one whose stream started over at another size):
+                                     sent again once the PC has made it, with its size there (30 s at most)
   ft-layout remote pc-spot N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]
                                      (ft-screens) remote panel N dropped at POSE: its PC's KDE
                                      snap point, for the glow, as kde-spot's for a desktop screen
@@ -1494,13 +1495,14 @@ def sync_monitors(hosts):
 PC_LAYOUT_LOCK = LOCK_PATH + ".pc-layout"
 
 
-def send_pc_layouts(hosts, refresh=True):
+def send_pc_layouts(hosts, refresh=True, ask_timeout=None):
     """Each KDE PC's VR layout from its panels (ft_pclayout, #19), once they're placed: on connect,
     disconnect and remove, profile and desktop start, the headset back on (after the streams
     start, so none waits on it), a size or switch change, and when a PC panel's move ends (remote
     pc-layout). One ft-layout's sends at a time (PC_LAYOUT_LOCK), each numbered (its seq), so an
     older one never lands over a newer one. ft-screens is asked where the panels are only for a
-    PC that answered."""
+    PC that answered. `ask_timeout`: how long each PC's GET waits (None: ft_pclayout's own), shorter where
+    something waits on the send (the headset back on: the streams)."""
     import threading
     import ft_pclayout   # (its own module: a PC's KDE layout)
     forget_pc_spots()   # (the glow asks the PC afresh: what this sends changes it)
@@ -1509,18 +1511,22 @@ def send_pc_layouts(hosts, refresh=True):
     learned = {}
     with open(PC_LAYOUT_LOCK, "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        pending = _send_pc_layouts(hosts, ft_pclayout, threading.Lock(), {}, learned)
+        pending = _send_pc_layouts(hosts, ft_pclayout, threading.Lock(), {}, learned,
+                                   ft_pclayout.ASK_S if ask_timeout is None else ask_timeout)
     if learned:
         remember_backends(learned)   # (after the PC layout lock: a hide holds the shown lock, then that one)
     if pending and refresh:
         refresh_pc_layouts(sorted(pending))
 
 
-def refresh_pc_layouts(names):
+def refresh_pc_layouts(names, resized=None):
     """`ft-layout remote pc-refresh NAME...` on its own, for PCs whose layout went with a virtual monitor
-    the PC hadn't made yet: it waits for the PC to make it and sends again (pc_refresh)."""
+    the PC hadn't made yet: it waits for the PC to make it and sends again (pc_refresh). `resized`:
+    {PC name: {client: its output's state before its stream started over at another size}}, waited for
+    too (ft_pclayout.pending_clients)."""
+    extra = ["--resized=" + json.dumps(resized)] if resized else []
     try:
-        subprocess.Popen([os.path.join(REPO, "layout", "ft-layout"), "remote", "pc-refresh", *names],
+        subprocess.Popen([os.path.join(REPO, "layout", "ft-layout"), "remote", "pc-refresh", *names, *extra],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError as e:
@@ -1531,10 +1537,12 @@ PC_REFRESH_WAIT_S = 30.0   # how long pc-refresh waits for the PC to make a virt
 PC_REFRESH_STEP_S = 1.0
 
 
-def pc_refresh(names):
+def pc_refresh(names, resized=None):
     """Each named PC's layout sent again once the PC has made the virtual monitors a send sized by a
-    guess (ft_pclayout.pending_clients): asked every PC_REFRESH_STEP_S for PC_REFRESH_WAIT_S at most.
-    One the PC hasn't made by then is logged and left (its next send sizes it)."""
+    guess, and the ones in `resized` ({PC name: {client: output state}}) anew (ft_pclayout.pending_clients):
+    asked every PC_REFRESH_STEP_S for PC_REFRESH_WAIT_S at most. One the PC hasn't made by then is logged
+    and left (its next send sizes it)."""
+    resized = resized or {}
     import ft_hostmonitors
     import ft_pclayout
     deadline = time.monotonic() + PC_REFRESH_WAIT_S
@@ -1545,7 +1553,7 @@ def pc_refresh(names):
                 status, answer = ft_hostmonitors.ask(host, timeout=3.0)
             except (OSError, ValueError):
                 status, answer = 0, None
-            if status == 200 and isinstance(answer, dict) and not ft_pclayout.pending_clients(host, answer):
+            if status == 200 and isinstance(answer, dict) and not ft_pclayout.pending_clients(host, answer, resized.get(name)):
                 del waiting[name]
                 fresh = next((h for h in load_layout().get("hosts", []) if h.get("name") == name), None)
                 if fresh is not None:
@@ -1557,6 +1565,24 @@ def pc_refresh(names):
                 "its KDE layout keeps the size it guessed")
             return
         time.sleep(PC_REFRESH_STEP_S)
+
+
+def resized_output(host, d):
+    """{client: its live output's state} for a KDE PC's virtual monitor panel `d` whose stream is about to
+    start over at another size (ft_pclayout.output_state), or None: not one, or the PC has none live (a
+    send sizes it by a guess then, and waits for it as it is)."""
+    import ft_hostmonitors
+    import ft_pclayout
+    if not ft_pclayout.is_virtual(d) or not d.get("client") or not host.get("name") or not ft_pclayout.applies(host):
+        return None
+    try:
+        status, answer = ft_hostmonitors.ask(host, timeout=2.0)
+    except (OSError, ValueError):
+        return None
+    if status != 200 or not isinstance(answer, dict) or answer.get("backend") != "kscreen":
+        return None
+    state = ft_pclayout.output_state(answer, d["client"])
+    return {d["client"]: state} if state else None
 
 
 def remember_backends(learned):
@@ -1579,7 +1605,7 @@ def remember_backends(learned):
             log(f"{', '.join(sorted(learned))}: their desktops not saved: {e}")
 
 
-def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned):
+def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned, ask_timeout):
 
     def connect():   # (under the lock)
         if not room:
@@ -1615,7 +1641,7 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned):
     for h in {id(h): h for h in hosts}.values():
         if not ft_pclayout.applies(h):
             centre(h, None)
-    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre))
+    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre, ask_timeout=ask_timeout))
 
 
 def pc_key(host):
@@ -2126,9 +2152,11 @@ def _remote_command(args):
         return tell_pc_centres(screens_socket(), hosts)
     if what == "pc-refresh":
         # (ft-layout's own) a KDE PC's layout sent again once the PC has made its pending virtual monitors
-        if not args[1:]:
-            raise RuntimeError("remote pc-refresh NAME...")
-        return pc_refresh(set(args[1:]))
+        names = [a for a in args[1:] if not a.startswith("--resized=")]
+        resized = next((json.loads(a.partition("=")[2]) for a in args[1:] if a.startswith("--resized=")), None)
+        if not names or (resized is not None and not isinstance(resized, dict)):
+            raise RuntimeError("remote pc-refresh NAME... [--resized=JSON]")
+        return pc_refresh(set(names), resized)
     if what == "pc-spot":
         # (ft-screens) where a dragged PC panel would snap in its PC's KDE layout: its glow, asked
         # as kde-spot asks for a desktop screen
@@ -2341,6 +2369,9 @@ def _remote_command(args):
         import ft_hostmonitors
         if not ft_hostmonitors.streams(host, d) or keys == {"scale"}:   # (put away while hidden: its next show)
             return
+        # A virtual monitor's stream starting over at another size: the layout just sent sized it by its
+        # output as it is, which stays live until the replacement makes it anew; sent again once it has.
+        resized = resized_output(host, d) if keys & {"size", "mode"} or any(k.endswith(".size") for k in keys) else None
         try:
             sock = screens_socket()
             if rerouted and n in (remotes_running(sock) or {}):
@@ -2350,6 +2381,9 @@ def _remote_command(args):
             start_remote(sock, n, host, d)  # starts over with the new settings
         except RuntimeError as e:
             log(f"saved; not applied now: {e}")
+            return
+        if resized:
+            refresh_pc_layouts([host["name"]], {host["name"]: resized})
         return
     if what == "remove" and len(args) == 2:
         layout = load_layout()

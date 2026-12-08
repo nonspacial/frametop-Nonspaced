@@ -25,6 +25,7 @@ import ft_hostmonitors
 # still be on its way to a PC (a slow network) when the headset is back on: without the wait, its
 # "monitors back" could land after "off" sent the plans, and the PC would end with no plan.
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-remote-away.lock")
+WAKE_ASK_S = 1.0   # the headset back on: how long the layout sent before the streams waits for each PC's GET
 
 
 def connected(L, layout):
@@ -73,8 +74,10 @@ def back(L):
         return
     L.sync_monitors([h for _, h, _ in on])
     # the layout as the panels were left, before any stream asks the PC for its connect (no refresh for a
-    # virtual monitor not made yet: the send after placing has it)
-    L.send_pc_layouts([h for _, h, _ in on], refresh=False)
+    # virtual monitor not made yet: the send after placing has it). Every PC's streams wait for it, so a
+    # PC asleep or gone holds them up WAKE_ASK_S at most, not a full GET's wait (Opus N1); one that missed
+    # it gets the send after placing.
+    L.send_pc_layouts([h for _, h, _ in on], refresh=False, ask_timeout=WAKE_ASK_S)
     new = set()
     try:
         sock = L.screens_socket()

@@ -134,17 +134,23 @@ void CloseMenu(const char *why) {
     if (it != g_screens.end()) ApplyAlpha(it->second), PaintBar(it->second);
 }
 
-panelmenu::Kind KindOf(const Screen &s, int i) {
+// The panel rides on what it's pinned to (a wrist, the view, a dashboard pin of its own: it stays on it,
+// as a wrist's does): no Move All.
+bool Rides(const Screen &s, int i) { return s.pinned != kNone && !TileAnchored(i); }
+
+// The kind of panel `i` is, for the rows of `page` (from `back`): its tilt plan (vrtilt.cpp's, which goes
+// through its whole row) only built where that page can show the Tilt row, not each tick of another page.
+panelmenu::Kind KindOf(const Screen &s, int i, panelmenu::Page page = panelmenu::Page::Placement, bool back = true) {
     panelmenu::Kind k;
     k.floating = s.floating, k.gsapp = s.gsapp;
     k.theater = i == SteamDashIndex() || GsCanTheater(i);
     k.anchored = TileAnchored(i);
     k.scales = AppScale(i) > 0;
-    k.rides = s.pinned != kNone && !TileAnchored(i);   // (a dashboard pin of its own too: it stays on it, as a wrist's does)
+    k.rides = Rides(s, i);
     k.tiled = TileTiled(i);
     k.centres = k.tiled && i != SteamDashIndex();
     k.curved = s.curve > 0 && !k.tiled;
-    k.tilts = !k.tiled && !k.rides && TiltOffered(i);   // (vrtilt.cpp: not the centre row)
+    k.tilts = !k.tiled && !k.rides && panelmenu::ShowsTilt(page, k, back) && TiltOffered(i);   // (vrtilt.cpp: not the centre row)
     return k;
 }
 
@@ -270,7 +276,7 @@ void DrawMenu(const Screen &s, int i) {
 }
 
 void Rows(const Screen &s, int i) {
-    g_menu.rows = panelmenu::Rows(g_menu.page, KindOf(s, i), g_menu.back);
+    g_menu.rows = panelmenu::Rows(g_menu.page, KindOf(s, i, g_menu.page, g_menu.back), g_menu.back);
     g_menu.layout = menulayout::Lay(Specs(g_menu.rows));
 }
 
@@ -401,7 +407,7 @@ void HandsOnMenu(const Screen &s, const Mat &panel) {
 
 }  // namespace
 
-bool OffersMoveAll(const Screen &s, int i) { return !KindOf(s, i).rides; }   // (panelmenu::Rows: the row then)
+bool OffersMoveAll(const Screen &s, int i) { return !Rides(s, i); }   // (panelmenu::Rows: the row then)
 void CloseBarMenu(const char *why) { CloseMenu(why); }
 bool BarMenuOn(int i) { return g_menu.panel >= 0 && g_menu.panel == i; }
 bool BarMenuHasHands(int i) { return BarMenuOn(i) || g_handsOff.Holds(i); }

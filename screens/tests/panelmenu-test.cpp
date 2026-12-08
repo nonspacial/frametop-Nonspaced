@@ -166,6 +166,16 @@ int main() {
                                                                        panelmenu::Tile(Item::Tilt) && w[2].item == Item::Tilt && w[3].item == Item::Dock);
         check("tilt: held, labelled Tilt", panelmenu::Held(Item::Tilt) && panelmenu::Label({Item::Tilt}) == "Tilt" && !panelmenu::Toggle(Item::Tilt) &&
                                               !panelmenu::StaysOpen(Item::Tilt, above));
+        // Astra F7: its plan (its whole row's) built only for a page that can show the row, not each tick
+        // while Placement or the edges are open; a Scale page without scales is the main one.
+        panelmenu::Kind scaled = desktop;
+        scaled.scales = true;
+        check("tilt: only the main page shows it", panelmenu::ShowsTilt(panelmenu::Page::Main, desktop, false) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Placement, desktop, true) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Edges, desktop, true) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Edges, desktop, false) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Scale, scaled, true) &&
+                                                       panelmenu::ShowsTilt(panelmenu::Page::Scale, desktop, true));
     }
     check("the toggles", panelmenu::Toggle(Item::Curve) && panelmenu::Toggle(Item::StayShown) && panelmenu::Toggle(Item::CentreDisplay) && !panelmenu::Toggle(Item::MoveAll) &&
           !panelmenu::Toggle(Item::Reset));

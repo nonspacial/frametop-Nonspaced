@@ -44,6 +44,18 @@ _Avoid_: touching, adjacent, connected
 Where a monitor meets its neighbour in the KDE layout: the neighbour's left edge, centre or right edge (above or below), or top edge, centre or bottom edge (beside).
 _Avoid_: alignment, anchor
 
+**Put away**:
+What hiding a panel does to its monitor on a KDE PC: its stream stops and the monitor goes off in the VR layout (a real monitor with "Let Frametop control ... displays" on, or any virtual monitor, which the PC lets go); showing the panel brings both back where they were.
+_Avoid_: disabled, removed, hidden monitor
+
+**Stand-in**:
+The joined panel nearest the hidden centre panel, centre to centre, one in its own row first: it is the KDE layout's primary until the centre panel is shown again.
+_Avoid_: new centre, fallback, replacement
+
+**Parked panel**:
+A hidden panel whose monitor is put away, kept in VR where it was last shown with no width (a "ghost" in ft-screens' code), so its row closes up round it and it comes back to the same place and joins.
+_Avoid_: placeholder, phantom
+
 ## Controllers
 
 **Touch modifier**:
