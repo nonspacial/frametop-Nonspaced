@@ -109,6 +109,20 @@ static void keys() {
     check("eight keys are held at most", h.word("key 50 1", 13.1) == "" && h.word("key 50 0", 13.2) == "");
     check("when typing goes elsewhere they come up, the last pressed first", h.word("blur", 14) == "key 46 0 | key 45 0 | key 44 0 | key 43 0 | key 42 0 | key 41 0 | key 40 0 | key 30 0");
     check("...once", h.word("blur", 14.1) == "" && h.word("key 46 0", 14.2) == "");
+    // a touch modifier's (screens/touchmods.h): its key goes as any; typing leaving keeps it down
+    // ("blur keep"), the rest come up
+    check("a touch modifier's key goes as a touch act", h.word("key 42 1 touch", 15) == "touch 42 1");
+    h.word("key 30 1", 15.1), h.word("key 56 1", 15.2);
+    check("typing leaving, the touch's Shift kept: the others come up", h.word("blur keep 42", 16) == "key 56 0 | key 30 0");
+    check("...and the kept one comes up its own way, once, as it went down", h.word("key 42 0 touch", 16.1) == "touch 42 0" && h.word("blur", 16.2) == "");
+    // X touched and lifted. Its Alt goes down and up as a touch act, and the lone
+    // Alt's F24 guard from ft-screens goes nowhere: the owner's side makes it (screens/peerinput.h), as F24 isn't
+    // a key a guest may type. (It went as "key 194", which the owner refused: a bare Alt tap reached the app.)
+    check("a touch's lone Alt: down and up as touch acts, its guard nowhere",
+          h.word("key 56 1 touch", 17) == "touch 56 1" && h.word("key 194 1 touch", 17.1) == "" && h.word("key 194 0 touch", 17.1) == "" &&
+              h.word("key 56 0 touch", 17.1) == "touch 56 0");
+    check("a touch's key that comes up by a blur comes up as a touch act", h.word("key 29 1 touch", 18) == "touch 29 1" && h.word("blur", 18.1) == "touch 29 0");
+    check("a typed F24 is a key as before", h.word("key 194 1", 19) == "key 194 1" && h.word("key 194 0", 19.1) == "key 194 0");
 }
 
 static void resting() {

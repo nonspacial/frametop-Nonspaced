@@ -50,6 +50,10 @@ void LayoutGrabEnd() {
 }  // namespace
 
 bool LayoutCarrying() { return g_layoutGrab.on(); }
+vr::TrackedDeviceIndex_t LayoutHolder() {
+    const auto it = g_layoutGrab.on() ? g_screens.find(g_layoutGrab.panel) : g_screens.end();
+    return it != g_screens.end() && it->second.layoutHeld ? it->second.dragDevice : kNone;
+}
 bool LayoutMoves(int i) {
     const auto it = g_screens.find(i);
     return g_layoutGrab.Moves(i) || (it != g_screens.end() && g_layoutGrab.Moves(kBoard) && OnBoard(it->second, i));

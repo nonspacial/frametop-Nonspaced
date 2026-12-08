@@ -18,7 +18,9 @@ struct ft_dmabuf {
 };
 
 // FT_FRONT: a spin (the lazy susan) brought panel `screen` to straight ahead: typing goes there.
-enum ft_event_type { FT_MOTION, FT_BUTTON, FT_SCROLL, FT_LEAVE, FT_QUIT, FT_FRONT };
+// FT_TOUCH_SYNC: a click or scroll is next: the touch modifiers go where the right laser is now, before
+// that input (compositor.c's touch_step; the laser's own moves wait for the tick's).
+enum ft_event_type { FT_MOTION, FT_BUTTON, FT_SCROLL, FT_LEAVE, FT_QUIT, FT_FRONT, FT_TOUCH_SYNC };
 
 struct ft_event {
     enum ft_event_type type;
@@ -132,6 +134,39 @@ int ft_vr_gamepad_screen(void);
 int ft_vr_mouse_screen(void);
 // The panel the 3D mouse's laser is on, held press or not (keys_update: Meta to a PC); -1 none.
 int ft_vr_mouse_panel(void);
+// The panel the right controller's laser is on (its content or a popup, showing, nothing paused),
+// for the touch modifiers (compositor.c's touch_view); -1 none.
+int ft_vr_right_laser_panel(void);
+// compositor.c's: the touch holds `code` (KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT) on `target`
+// (touchmods.h's ft_touch_holding): a laser action on that target's panels counts it as held (Alt+click
+// carries a window, a carry's Ctrl and Alt modes), beside a keyboard's (ft_vr_key). A gamescope app's
+// panel is never its target.
+bool ft_screens_touch_holds(int target, uint32_t code);
+// The touch modifiers' tinted beam over hand `hand`'s laser (touchmods.h's FT_HAND_RIGHT, FT_HAND_LEFT;
+// vrbeam.cpp): its colours now (0xRRGGBB, in order from the controller; n 0: none), touchmods.h's
+// ft_touch_beam_of for the touch set and that laser on `panel`, from compositor.c's touch_step. Drawn by
+// ft_vr_draw_touch_beam, over SteamVR's laser while that is still on that panel.
+void ft_vr_touch_beam(int hand, const uint32_t *rgb, unsigned n, int panel);
+// The panel hand `hand`'s controller's laser is on (its content or a popup), if Move All Windows can be
+// held from it (move-all's panel, touchmods.h: any of ours that offers the menu row, not glued); -1 none.
+// content: the panel that laser is on, showing, move-all's or not (-1 none), where its trigger is used up
+// with Y touched all the same (touchmods.h's ft_touch_press).
+int ft_vr_moveall_aim(int hand, int *content);
+// For move-all on Y's touch (#29): the touch set in force (touchmods.h's ft_touch_set) and the touch
+// gate's view (its panel aside), from compositor.c's touch_step each tick and before each click: a
+// laser's trigger on a move-all panel with Y touched is move-all's (ft_touch_press). gate NULL: nothing is
+// touched (Steam's PIN lock).
+struct ft_touch_view;
+void ft_vr_moveall_touch(unsigned touched, const struct ft_touch_view *gate);
+// Move All Windows carries the room (Y's touch or the bar menu's row): the touch holds no modifier.
+bool ft_vr_layout_carrying(void);
+// Draw the beam, each tick after ft_vr_poll and the tick's touch_step, so its colours and panel are this
+// tick's. Nothing unless ft_vr_poll ran whole this tick.
+void ft_vr_draw_touch_beam(void);
+// A VR game runs (Frametop gives way to it, paused or not).
+bool ft_vr_game_running(void);
+// The 3D mouse carries a panel (carry_toggle): a modifier is its mode then, not the desktop's.
+bool ft_vr_carry_active(void);
 // The relay's wheel in the ~100 ms before it hears ft_vr_mouse_screen() went -1 for a held press, a
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.

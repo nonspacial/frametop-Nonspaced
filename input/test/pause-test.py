@@ -142,6 +142,9 @@ class StubWatch:
     def set_touch_feed(self, on):
         self.touch = on
 
+    def set_faces(self, on):
+        self.faces = on
+
     def helper_started(self):
         pass
 
@@ -183,6 +186,18 @@ check("the game ends: not yet resumed", p.paused, True)
 p.tick(15.1)
 check("5 s later: resumed", (p.paused, changes), (False, [True, False]))
 check("the worker paused and resumed", p.worker.jobs, ["pause", "resume"])
+check("...and the reader reads the face buttons again (paused or in a game, the touch modifiers hold nothing)",
+      p.watch.faces, True)
+p.configure({"pause_auto": False, "pause_sound": False})
+p.game_state(True, 16)
+check("a game runs unpaused (pause_auto off): the reader skips the face buttons", (p.paused, p.watch.faces), (False, False))
+p.game_state(False, 17)
+check("...and reads them again as it ends", p.watch.faces, True)
+p.pause("command", 18)
+check("paused by hand: skipped", p.watch.faces, False)
+p.resume("command", 19)
+p.configure({"pause_sound": False})
+
 
 p = new()
 p.game_state(True, 0)

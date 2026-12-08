@@ -25,8 +25,8 @@ import json
 import struct
 
 INPUT = 0x85                      # an act's datagram (local/datagrams.h)
-LETGO, MOVE, BUTTON, SCROLL, KEY = range(5)
-WORDS = {MOVE: "move", BUTTON: "button", SCROLL: "scroll", KEY: "key"}
+LETGO, MOVE, BUTTON, SCROLL, KEY, TOUCH = range(6)
+WORDS = {MOVE: "move", BUTTON: "button", SCROLL: "scroll", KEY: "key", TOUCH: "touch"}  # (touch: a touch modifier's key)
 PANELS = 8                        # a Frame's panels in a room: a panel's id is its place * 8 + its number
 ASK_AGAIN = 0.25                  # seconds before ft-roompanels is asked again about a panel nobody knows
 

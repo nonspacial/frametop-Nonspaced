@@ -5,8 +5,13 @@
 //   move X Y        the pointer, in the picture's pixels
 //   button CODE D   a mouse button (a Linux BTN_* code) down or up, where the pointer last was
 //   scroll DX DY    the wheel, in notches to the right and down
-//   key CODE D      a key, while the panel has the typing
+//   key CODE D      a key, while the panel has the typing ("key CODE D touch": a touch modifier's,
+//                   screens/touchmods.h, which goes as a `touch` act: the panel's owner gives its lone Alt
+//                   an F24 guard (screens/peerinput.h); the guard ft-screens sends here, "key 194 D touch",
+//                   goes nowhere, as F24 isn't a key someone else may type there)
 //   blur            typing went elsewhere
+//   blur keep CODE...  the same, but those keys stay down (a touch modifier's: the right laser is
+//                   still on the panel, and ft-screens lets go of them itself)
 //   leave           the pointer left the panel
 //
 // Here they become what ft-together's local socket takes (together/README.md): a pointer
@@ -33,6 +38,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -59,8 +66,10 @@ public:
         if (std::sscanf(msg.c_str(), "move %lf %lf", &x, &y) == 2) Move(x, y, now, out);
         else if (std::sscanf(msg.c_str(), "button %u %d", &code, &down) == 2) Button(code, down != 0, now, out);
         else if (std::sscanf(msg.c_str(), "scroll %lf %lf", &x, &y) == 2) Scroll(x, y, now, out);
-        else if (std::sscanf(msg.c_str(), "key %u %d", &code, &down) == 2) Key(code, down != 0, out);
+        else if (int end = 0; std::sscanf(msg.c_str(), "key %u %d%n", &code, &down, &end) == 2)
+            Key(code, down != 0, msg.compare(size_t(end), std::string::npos, " touch") == 0, out);
         else if (msg == "blur") Blur(out);
+        else if (msg.rfind("blur keep", 0) == 0) Blur(out, Keep(msg));
         else if (msg == "leave") Leave(now, out);
         else return false;
         return true;
@@ -138,16 +147,40 @@ private:
         Flush(now, out);
         Act(out, "scroll", right, down);
     }
-    void Key(unsigned code, bool down, Out &out) {
-        if (code < 1 || code > unsigned(proto::kMostKey)) return;
-        const auto at = std::find(keys_.begin(), keys_.end(), code);
-        if (down ? at != keys_.end() || keys_.size() >= kMostKeys : at == keys_.end()) return;
-        if (down) keys_.push_back(code);
-        else keys_.erase(at);
-        Act(out, "key", int(code), down);
+    // A touch modifier's key (`touch`) goes as a touch act, and comes up as the kind it went down as; its lone
+    // Alt's F24 guard goes nowhere (its owner makes its own).
+    static bool TouchKey(unsigned code) {
+        return std::find(std::begin(proto::kTouchKeys), std::end(proto::kTouchKeys), int32_t(code)) != std::end(proto::kTouchKeys);
     }
-    void Blur(Out &out) {
-        for (; !keys_.empty(); keys_.pop_back()) Act(out, "key", int(keys_.back()), 0);
+    void Key(unsigned code, bool down, bool touch, Out &out) {
+        if (code < 1 || code > unsigned(proto::kMostKey) || (touch && code == KEY_F24)) return;
+        const auto at = std::find_if(keys_.begin(), keys_.end(), [code](const Held &k) { return k.code == code; });
+        if (down ? at != keys_.end() || keys_.size() >= kMostKeys : at == keys_.end()) return;
+        if (down) keys_.push_back({code, touch && TouchKey(code)});
+        const bool asTouch = down ? keys_.back().touch : at->touch;
+        if (!down) keys_.erase(at);
+        Act(out, asTouch ? "touch" : "key", int(code), down);
+    }
+    // "blur keep 42 56"'s keys.
+    static std::vector<unsigned> Keep(const std::string &msg) {
+        std::vector<unsigned> keep;
+        for (size_t at = 9; at < msg.size();) {
+            char *end = nullptr;
+            const unsigned long code = std::strtoul(msg.c_str() + at, &end, 10);
+            if (end == msg.c_str() + at) break;
+            keep.push_back(unsigned(code));
+            at = size_t(end - msg.c_str());
+        }
+        return keep;
+    }
+    // Every key held comes up, the last pressed first, but those in keep.
+    void Blur(Out &out, const std::vector<unsigned> &keep = {}) {
+        std::vector<Held> kept;
+        for (; !keys_.empty(); keys_.pop_back()) {
+            if (std::find(keep.begin(), keep.end(), keys_.back().code) != keep.end()) kept.insert(kept.begin(), keys_.back());
+            else Act(out, keys_.back().touch ? "touch" : "key", int(keys_.back().code), 0);
+        }
+        keys_ = kept;
     }
     void Leave(double now, Out &out) {
         if (!on_ && !buttons_) return;
@@ -164,7 +197,11 @@ private:
     bool waits_ = false;              // ...and where it is hasn't been sent yet
     double moved_ = -1e9, pointed_ = -1e9;   // when a move, and a pointer datagram, last went
     uint8_t buttons_ = 0;             // the buttons held, a bit each (1 << kLeft ...)
-    std::vector<unsigned> keys_;      // the keys held, in the order they went down
+    struct Held {
+        unsigned code;
+        bool touch;                   // a touch modifier's: it went as a touch act
+    };
+    std::vector<Held> keys_;          // the keys held, in the order they went down
 };
 
 }  // namespace local

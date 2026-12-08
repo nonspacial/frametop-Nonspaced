@@ -76,10 +76,11 @@ def items(root, env=os.environ):
         P("peerinput-test", "screens/tests/peerinput-test.c", cc="gcc", flags=f"{C11} -fsanitize=address,undefined -g"),
         single("screens/tests/held-keys-test.c", C11),
         single("screens/tests/waiting-keys-test.c", C11),
+        single("screens/tests/touchmods-test.c", C11),
         P("held-keys-wlr-test", "screens/tests/held-keys-wlr-test.c", cc="gcc", flags=C11,
           pkgs="wlroots-0.20 xkbcommon wayland-server"),
         P("remote-test", "screens/tests/remote-test.c", "screens/remote.c", "screens/child.c", cc="gcc", flags=GNU11_NUP,
-          cflags="-DFT_REMOTE_QUIT_MS=600 -Iscreens", pkgs="wlroots-0.20 wayland-server"),
+          cflags="-DFT_REMOTE_QUIT_MS=600 -DFT_REMOTE_QUEUE=8 -Iscreens", pkgs="wlroots-0.20 wayland-server"),
         # the share tap (a screen's pictures to an ft-sharepanel, for a Together room), the test being that program too
         P("share-test", "screens/tests/share-test.c", "screens/share.c", "screens/child.c", cc="gcc", flags=GNU11_NUP,
           cflags="-DFT_SHARE_STUCK_MS=500 -Iscreens", pkgs="wlroots-0.20 wayland-server"),
@@ -176,6 +177,7 @@ def items(root, env=os.environ):
     out += [
         single("power/standby-test.cpp", CXX),   # ft-powerd's forced standby (power/standby.h)
         single("stream/test/hostinput-test.cpp", CXX, cflags="-Istream"),
+        single("stream/test/streamkeys-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/clipboard-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/audio-clock-test.cpp", CXX),
         single("stream/test/kwin-frame-test.cpp", CXX, cflags="-Istream", pkgs="libcrypto"),
@@ -220,7 +222,7 @@ def items(root, env=os.environ):
         P("gslink-test", "screens/tests/gslink-test.cpp", "screens/gslink.cpp", "screens/gsforward.cpp",
           "screens/gamecores.cpp", flags=f"{CXX2} -pthread", cflags="-Iscreens", pkgs=XCB),
     ]
-    for name in ("universefix", "posemath", "roomshift", "layoutgrab", "edgesnap", "tiltrow", "panelswap", "joinslide", "slidewait", "parkkeep", "centrepanel", "recentre", "arrangedfrom", "tilekeep", "chromepool", "vrcmd", "windowdrag", "remoteaway"):
+    for name in ("universefix", "posemath", "roomshift", "layoutgrab", "edgesnap", "tiltrow", "panelswap", "joinslide", "slidewait", "parkkeep", "centrepanel", "recentre", "arrangedfrom", "tilekeep", "chromepool", "vrcmd", "windowdrag", "remoteaway", "laserbeam"):
         out.append(single(f"screens/tests/{name}-test.cpp", CXX2))
     out.append(single("screens/tests/wallimage-test.cpp", CXX2, watch=("screens/handrender.cpp",)))   # reads it
     # stb_truetype.h, pinned, fetched once (prepare()); without it (no network) only this
@@ -265,6 +267,14 @@ def items(root, env=os.environ):
     else:
         out.append(Skip("power/ft-powerd.cpp (compiles): SKIPPED: no power/build/include/openvr.h "
                         "(power/build.sh fetches it)"))
+    # carry_toggle's Tab and Shift+Tab (vrcarry.cpp, vrmods.cpp), against the pinned OpenVR header screens/build.sh
+    # fetches (no download in a test); the rest of vr.cpp is stubbed
+    if has("screens/build/include/openvr.h"):
+        out.append(P("carrytab-test", "screens/tests/carrytab-test.cpp", "screens/vrcarry.cpp", "screens/vrmods.cpp",
+                     flags=f"{CXX2_NUP} -Wno-missing-field-initializers", cflags="-Iscreens -Iscreens/build/include"))
+    else:
+        out.append(Skip("screens/tests/carrytab-test.cpp: SKIPPED: no screens/build/include/openvr.h "
+                        "(screens/build.sh fetches it)"))
     if has("hands/build/ncnn/install/lib/libncnn.a"):
         make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test")
         out += [Check(f"hands/tests/{n}_test.cpp", (f"hands/build/{n}-test",), prep=make, watch=("hands",))

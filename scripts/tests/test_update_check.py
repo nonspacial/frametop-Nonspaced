@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """scripts/update-check.py: what it says about the KWin effects the session turns off, SteamVR's saved
-universes, KWin's EIS, the eye cameras' rate, the palm menu's readouts, and the tracking cameras'
-rate under the 60 fps hand tracking switch.
+universes, KWin's EIS, the eye cameras' rate, the palm menu's readouts, the tracking cameras'
+rate under the 60 fps hand tracking switch, and the right controller's face button touches the
+touch modifiers read.
 
 KWin 6.2 has a blur and a contrast effect, each with a factory named in kwin_wayland. KWin 6.6
 (SteamOS 0.5.8) has no contrast effect of its own, which is not something to warn about; a
@@ -29,6 +30,14 @@ def load():
 
 
 BLUR, CONTRAST = b"\0KWin::blur_factory\0", b"\0KWin::contrast_factory\0"
+
+
+class SteamVRRetestHint(unittest.TestCase):
+    def test_the_laser_order_retest_is_hinted(self):
+        # ft-screens' laser event order rests on SteamVR's eventAgeSeconds: an update is retested for it
+        hint = load().PACKAGES["deckard-steamvr-rel"]
+        self.assertIn("Y touched, press on a popup and release over its window: no click reaches the app", hint)
+        self.assertIn("A touched, laser from a popup back to its window: Shift stays", hint)
 
 
 class KWinEffects(unittest.TestCase):
@@ -92,6 +101,98 @@ class SavedUniverses(unittest.TestCase):
             with self.subTest(data=data):
                 self.said.clear()
                 self.assertEqual(self.check(data)[0], "warn")
+
+
+class FaceTouch(unittest.TestCase):
+    """The touch modifiers (input/touchmods.py) read the right controller's A, B, X and Y touches."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    @staticmethod
+    def controller(side, buttons):
+        return {"controller_type": "frame_controller", "root_path": f"/user/hand/{side}", "side": side,
+                "components": [{"path": f"/input/{b}/touch"} for b in buttons] + [{"path": "/input/a/click"}]}
+
+    def test_all_four_is_ok(self):
+        state, label, _ = self.m.face_touch([self.controller("left", []), self.controller("right", "abxy")])
+        self.assertEqual((state, label), ("ok", "touch modifiers"))
+
+    def test_one_missing_warns_and_names_the_touch_modifiers(self):
+        state, label, detail = self.m.face_touch([self.controller("right", "abx")])
+        self.assertEqual((state, label), ("warn", "touch modifiers"))
+        self.assertIn("/input/y/touch", detail)
+        self.assertIn("touch modifiers", detail)
+
+    def test_no_right_controller_is_not_checked(self):
+        self.assertIsNone(self.m.face_touch([self.controller("left", "abxy")]))
+
+
+# What vrserver sends on its web socket after request_input_state_updates, in its format (input/vrws.py,
+# input/test/reader-test.py's fake vrserver): each controller's first message is its whole state, the ones after
+# what changed. RIGHT_STATE is a right Frame controller's whole state as the touch modifiers read it.
+LEFT, RIGHT = "/user/hand/left", "/user/hand/right"
+LEFT_STATE = {"/input/grip/click": False, "/input/grip/value": 0, "/input/thumbstick/click": False,
+              "/input/thumbstick/touch": False, "/input/trigger/value": 0, "/input/system/click": False}
+RIGHT_STATE = {"/input/grip/click": False, "/input/grip/value": 0, "/input/thumbstick/click": False,
+               "/input/thumbstick/touch": True, "/input/trigger/value": 0, "/input/a/click": False,
+               "/input/a/touch": False, "/input/b/click": False, "/input/b/touch": False, "/input/x/click": False,
+               "/input/x/touch": True, "/input/y/click": False, "/input/y/touch": False}
+
+
+def frames(*messages, fragment=False):
+    """vrserver's unmasked text frames for these messages (fragment: the first in two frames)."""
+    out = b""
+    for i, m in enumerate(messages):
+        data = json.dumps({"type": "update_component_states", "device": m[0], "components": m[1]}).encode()
+        parts = [data[:10], data[10:]] if fragment and i == 0 else [data]
+        for k, part in enumerate(parts):
+            fin, op = 0x80 if k == len(parts) - 1 else 0, 0x1 if k == 0 else 0x0
+            size = bytes([len(part)]) if len(part) < 126 else bytes([126]) + len(part).to_bytes(2, "big")
+            out += bytes([fin | op]) + size + part
+    return out
+
+
+class FaceTouchLive(unittest.TestCase):
+    """The right controller's touches are checked as they stream, not only as listed. An
+    update that kept /input/y/touch in the device's metadata and dropped it from its updates passed, and a
+    click from the left controller passed the socket check before the right one had said anything."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def check(self, data):
+        return self.m.face_touch_live(self.m.ws_texts(data), RIGHT)
+
+    def test_right_whole_state_with_the_four_is_ok(self):
+        self.assertEqual(self.check(frames((LEFT, LEFT_STATE), (RIGHT, RIGHT_STATE)))[0], "ok")
+
+    def test_streamed_without_one_warns_though_listed(self):
+        state = {k: v for k, v in RIGHT_STATE.items() if k != "/input/y/touch"}
+        result = self.check(frames((RIGHT, state)))
+        self.assertEqual(result[:2], ("warn", "touch modifiers"))
+        self.assertIn("/input/y/touch", result[2])
+
+    def test_only_its_first_message_counts(self):
+        # what changed after: a click alone, no touch in it
+        data = frames((RIGHT, RIGHT_STATE), (RIGHT, {"/input/a/click": True}))
+        self.assertEqual(self.check(data)[0], "ok")
+        data = frames((RIGHT, {"/input/a/click": True}), (RIGHT, RIGHT_STATE))
+        self.assertEqual(self.check(data)[0], "warn")
+
+    def test_left_alone_is_skip(self):
+        result = self.check(frames((LEFT, LEFT_STATE), (LEFT, {"/input/grip/click": True})))
+        self.assertEqual(result[:2], ("skip", "touch modifiers"))
+
+    def test_frames_fragmented_long_and_cut_short(self):
+        data = frames((RIGHT, RIGHT_STATE), fragment=True)
+        self.assertGreater(len(data), 130)   # (a 126-length frame)
+        self.assertEqual(self.check(data)[0], "ok")
+        self.assertEqual(self.check(data[:-5])[0], "skip")   # (its frame not whole yet)
+        self.assertEqual(self.m.ws_texts(b"\x89\x00" + frames((LEFT, {}))), [json.dumps(
+            {"type": "update_component_states", "device": LEFT, "components": {}})])   # (a ping between)
 
 
 class KWinEis(unittest.TestCase):

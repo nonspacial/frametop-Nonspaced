@@ -400,6 +400,8 @@ void HandsOnMenu(const Screen &s, const Mat &panel) {
 }
 
 }  // namespace
+
+bool OffersMoveAll(const Screen &s, int i) { return !KindOf(s, i).rides; }   // (panelmenu::Rows: the row then)
 void CloseBarMenu(const char *why) { CloseMenu(why); }
 bool BarMenuOn(int i) { return g_menu.panel >= 0 && g_menu.panel == i; }
 bool BarMenuHasHands(int i) { return BarMenuOn(i) || g_handsOff.Holds(i); }

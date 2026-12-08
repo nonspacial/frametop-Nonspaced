@@ -38,7 +38,7 @@ public:
         Lapse(now);
         if (holder_ != kNobody && holder_ != person) return false;
         if (act.what == proto::kActKey && !Typed(act.a)) return false;
-        if (act.what == proto::kActButton || act.what == proto::kActKey) {
+        if (act.what == proto::kActButton || act.what == proto::kActKey || act.what == proto::kActTouch) {
             size_t at = 0;
             while (at < down_.size() && !proto::SameKey(down_[at].first, act)) ++at;
             if (act.b ? at < down_.size() || down_.size() >= kMostDown : at == down_.size()) return false;
