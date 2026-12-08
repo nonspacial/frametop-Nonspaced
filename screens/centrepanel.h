@@ -12,6 +12,8 @@
 // Header only, no OpenVR, so its test runs anywhere (screens/tests/centrepanel-test.cpp).
 #pragma once
 
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <string>
@@ -84,6 +86,9 @@ public:
         const int c = PcCentre(index);
         return c >= 0 ? c : kScreen1;
     }
+    // Whether panel `index` is one of a PC's display panels, as ft-layout last told it (Tell): a panel removed
+    // or set to another app since isn't.
+    bool Has(int index) const { return pc_.count(index) > 0; }
     // Whether panel `index` is a PC's display panel whose centre that PC has said (false: Screen 1, unasked).
     bool Known(int index) const {
         const auto p = pc_.find(index);
@@ -122,6 +127,48 @@ private:
     std::map<int, std::string> pc_;        // a PC's display panel -> its PC
     std::map<std::string, int> centre_;    // a PC -> its centre panel (-1: Screen 1)
 };
+
+// One join for StandIn: its two panels, and whether it's side by side (not above or below).
+struct Link {
+    int a = -1, b = -1;
+    bool beside = true;
+};
+
+// The panels joined to panel `c` through `links` (either way round; only those side by side with
+// `besideOnly`), through others too: c itself first.
+inline std::vector<int> Reached(int c, const std::vector<Link> &links, bool besideOnly) {
+    std::vector<int> reached = {c};
+    for (size_t k = 0; k < reached.size(); ++k)
+        for (const Link &l : links) {
+            if (besideOnly && !l.beside) continue;
+            const int other = l.a == reached[k] ? l.b : l.b == reached[k] ? l.a : -1;
+            bool seen = other < 0;
+            for (int r : reached) seen = seen || r == other;
+            if (!seen) reached.push_back(other);
+        }
+    return reached;
+}
+
+// The panel standing in for centre panel `c` while it's hidden on its own (#23, as decided on #5 point 9: the
+// joined panel nearest the centre point becomes the centre, as the KDE layout makes it primary, until the
+// centre panel is shown again): of the panels in `room` (id -> its centre; the caller gives c's own layout's)
+// joined to c through `links` (through hidden panels too), the one nearest c's centre point `at`, then the
+// lower id; of its own row first (joined side by side), as the KDE layout takes it (kde_layout.py's
+// arrange), then through any join. -1: none joined in the room.
+inline int StandIn(int c, const std::vector<Link> &links, const std::map<int, std::array<double, 3>> &room, const double at[3]) {
+    for (const bool besideOnly : {true, false}) {
+        int best = -1;
+        double bestD = 0;
+        for (int id : Reached(c, links, besideOnly)) {
+            const auto p = room.find(id);
+            if (id == c || p == room.end()) continue;
+            const double d = std::hypot(p->second[0] - at[0], p->second[1] - at[1], p->second[2] - at[2]);
+            if (best < 0 || d < bestD - 1e-9 || (d <= bestD + 1e-9 && id < best)) best = id, bestD = d;
+        }
+        if (best >= 0) return best;
+    }
+    return -1;
+}
 
 // ft-screens' `centre HOST C M...` (vrcmd.h checked M are screen numbers from 1): C (0: none, kKeep: keep)
 // and M as indices, in *centre (-1: Screen 1, kKeep) and *members. False: the centre panel isn't one of its

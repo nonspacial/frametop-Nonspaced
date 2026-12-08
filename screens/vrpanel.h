@@ -558,18 +558,43 @@ void UpdateSwapGlow();
 // vrjoins.cpp: what a swap and a resize's slide share. HeadPoint, where the head is; FreePanels, the panels
 // a snap can go to but `index` (-1: all) that no hand has; CentrePanelsFor, the centre panels a swap or slide
 // from panel `index` goes by (centrepanel.h: its own, a PC's display panel's its PC's primary monitor's
-// panel, else Screen 1; -1 none in the room), its own's centre point in out (none: the head at eye);
+// panel, else Screen 1; -1 none in the room; with standIn, one hidden on its own stood in for by the panel
+// of its layout joined to it nearest its centre point, beside it first, #23), its own's centre point in out
+// (none: the head at eye);
 // TellCentre, PC host's display panels and their centre panel (`centre`, from ft-layout; -1: Screen 1;
 // centrepanel::kKeep: as it was); CentreLive, a PC's display panel's stream gone live (its PC's centre
 // asked again when unknown); JudgeLater, joins with an end hidden, judged once both are shown (JudgeDeferred, each
 // tick: joinslide::Judge).
 bool HeadPoint(double out[3]);
 std::vector<edgesnap::Panel<Mat>> FreePanels(int index);
-centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3]);
+centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3], bool standIn = true);
 void TellCentre(const std::string &host, int centre, const std::vector<int> &members);
 void CentreLive(int index);
 void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
 void JudgeDeferred();
+// vrhideslide.cpp: a panel hidden on its own (`conceal N slide`) closes its joined row up toward the centre
+// panel, and shown again (`reveal N slide`) opens it back out (#23, joinslide.h's HideSlide); KDE follows.
+void SlideHidden(int index, bool shown);
+// ...each tick: a panel shown again before its picture was up slides once it is (slidewait.h, Sol #23 S1).
+void UpdateHiddenSlides();
+// vr.cpp: the remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden: its
+// stream stopped, so ft-screens keeps only its place), a removed one's too; their joins added to *joins.
+std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins);
+// vr.cpp: a parked panel's join (false: none parked there, or its panel's back), and setting it: a swap
+// re-points one, ft-layout gives it back (`join`), and showing it takes it (Sol, #23 S10). ParkHidden: `park`,
+// a PC monitor's panel hidden with no stream since this run began kept at pose (Sol, #23 S11); false, its
+// panel's there.
+bool ParkedJoin(int index, edgesnap::Join *j);
+bool SetParkedJoin(int index, const edgesnap::Join &j);
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep = false, bool *kept = nullptr);
+// vrjoins.cpp: a re-placing's join for panel i, on its panel or, put away, where it's parked (Sol, #23 S10);
+// false, neither.
+bool TakeJoin(int i, const edgesnap::Join &j);
+// vrjoins.cpp: ParkedHidden's that are still a PC's display panels (one removed since isn't): the ghosts.
+std::vector<edgesnap::Panel<Mat>> PutAwayPanels(std::map<int, edgesnap::Join> *joins);
+// vrjoins.cpp: every panel hidden on its own a joined row closes over, as ghosts (a hide's slide, a resize's,
+// a swap: joinslide::WithGhosts), PutAwayPanels' among them, their joins added to *joins.
+std::vector<edgesnap::Panel<Mat>> GhostPanels(std::map<int, edgesnap::Join> *joins);
 // vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
 // resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
 // true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);

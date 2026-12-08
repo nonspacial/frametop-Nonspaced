@@ -713,6 +713,22 @@ class Hidden(Layouts):
         self.assertEqual(result["positions"], {"L": (0, 0), "R": (1920, 0)})
         self.assertIn(result["primary"], ("L", "R"))
 
+    def test_hiding_the_centre_panel_hands_it_to_the_joined_one(self):
+        """#23: the joined panel nearest the centre point takes its place, as the primary, even with one
+        nearer that isn't joined; none joined, the nearest."""
+        ms = [monitor("L", (1920, 1080), panel(-50.0, 0.0, 1.6, 0.9)), monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9), hidden=True),
+              monitor("R", (1920, 1080), panel(44.0, 0.0, 1.6, 0.9))]
+        self.assertEqual(kde_layout.arrange(ms, EYE, "C")["primary"], "R", "nearest")
+        joined = kde_layout.arrange(ms, EYE, "C", joins={"L": ("C", "left", "centre")})
+        self.assertEqual(joined["primary"], "L")
+        self.assertEqual(joined["positions"], {"L": (0, 0), "R": (1920, 0)})
+        through = kde_layout.arrange(ms + [monitor("X", (1920, 1080), panel(-95.0, 0.0, 1.6, 0.9))], EYE, "C",
+                                     joins={"X": ("C", "left", "centre")})
+        self.assertEqual(through["primary"], "X", "joined, if further than one that isn't")
+        up = kde_layout.arrange(ms + [monitor("U", (1920, 1080), panel(0.0, 1.0, 1.6, 0.9))], EYE, "C",
+                                joins={"L": ("C", "left", "centre"), "U": ("C", "above", "centre")})
+        self.assertEqual(up["primary"], "L", "of the centre row first, not the one joined above it (Sol, #23 round 1)")
+
     def test_nothing_shown(self):
         result = kde_layout.arrange(self.row({"L", "C", "R"}), EYE, "C")
         self.assertEqual((result["positions"], result["primary"]), ({}, None))
@@ -965,7 +981,8 @@ class FakeScreens:
 
 class FrameDesktop(unittest.TestCase):
     """The Frame's own desktop: WL-0 (Screen 1) is the centre panel; one screen above it, one to
-    its right, one hidden and one pinned to a wrist, which go after the layout."""
+    its right, one hidden, whose output is off (#23, the user's decision), and one pinned to a
+    wrist, which goes after the layout."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -978,8 +995,9 @@ class FrameDesktop(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_apply(self, panels, joins=""):
-        outs = [{"id": i + 1, "name": f"WL-{i}", "enabled": True, "scale": 1, "priority": 1 if i == 0 else 2,
+    def run_apply(self, panels, joins="", every=None):
+        disabled = getattr(self, "disabled", set())
+        outs = [{"id": i + 1, "name": f"WL-{i}", "enabled": i not in disabled, "scale": 1, "priority": 1 if i == 0 else 2,
                  "size": {"width": w, "height": h}, "pos": {"x": -1, "y": -1}}
                 for i, (w, h) in enumerate((1920, 1080) if s.get("size") is None else s["size"]
                                            for s in self.layout["screens"])]
@@ -991,17 +1009,44 @@ class FrameDesktop(unittest.TestCase):
              patch.object(self.m, "outputs", return_value=outs), \
              patch.object(self.m.subprocess, "run", side_effect=lambda args, **kw: calls.append(args)):
             self.m.apply_scales()
+        if every is not None:
+            every.extend(a for c in calls for a in c[1:])
         return {a.split(".")[1]: tuple(map(int, a.split(".")[3].split(","))) for c in calls for a in c[1:]
                 if ".position." in a}
 
     def test_arranged_by_the_rule(self):
         panels = [panel(0.0, 0.0, 1.6, 0.9), panel(0.0, 1.2, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
                   panel(-45.0, 0.0, 1.6, 0.9), panel(-90.0, -0.5, 1.6, 0.9, hand="left")]
-        moves = self.run_apply(panels)
         # Screen 2 above Screen 1, Screen 3 (1280x720 logical) to its right, centred; the hidden
         # Screen 4 and the wrist's Screen 5 after them, at the right end.
-        self.assertEqual(moves, {"1": (0, 1080), "2": (0, 0), "3": (1920, 1260),
-                                 "4": (3200, 1260), "5": (5120, 1260)})
+        every = []
+        moves = self.run_apply(panels, every=every)
+        self.assertEqual(moves, {"1": (0, 1080), "2": (0, 0), "3": (1920, 1260), "5": (3200, 1260)})
+        self.assertIn("output.4.disable", every, "hidden: its output off, KWin moves its windows")
+        self.assertNotIn("output.4.enable", every)
+
+    def test_shown_again_its_output_comes_back(self):
+        panels = [panel(0.0, 0.0, 1.6, 0.9), panel(0.0, 1.2, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
+                  panel(-45.0, 0.0, 1.6, 0.9), panel(-90.0, -0.5, 1.6, 0.9, hand="left")]
+        self.layout["screens"][3].pop("hidden")
+        every = []
+        self.disabled = {3}
+        moves = self.run_apply(panels, every=every)
+        self.assertIn("output.4.enable", every)
+        self.assertIn("4", moves)
+
+    def test_every_screen_hidden_keeps_the_taskbars_on(self):
+        """The Frame never has no output: every screen hidden, the taskbar's screen stays on."""
+        panels = [panel(0.0, 0.0, 1.6, 0.9), panel(0.0, 1.2, 1.6, 0.9), panel(45.0, 0.0, 1.6, 0.9),
+                  panel(-45.0, 0.0, 1.6, 0.9), panel(-90.0, -0.5, 1.6, 0.9, hand="left")]
+        for e in self.layout["screens"]:
+            e["hidden"] = True
+        self.layout["primary"] = 2
+        every = []
+        moves = self.run_apply(panels, every=every)
+        self.assertEqual(sorted(a for a in every if a.endswith(".disable")),
+                         ["output.1.disable", "output.3.disable", "output.4.disable", "output.5.disable"])
+        self.assertEqual(moves.get("2", (0, 0)), (0, 0))
 
     def test_a_move_rearranges(self):
         """Screen 2 moved from above Screen 1 to its left: the layout follows."""
@@ -1036,7 +1081,7 @@ class FrameDesktop(unittest.TestCase):
     def test_no_head_pose_keeps_kwins_order(self):
         with patch.object(self.m, "arrangement", return_value=None):
             moves = self.run_apply([])
-        self.assertEqual(moves, {"1": (0, 0), "2": (1920, 0), "3": (3840, 180), "4": (5120, 0), "5": (7040, 0)})
+        self.assertEqual(moves, {"1": (0, 0), "2": (1920, 0), "3": (3840, 180), "5": (5120, 0)})   # (4 hidden: off)
 
 
 if __name__ == "__main__":

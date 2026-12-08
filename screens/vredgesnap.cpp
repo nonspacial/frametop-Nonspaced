@@ -93,13 +93,18 @@ void Keep(const std::vector<int> &changed) {
     std::vector<int> once;
     for (int i : changed)
         if (std::find(once.begin(), once.end(), i) == once.end()) once.push_back(i);
+    // (a panel put away while hidden is a remote display's, parked: in the layout file too, Sol #23 S10)
+    const auto inLayout = [](int id) {
+        const auto it = g_screens.find(id);
+        return it != g_screens.end() ? InLayout(it->second) : ParkedJoin(id, nullptr);
+    };
     for (int i : once) {
+        edgesnap::Join j;
         const auto it = g_screens.find(i);
-        if (it == g_screens.end() || !InLayout(it->second)) continue;
-        const edgesnap::Join &j = it->second.join;
-        const auto to = g_screens.find(j.to);
+        if (it != g_screens.end()) j = it->second.join;
+        if (!inLayout(i) || (it == g_screens.end() && !ParkedJoin(i, &j))) continue;
         args.push_back(std::to_string(i + 1));
-        if (j.on() && to != g_screens.end() && InLayout(to->second)) {
+        if (j.on() && inLayout(j.to)) {
             args.push_back(std::to_string(j.to + 1));
             args.push_back(edgesnap::Name(j.rel));
             args.push_back(edgesnap::Name(j.point));
@@ -279,10 +284,8 @@ void KeepHeldJoins() {
 }
 
 bool SetJoin(int index, const edgesnap::Join &j) {
-    const auto it = g_screens.find(index);
-    if (it == g_screens.end() || (j.to >= 0 && (!j.on() || j.to == index))) return false;
-    it->second.join = j.to >= 0 ? j : edgesnap::Join{};
-    return true;
+    if (j.to >= 0 && (!j.on() || j.to == index)) return false;
+    return TakeJoin(index, j.to >= 0 ? j : edgesnap::Join{});   // (a panel put away while hidden: where it's parked, #23)
 }
 
 // "ok N:TO:REL:POINT ... glow N:TO:REL:POINT kde TO:REL:POINT": each join (1-based panels), then the snap

@@ -155,6 +155,7 @@
 #include "windowdrag.h"
 #include "trackwatch.h"
 #include "universefix.h"
+#include "parkkeep.h"
 #include "remoteaway.h"
 #include "steampanels.h"
 #include "../frunner/reserve.h"
@@ -6533,8 +6534,57 @@ struct Parked {
     Mat dashRel;
     recentre::Stood from;        // Screen's
     double curveSet;             // its curve radius set by hand (Screen's: the curve above is at it)
+    edgesnap::Join join;         // its edge snap's join (a PC monitor's panel hidden: its stream stops, #23)
+    double height;               // metres high, as it was shown (a joined row closes over it while it's hidden)
 };
 std::map<int, Parked> g_parked;
+
+extern "C++" {
+namespace ftvr {
+// The remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden, its stream
+// stopped, #23), where they were, their joins added to *joins: every one parked, a panel removed since too
+// (vrjoins.cpp's PutAwayPanels keeps those still a PC's, the ghosts).
+std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins) {
+    std::vector<edgesnap::Panel<Mat>> out;
+    for (const auto &[i, k] : g_parked) {
+        if (!k.alone || k.pinned != kNone || k.dashWait || g_screens.count(i)) continue;
+        edgesnap::Panel<Mat> p;
+        p.id = i, p.pose = k.pose, p.width = k.metres, p.height = k.height, p.curve = k.curve;
+        out.push_back(p);
+        if (joins && k.join.on()) (*joins)[i] = k.join;
+    }
+    return out;
+}
+bool ParkedJoin(int index, edgesnap::Join *j) {
+    const auto k = g_parked.find(index);
+    if (k == g_parked.end() || g_screens.count(index)) return false;
+    if (j) *j = k->second.join;
+    return true;
+}
+
+bool SetParkedJoin(int index, const edgesnap::Join &j) {
+    const auto k = g_parked.find(index);
+    if (k == g_parked.end() || g_screens.count(index)) return false;
+    k->second.join = j.on() ? j : edgesnap::Join{};
+    return true;
+}
+
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep, bool *kept) {
+    if (g_screens.count(index)) return false;   // (its panel's there: `place` places it)
+    const auto had = g_parked.find(index);
+    const Parked *old = had == g_parked.end() ? nullptr : &had->second;
+    if (kept) *kept = keep && old;
+    Parked k{};
+    k.pose = pose, k.metres = metres, k.curve = curve, k.pinned = kNone, k.pinRel = Identity(), k.alone = true;
+    k.pinMode = levelpin::Rigid, k.universe = UniverseNow(), k.curveSet = 0, k.join = old ? old->join : edgesnap::Join{}, k.height = height;
+    // (keep: this run's place stays, as a hidden panel's ghost whatever its old flags: parkkeep.h)
+    Parked out = parkkeep::Parked(old, k, keep, kNone);
+    if (keep && old) out.pinMode = levelpin::Rigid;
+    g_parked[index] = out;
+    return true;
+}
+}  // namespace ftvr
+}
 
 bool ft_vr_remote_create(int index, const char *label, double metres, bool *restored) {
     *restored = false;
@@ -6573,6 +6623,7 @@ bool ft_vr_remote_create(int index, const char *label, double metres, bool *rest
         }
         if (k.dashWait) s.dashWait = true, s.dashHasRel = k.dashHasRel, s.dashRel = k.dashRel;
         s.alone = k.alone;
+        s.join = k.join;   // (the joins to it stayed with the panels they're on)
         g_parked.erase(pk);
         UpdateVisibility();
         *restored = true;
@@ -6629,7 +6680,8 @@ void ft_vr_screen_destroy(int index) {
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
-                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet};
+                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet, s.join,
+                                                        s.heightMetres()};
     TileGone(index);
     ForgetAppScale(index);
     g_chromePool.Release(index);
@@ -7278,6 +7330,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateCarryGlow();
     UpdateSnapGlow();
     UpdateResizeSlide();
+    UpdateHiddenSlides();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();

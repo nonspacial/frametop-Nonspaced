@@ -103,17 +103,18 @@ bool SwapDropped(Screen &s, int index, const SwapDrop &d) {
     const centrepanel::Centres centres = CentrePanelsFor(index, eye, centreAt);   // (the dropped panel's first)
     // (each one's turn from facing measured with its curve as it was, before the refit: Sol, #22 rounds 2 and 3;
     // the dragged one's own was refitted by EndDrag already, so its curve where its drag began)
-    const auto r = panelswap::Swap(panels, JoinsNow(), index, d.with, centres, centreAt, eye, {{index, d.fromCurve}, {d.with, bt->second.curve}});
+    std::map<int, edgesnap::Join> joins = JoinsNow();
+    const std::vector<SnapPanel> hidden = GhostPanels(&joins);   // (a row closed over a hidden panel: #23)
+    const auto r = panelswap::Swap(panels, joins, index, d.with, centres, centreAt, eye, {{index, d.fromCurve}, {d.with, bt->second.curve}}, hidden);
     if (!r.ok) return false;
     std::printf("screen %d: dropped on screen %d's middle: swapped\n", index + 1, d.with + 1);
     for (int i : r.changed) {
-        const auto it = g_screens.find(i);
-        if (it == g_screens.end()) continue;
         const auto j = r.joins.find(i);
-        it->second.join = j == r.joins.end() ? edgesnap::Join{} : j->second;
-        if (it->second.join.on())
-            std::printf("screen %d: joined %s screen %d at its %s (a swap)\n", i + 1, edgesnap::Name(it->second.join.rel),
-                        it->second.join.to + 1, edgesnap::Name(it->second.join.point));
+        const edgesnap::Join now = j == r.joins.end() ? edgesnap::Join{} : j->second;
+        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: re-pointed where it's parked, Sol #23 S10)
+        if (now.on())
+            std::printf("screen %d: joined %s screen %d at its %s (a swap)\n", i + 1, edgesnap::Name(now.rel), now.to + 1,
+                        edgesnap::Name(now.point));
         else std::printf("screen %d: not joined (a swap)\n", i + 1);
     }
     bool desktop = s.Desktop();

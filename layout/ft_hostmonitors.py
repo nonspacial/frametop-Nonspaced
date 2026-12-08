@@ -4,8 +4,8 @@ With a host's "monitors" switch on ("Let Frametop control NAME's displays" in Fr
 Settings; ft-layout remote host NAME monitors=on), Frametop's build of Vibepollo on that PC gets
 a plan made from the host's display panels: each monitor with a connected panel stays on at
 its panel's stream size (the PC picks a mode of that size, or makes one on Hyprland) and the
-scale picked for it (`scale`, else its own), and every other monitor (no panel here, or its
-panel disconnected) goes off. The PC applies it only while one of those panels streams, and
+scale picked for it (`scale`, else its own), and every other monitor (no panel here, its panel
+disconnected, or hidden: put_away) goes off. The PC applies it only while one of those panels streams, and
 puts every monitor back when Frametop lets go of it (the last panel disconnected, the headset
 off), or 15 seconds after the last stream drops (/api/frametop/monitors). A size
 its monitor refuses (one bigger than its panel, or any made mode on some drivers) is in the
@@ -15,6 +15,8 @@ ft_layout sends the plan whenever the panels change (connect, disconnect, set, r
 before it starts their streams). Nothing here stops a stream: a PC that doesn't answer, or
 can't do it, is logged and its panels stream as before.
 """
+import time
+
 import ft_hostapi  # conf/, on ft_layout's path
 
 PATH = "/api/frametop/monitors"
@@ -30,6 +32,24 @@ def monitor_of(d):
     display, a window panel, an app."""
     app = str(d.get("app", ""))
     return app[len("display:"):] if app.startswith("display:") and not d.get("window") else None
+
+
+def put_away(host, d):
+    """Whether a display panel the user has hidden puts its monitor away while it's hidden (#23, the
+    user's decision on #19): a real monitor's with the host's switch on, or one of Frametop's virtual
+    monitors' (Vibepollo's), whatever the switch. Its stream stops, its monitor goes off (a virtual one
+    is let go), and both come back when it's shown. Not a window panel's, and not desktopless mode's
+    hiding ("hidden": "desktopless"): the PC's windows float from those monitors."""
+    if d.get("hidden") is not True or d.get("window") or d.get("off"):
+        return False
+    if monitor_of(d) is not None:
+        return controls(host)
+    return d.get("app") == "monitor" and host.get("kind", "vibepollo") == "vibepollo"
+
+
+def streams(host, d):
+    """Whether a display's stream runs: connected (not `off`) and not put away while hidden."""
+    return not d.get("off") and not put_away(host, d)
 
 
 def mode_of(d):
@@ -97,13 +117,13 @@ def scale_of(d):
 
 def wishes(host):
     """{monitor id: {on, mode?, scale?}} from the host's display panels. A monitor with two
-    panels is on when either is connected."""
+    panels is on when either is connected and not put away (hidden: put_away)."""
     out = {}
     for d in host.get("displays", []):
         monitor = monitor_of(d)
         if monitor is None:
             continue
-        on = not d.get("off")
+        on = streams(host, d)
         if out.get(monitor, {}).get("on") and not on:
             continue
         wish = {"on": on}
@@ -115,9 +135,18 @@ def wishes(host):
     return out
 
 
-def plan_body(host, listed):
+def virtual_streams(host):
+    """Whether the host's real monitors are off only for VR while one of Frametop's virtual monitors
+    streams from it: a real monitor's panel put away while hidden (not disconnected: with every one
+    disconnected, they go back), and a connected virtual monitor panel not put away (Sol, #23 S12)."""
+    hidden = any(monitor_of(d) and put_away(host, d) for d in host.get("displays", []))
+    return hidden and any(d.get("app") == "monitor" and not d.get("window") and streams(host, d) for d in host.get("displays", []))
+
+
+def plan_body(host, listed, virtual=False):
     """The POST body for the host, or None when there is nothing to send: no display panel of a
-    monitor it has is connected. listed: the PC's monitors as it answered
+    monitor it has is connected (`virtual`, a virtual monitor streaming: every real one hidden is a
+    plan of them all off, which the PC keeps while that monitor is on, Sol #23 S12). listed: the PC's monitors as it answered
     ({id: monitor}); a panel of a monitor it doesn't have (unplugged), a mode or size it can't
     take, or a scale it can't set (Windows, an older build) is left out, so the rest of the plan
     still takes: the stream then crops or fits the monitor as it is."""
@@ -134,7 +163,7 @@ def plan_body(host, listed):
         if "scale" in wish and m.get("on") and not m.get("scales"):
             wish = {k: v for k, v in wish.items() if k != "scale"}
         monitors[monitor] = wish
-    if not any(w["on"] for w in monitors.values()):
+    if not any(w["on"] for w in monitors.values()) and not (virtual and monitors):
         return None  # only unplugged monitors have connected panels: leave the PC as it is
     return {"monitors": monitors, "others_off": True}
 
@@ -174,7 +203,7 @@ def sync(host, log, request=None):
     panel connected, its monitors go back now. Never raises: what went wrong goes to log()."""
     if not controls(host):
         return
-    if not any(w["on"] for w in wishes(host).values()):
+    if not any(w["on"] for w in wishes(host).values()) and not virtual_streams(host):
         return put_back(host, log, request)
     request = request or ft_hostapi.request
     name = host.get("name") or host.get("address")
@@ -183,7 +212,7 @@ def sync(host, log, request=None):
         if status != 200 or not isinstance(answer, dict):
             return log(f"{name}: monitors not changed (it answered {status})")
         listed = {m.get("id"): m for m in answer.get("monitors", []) if isinstance(m, dict)}
-        body = plan_body(host, listed)
+        body = plan_body(host, listed, virtual_streams(host))
         if body is None:
             return
         status, answer = request(host["address"], "POST", PATH, body=body, timeout=20.0, port=port_of(host))
@@ -194,6 +223,42 @@ def sync(host, log, request=None):
             log(f"{name}: {error}")  # taken, and applied now: a size its monitor refused, one kept on
     except (OSError, ValueError) as e:
         log(f"{name}: monitors not changed: {e}")
+
+
+# How long a show waits for its monitor to be on before asking for its stream (seconds).
+ON_WAIT_S = 5.0
+
+
+def on_of(host, ids, log, request=None, timeout=None, step=0.5):
+    """Which of the host's monitors `ids` are on, asked until they all are or `timeout` seconds
+    (ON_WAIT_S) have passed; each on its own, so one unplugged holds back only its own panel's show
+    (Sol, #23 round 3, S15). The ones not on are logged."""
+    timeout = ON_WAIT_S if timeout is None else timeout
+    want, on = set(ids), set()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            status, answer = ask(host, timeout=3.0, request=request)
+        except (OSError, ValueError):
+            status, answer = 0, None
+        if status == 200 and isinstance(answer, dict):
+            on = want & {m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("on")}
+            if on == want:
+                return on
+        if time.monotonic() >= deadline:
+            log(f"{host.get('name')}: {', '.join(sorted(want - on))} not on yet")
+            return on
+        time.sleep(step)
+
+
+def wait_on(host, ids, log, request=None, timeout=None, step=0.5, force=False):
+    """Whether the host's monitors `ids` are all on (on_of): a panel shown again (#23, Sol S2) asks for
+    its monitor's stream only once the plan and the VR layout have it on, else the PC refuses the
+    stream. True at once for a host whose monitors aren't Frametop's (the switch off), unless `force`
+    (the switch just turned off: the PC putting them back, Sol #23 round 2, S9)."""
+    if (not controls(host) and not force) or not ids or host.get("kind", "vibepollo") != "vibepollo":
+        return True
+    return on_of(host, ids, log, request, timeout, step) == set(ids)
 
 
 def _drop_plan(host, request=None):

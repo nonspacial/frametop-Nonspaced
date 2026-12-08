@@ -415,6 +415,24 @@ static void refittedDragged() {
           std::fabs(std::fabs(turn1) - 30) < 0.5 && std::fabs(TurnDeg(bOn, c, JoinAfter(r, 4)) - turn1) < 0.5);
 }
 
+// A swap past a closed-up hidden panel (Sol, #23 round 3): C - A - D joined, A hidden and D slid onto C's
+// right edge. D swapped with L (narrower) left of C: L, now where D was, goes on the hidden A's ghost, on C's
+// edge, not left where D was standing.
+static void pastHidden() {
+    const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
+    const P a = JoinedTo(Facing(2, -45, 2, 0, 1.6, 0.9), c, Rel::Right, Point::Centre);
+    const P d = JoinedTo(Facing(3, -80, 2, 0, 1.2, 0.675), a, Rel::Right, Point::Centre);
+    const P l = JoinedTo(Facing(4, 40, 2, 0, 0.8, 0.45), c, Rel::Left, Point::Centre);
+    const std::map<int, Join> joins = {{2, {1, Rel::Right, Point::Centre}}, {3, {2, Rel::Right, Point::Centre}}, {4, {1, Rel::Left, Point::Centre}}};
+    // D closed up onto C's edge (as joinslide::HideSlide leaves it)
+    const P dc = JoinedTo(d, c, Rel::Right, Point::Centre);
+    double at[3] = {c.pose.m[0][3], c.pose.m[1][3], c.pose.m[2][3]};
+    const Swapped<M> r = Swap(std::vector<P>{c, dc, l}, joins, 3, 4, 1, at, kHead, {}, std::vector<P>{a});
+    const P l2 = With(l, PoseAfter(r, l));
+    check("swapped past a hidden panel: the narrower one on C's right edge, through the ghost", r.ok && CornerGap(l2, -0.4, 0, c, 0.8, 0) < 1e-3);
+    check("...the hidden one not moved", !r.poses.count(2));
+}
+
 int main() {
     over();
     arming();
@@ -432,6 +450,7 @@ int main() {
     refitted();
     refittedDragged();
     face();
+    pastHidden();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

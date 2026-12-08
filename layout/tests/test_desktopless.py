@@ -498,6 +498,86 @@ class Desktopless(unittest.TestCase):
         self.d.capture(layout, profile)
         self.assertEqual(profile["hidden"], [2, 3])
 
+    def test_its_hiding_never_puts_a_pcs_monitor_away(self):
+        """The mode hides the PC's display panels but its monitors stay on (its windows float from them):
+        its hiding is "desktopless", which never turns a monitor off (#23), and a panel the user had
+        hidden before stays the user's; off, the mode's go and the user's stay."""
+        import ft_hostmonitors
+        layout = self.m.load_layout()
+        layout["hosts"][0]["monitors"] = True
+        layout["hosts"][0]["displays"].append({"id": "linuxpc-hdmi", "client": "c", "app": "display:HDMI-A-1",
+                                               "size": [1920, 1080], "hidden": True})
+        self.m.save_layout(layout)
+        self.d.command(["on"])
+        host = self.m.load_layout()["hosts"][0]
+        dp2, hdmi = host["displays"][0], host["displays"][1]
+        self.assertTrue(dp2.get("hidden"))
+        self.assertFalse(ft_hostmonitors.put_away(host, dp2))
+        self.assertTrue(ft_hostmonitors.put_away(host, hdmi), "the user's own hiding")
+        self.d.command(["off"])
+        host = self.m.load_layout()["hosts"][0]
+        self.assertFalse(host["displays"][0].get("hidden"))
+        self.assertIs(host["displays"][1].get("hidden"), True)
+
+    def test_opting_a_pc_in_hides_its_displays_as_the_modes(self):
+        """A PC switched into the mode while it's on (Sol, #23 S7): its displays hidden as the mode's
+        ("desktopless"), so its monitors stay on; one the user had hidden stays the user's."""
+        import ft_hostmonitors
+        layout = self.m.load_layout()
+        layout["hosts"][0].pop("desktopless")
+        layout["hosts"][0]["monitors"] = True
+        self.m.save_layout(layout)
+        self.d.command(["on"])
+        self.d.command(["host", "linuxpc", "on"])
+        host = self.m.load_layout()["hosts"][0]
+        self.assertEqual(host["displays"][0]["hidden"], "desktopless")
+        self.assertFalse(ft_hostmonitors.put_away(host, host["displays"][0]))
+
+    def test_an_older_layout_in_the_mode_is_migrated_before_streams_start(self):
+        """Saved with the mode on by a build before the marker (Sol, #23 S7): the mode's `hidden: true` on
+        a held PC's display, not the user's (before.remotes), becomes the mode's before any stream is
+        decided on, so its monitor isn't put away at startup; the user's stays."""
+        layout = self.m.load_layout()
+        host = layout["hosts"][0]
+        host["monitors"] = True
+        host["displays"].append({"id": "linuxpc-hdmi", "client": "c", "app": "display:HDMI-A-1", "size": [1920, 1080], "hidden": True})
+        host["displays"][0]["hidden"] = True
+        layout["desktopless"] = {"on": True, "places": {}, "before": {"screens": [], "remotes": ["linuxpc-hdmi"], "hosts": ["linuxpc"]}}
+        self.m.save_layout(layout)
+        self.assertTrue(self.d.migrate(layout))
+        self.assertEqual([d["hidden"] for d in host["displays"]], ["desktopless", True])
+        self.assertFalse(self.d.migrate(layout), "once")
+        # the user hides it afterwards, still in the mode: theirs, never migrated (Sol, #23 round 2, S7)
+        host["displays"][0]["hidden"] = True
+        self.assertFalse(self.d.migrate(layout))
+        self.assertIs(host["displays"][0]["hidden"], True)
+
+    def test_a_layout_made_in_the_mode_now_is_never_migrated(self):
+        self.d.command(["on"])
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"][0]["hidden"] = True   # the user's, after the mode came on
+        self.assertFalse(self.d.migrate(layout))
+        self.assertIs(layout["hosts"][0]["displays"][0]["hidden"], True)
+
+    def test_the_frames_outputs_come_back_on_before_its_windows_dock(self):
+        """The mode hid the Frame's screens, and a scale pass meanwhile turned their outputs off (Sol, #23
+        round 2, S14): turning the mode off, or the Frame out of it (round 3), KWin's outputs follow, the
+        shown screens' on again, before the windows dock onto them."""
+        for off in (["off"], ["frame", "off"]):
+            self.d.command(["on"])
+            done = []
+            for name in ("kwin_follow",):
+                old = getattr(self.m, name)
+                setattr(self.m, name, lambda: done.append("outputs"))
+                self.addCleanup(setattr, self.m, name, old)
+            old_dock = self.d.dock
+            self.d.dock = lambda: done.append("dock")
+            self.addCleanup(setattr, self.d, "dock", old_dock)
+            self.d.command(off)
+            self.assertEqual(done, ["outputs", "dock"], off)
+            self.d.command(["frame", "on"])
+            self.d.command(["off"])
+
     def test_on_records_the_pcs_it_holds(self):
         self.d.command(["on"])
         self.assertEqual(self.m.load_layout()["desktopless"]["before"]["hosts"], ["linuxpc"])

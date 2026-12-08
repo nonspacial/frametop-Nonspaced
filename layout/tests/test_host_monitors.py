@@ -56,6 +56,25 @@ class Plan(unittest.TestCase):
         host["displays"][0]["off"] = True
         self.assertEqual(hm.wishes(host)["eDP-2"], {"on": False})
 
+    def test_a_hidden_panel_puts_its_monitor_away(self):
+        """Hidden by the user (#23): its monitor goes off, real (the switch on) or virtual, and comes back
+        when it's shown; desktopless mode's hiding ("desktopless") and a window panel's don't."""
+        host = pc()
+        host["displays"][0]["hidden"] = True
+        self.assertEqual(hm.wishes(host)["eDP-2"], {"on": False})
+        self.assertTrue(hm.put_away(host, host["displays"][0]))
+        host["displays"][2]["hidden"] = True
+        self.assertTrue(hm.put_away(host, host["displays"][2]), "a virtual monitor's panel")
+        host["displays"][3]["hidden"] = True
+        self.assertFalse(hm.put_away(host, host["displays"][3]), "a window panel")
+        host["displays"][0]["hidden"] = "desktopless"
+        self.assertEqual(hm.wishes(host)["eDP-2"]["on"], True, "desktopless mode's: its windows float from it")
+        off = pc(monitors=False)
+        off["displays"][0]["hidden"] = True
+        self.assertFalse(hm.put_away(off, off["displays"][0]), "the switch off: the PC's own")
+        off["displays"][2]["hidden"] = True
+        self.assertTrue(hm.put_away(off, off["displays"][2]), "...but a virtual monitor is Frametop's")
+
     def test_two_panels_of_a_monitor_keep_it_on_while_either_is_connected(self):
         host = pc()
         host["displays"].append({"id": "pc-edp-2", "app": "display:eDP-2", "off": True})
@@ -168,6 +187,39 @@ class Sending(unittest.TestCase):
     def request(self, address, method, path, body=None, timeout=2.0, port=0):
         self.sent.append((address, method, path, body, port))
         return self.replies[method]
+
+    def test_the_last_real_monitor_hidden_while_a_virtual_one_streams(self):
+        """Every real monitor's panel hidden but a virtual monitor still streaming (Sol, #23 S12): the
+        plan turns them all off and is sent, not dropped (that would turn them back on)."""
+        host = pc()
+        host["displays"] = host["displays"][:3]
+        host["displays"][0]["hidden"] = host["displays"][1]["hidden"] = True
+        hm.sync(host, self.said.append, self.request)
+        posts = [b for _, m, _, b, _ in self.sent if m == "POST"]
+        self.assertEqual(posts, [{"monitors": {"eDP-2": {"on": False}, "DP-1": {"on": False}}, "others_off": True}])
+        host["displays"][2]["hidden"] = True   # the virtual one too: nothing of Frametop's left, they go back
+        self.sent.clear()
+        hm.sync(host, self.said.append, self.request)
+        self.assertEqual([b for _, m, _, b, _ in self.sent if m == "POST"], [{"monitors": {}}])
+
+    def test_wait_on_asks_until_the_monitor_is_on(self):
+        """Shown again (Sol, #23 S2): its monitor is on before its stream is asked for."""
+        answers = [{"monitors": [{"id": "eDP-2", "on": False}]}, {"monitors": [{"id": "eDP-2", "on": True}]}]
+        asked = []
+        request = lambda *a, **kw: (asked.append(1), (200, answers[min(len(asked), len(answers)) - 1]))[1]
+        self.assertTrue(hm.wait_on(pc(), ["eDP-2"], self.said.append, request, timeout=2.0, step=0.01))
+        self.assertEqual(len(asked), 2)
+        never = lambda *a, **kw: (200, answers[0])
+        self.assertFalse(hm.wait_on(pc(), ["eDP-2"], self.said.append, never, timeout=0.05, step=0.01))
+        self.assertIn("eDP-2", self.said[-1])
+        self.assertTrue(hm.wait_on(pc(monitors=False), ["eDP-2"], self.said.append, never), "the switch off: not Frametop's")
+
+    def test_on_of_says_which_monitors_came_on(self):
+        """Each monitor on its own (Sol, #23 round 3, S15): those on, once asked, up to the wait."""
+        reply = (200, {"monitors": [{"id": "eDP-2", "on": True}, {"id": "DP-1", "on": False}]})
+        got = hm.on_of(pc(), ["eDP-2", "DP-1"], self.said.append, lambda *a, **kw: reply, timeout=0.05, step=0.01)
+        self.assertEqual(got, {"eDP-2"})
+        self.assertIn("DP-1", self.said[-1])
 
     def test_only_a_host_with_the_switch_on_is_asked(self):
         hm.sync(pc(monitors=False), self.said.append, self.request)

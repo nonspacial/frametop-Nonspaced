@@ -33,7 +33,9 @@ the primary monitor's) takes the same input. Tests: layout/tests/test_kde_layout
   over a gap. One that would overlap a place already claimed takes the nearest snap point, on its
   monitor or another, where it overlaps nothing; a later claim never moves an earlier one.
 - A monitor whose panel is hidden, or that has no panel, is off, and the rest close up. With the
-  centre panel hidden, the shown panel nearest the centre point takes its place, as the primary.
+  centre panel hidden, the shown panel joined to it in VR (`joins`, through others too) nearest the
+  centre point takes its place, as the primary, until it's shown again (#23): one joined beside it
+  first, then any; none joined, the shown panel nearest the centre point.
 
 A snap point given for a panel (`snaps`: "top", "centre" or "bottom" beside its neighbour in the
 centre row, "left", "centre" or "right" for the row above or below one, given for the panel of it
@@ -157,7 +159,7 @@ def carried(panels, eye, origin, centre, joins, centre_name):
             n = row[n]
         return n
     for a, (b, rel, _) in joins.items():
-        if rel in ("left", "right") and a in row and b in row and root(a) != root(b):
+        if is_beside(rel) and a in row and b in row and root(a) != root(b):
             row[root(a)] = root(b)
     side = {root(centre_name): 0} if centre_name in row else {}
     inner = {}   # a riding row -> the panel it rides on (in a row further out than the centre row)
@@ -218,6 +220,24 @@ def carried(panels, eye, origin, centre, joins, centre_name):
             p = _turned(p, *t)
         out[n] = (p, side.get(root(n)))
     return out
+
+
+def is_beside(rel):
+    """Whether a join's side is beside its neighbour ("left", "right"), not above or below it."""
+    return rel in ("left", "right")
+
+
+def joined(name, joins):
+    """The panels joined to panel `name` in VR, through others too (`joins` as arrange takes them)."""
+    out, todo = {name}, [name]
+    while todo:
+        n = todo.pop()
+        for a, (b, _, _) in joins.items():
+            for x, y in ((a, b), (b, a)):
+                if x == n and y not in out:
+                    out.add(y)
+                    todo.append(y)
+    return out - {name}
 
 
 def _mid_x(p):
@@ -468,8 +488,12 @@ def arrange(monitors, eye, centre, snaps=None, joins=None):
     if not shown:
         return {"positions": {}, "off": off, "primary": None, "snaps": {}}
     first = items.get(centre) if c and c.get("panel") else items[with_panel[0]["name"]]
-    if first not in shown:   # the centre panel hidden: the shown one nearest its centre point
-        near = [p for p in shown if same_row(p, first)] or shown
+    if first not in shown:   # the centre panel hidden: the joined one nearest its centre point, else the nearest (#23)
+        # (of its row first: Sol, #23 round 1; screens/centrepanel.h's StandIn is the same rule in VR)
+        beside = {a: (b, rel, point) for a, (b, rel, point) in (joins or {}).items() if is_beside(rel)}
+        near = ([p for p in shown if p["name"] in joined(first["name"], beside)]
+                or [p for p in shown if p["name"] in joined(first["name"], joins or {})]
+                or [p for p in shown if same_row(p, first)] or shown)
         first = min(near, key=lambda p: (abs(_mid_x(p) - _mid_x(first)), abs(_mid_y(p) - _mid_y(first)), _name(p)))
     out = {}
     centre_row = row_of(first, shown)
@@ -507,7 +531,7 @@ def given_snaps(placed, joins):
     doesn't keep (it put the panel on a third one) give nothing."""
     out = {}
     for a, (b, rel, point) in joins.items():
-        kinds = ("beside",) if rel in ("left", "right") else ("above", "below")
+        kinds = ("beside",) if is_beside(rel) else ("above", "below")
         for x, y in ((a, b), (b, a)):
             got = placed.get(x)
             if got and got[1] == y and got[0] in kinds and point in (BESIDE if got[0] == "beside" else OVER):
@@ -541,8 +565,9 @@ def row_spot(snaps, name):
 def parked(positions, sizes, names):
     """`positions` with the monitors `names` added after the layout, one beside the next from the
     right edge of the one reaching furthest right, at its top: where the Frame's desktop keeps the
-    outputs it leaves out (hidden screens, those pinned to a wrist), touching, out of the way.
-    `sizes`: {name: (w, h)} logical."""
+    outputs it leaves out but keeps on (those pinned to a wrist or your head), touching, out of the
+    way. (A hidden screen's output is off instead: ft_layout.disabled_screens, #23.) `sizes`:
+    {name: (w, h)} logical."""
     out = dict(positions)
     if out:
         end = max(out, key=lambda n: (out[n][0] + sizes[n][0], -out[n][1]))

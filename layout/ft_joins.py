@@ -166,7 +166,8 @@ def capture(sock, layout, count):
     now = live(sock)
     if now is None:
         return
-    numbers = list(range(1, count + 1)) + [n for n, _, d in L.remote_displays(layout) if not d.get("off")]
+    import ft_hostmonitors   # (a display put away while hidden has no panel: its join stays as kept, #23)
+    numbers = list(range(1, count + 1)) + [n for n, h, d in L.remote_displays(layout) if ft_hostmonitors.streams(h, d)]
     for n in numbers:
         keep(layout, n, now.get(n), count)
 
