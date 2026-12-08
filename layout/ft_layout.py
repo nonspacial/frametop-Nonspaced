@@ -256,6 +256,7 @@ SCALE_LOCK_WAIT = 20.0
 # (longer: the host's ends first), held while one is on its way, and asked for again meanwhile.
 HOST_SCALE_WITHIN = 80.0
 HOST_SCALE_TIMEOUT = 90.0
+HOST_SCALE_DEADLINE_EXIT = 124   # the host run's exit at its deadline (as coreutils' timeout); ft-layout's own are 0-2
 HOST_SCALE_PENDING = LOCK_PATH + ".host"
 HOST_SCALE_AGAIN = LOCK_PATH + ".host-again"
 FLOAT = "\0frametop_float"  # ft-floatd: the apps' windows (profiles)
@@ -2678,9 +2679,9 @@ def scale_from_container():
     after its own. The host run ends itself at HOST_SCALE_WITHIN (scale_within): flatpak's session helper
     keeps it going when its launcher here ends (Sol, #60 round 2). This side waits HOST_SCALE_TIMEOUT,
     then ends the launcher and whatever it started here (a download of host-spawn) and gives up waiting.
-    Asked for again behind a run that timed out, it still goes, once (S3); one asked for behind that one
-    too, if it times out as well, is dropped, said in the log. Exit status: the host run's; 1 on a
-    timeout."""
+    The host run's own deadline (HOST_SCALE_DEADLINE_EXIT) counts as a timeout too. Asked for again behind
+    a run that timed out, it still goes, once (S3); one asked for behind that one too, if it times out as
+    well, is dropped, said in the log. Exit status: the host run's; 1 on a timeout."""
     cmd = scale_host_command()
     open(HOST_SCALE_AGAIN, "w").close()
     status, timeouts = 0, 0
@@ -2718,6 +2719,8 @@ def scale_from_container():
                     log(f"kwin: gave up waiting {HOST_SCALE_TIMEOUT:g} s for ft-layout scale on the host "
                         f"(it ends itself at {HOST_SCALE_WITHIN:g} s)")
                     status, timeouts = 1, timeouts + 1
+                if status == HOST_SCALE_DEADLINE_EXIT:   # (the host's own deadline: a timeout too, Sol #60 round 3)
+                    status, timeouts = 1, timeouts + 1
         if not os.path.exists(HOST_SCALE_AGAIN):   # (asked for after the last look, while this held it)
             return status
 
@@ -2740,7 +2743,7 @@ def scale_within(argv, seconds):
         return main(argv)
     except ScaleDeadline:
         log(f"kwin: ft-layout scale didn't finish in {seconds:g} s; ended")
-        return 1
+        return HOST_SCALE_DEADLINE_EXIT
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)

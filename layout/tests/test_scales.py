@@ -316,7 +316,7 @@ class FromTheContainer(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             status = self.m.main(["ft-layout", "scale", "--within", "0.5"])
         self.assertLess(time.monotonic() - started, 5)
-        self.assertEqual((status, self.sessions), (1, []))
+        self.assertEqual((status, self.sessions), (self.m.HOST_SCALE_DEADLINE_EXIT, []))
         self.assertIn("didn't finish in 0.5 s", out.getvalue())
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
         self.assertEqual(signal.getsignal(signal.SIGALRM), handler)
@@ -349,6 +349,34 @@ class FromTheContainer(unittest.TestCase):
         self.assertEqual((status, len(self.launches), self.sessions), (1, 2, []), out)
         self.assertIn("dropped", out)
         self.assertFalse(os.path.exists(self.m.HOST_SCALE_AGAIN))
+
+    def test_host_deadlines_count_like_timeouts(self):
+        # The host run ending itself at --within (exit HOST_SCALE_DEADLINE_EXIT) is a timeout too: two in
+        # a row, and the pass asked for during the second is dropped, said in the log (Sol, #60 round 3).
+        self.frame(container=True)
+        def deadline():
+            raise self.m.ScaleDeadline()
+        self.apply_hook = deadline
+        asked = []
+        def again():   # (asked again during every run; bounded, so a loop fails rather than hangs)
+            asked.append(1)
+            if len(asked) > 5:
+                raise AssertionError("asked again without end: the host's deadlines aren't counted")
+            self.scale()
+        self.during = again
+        status, out = self.scale()
+        self.assertEqual((status, len(self.launches), self.sessions), (1, 2, []), out)
+        self.assertEqual(out.count(f"didn't finish in {self.m.HOST_SCALE_WITHIN:g} s"), 2)
+        self.assertIn("dropped", out)
+        self.assertFalse(os.path.exists(self.m.HOST_SCALE_AGAIN))
+
+    def test_the_host_deadline_has_its_own_exit_status(self):
+        self.frame(container=False)
+        self.apply_hook = lambda: (_ for _ in ()).throw(self.m.ScaleDeadline())
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = self.m.main(["ft-layout", "scale", "--within", "80"])
+        self.assertEqual(status, self.m.HOST_SCALE_DEADLINE_EXIT)
+        self.assertNotIn(self.m.HOST_SCALE_DEADLINE_EXIT, (0, 1, 2))   # (ft-layout's own: done, error, usage)
 
     def test_follow_after_a_command_hands_on_to_a_scale_run(self):
         # kwin_follow runs under the layout lock (reset, capture, save, use, desktopless' shown_again),
