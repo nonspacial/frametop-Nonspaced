@@ -2644,8 +2644,8 @@ def scale_on_host():
     no kscreen-doctor. The host has both, as an ssh shell or Frametop Settings does (fthost:
     distrobox-host-exec, on the user's bus). Without distrobox-host-exec it would be this run again
     here: None."""
-    if not in_container() or nested_env() is not None:
-        return None
+    if not fthost.in_container() or streams_only() or nested_env() is not None:
+        return None   # (streams only: no KWin anywhere)
     me = os.path.join(REPO, "layout", "ft-layout")
     cmd = fthost.host_command(me, "scale")
     return None if cmd == [me, "scale"] else cmd
