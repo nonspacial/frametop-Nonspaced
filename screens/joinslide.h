@@ -268,6 +268,8 @@ struct Options {
     std::vector<int> movers;  // the panels resized (two, a grab between them): placed again on their joins even
                               // where they hold (with their turns from facing kept), and their own rows always go
     bool needRoom = false;    // rows above and below ride along only where their own row has room
+    std::vector<int> goes;    // panels whose rows always go, as movers' do, but left where their joins hold
+                              // (one shown again: #23)
     // Each panel as it was before the change, where that isn't how it comes in (a resized panel before its
     // resize; a swapped one, the other as it was): what its turn from facing is measured on.
     std::map<int, edgesnap::Panel<M>> before;
@@ -393,7 +395,8 @@ std::vector<int> Outward(std::vector<edgesnap::Panel<M>> &panels, const std::map
     std::vector<bool> keep(parent.size(), false);   // never held back: a root's rows, the resized panel's
     for (size_t u = 0; u < parent.size(); ++u) {
         keep[u] = parent[u] < 0;
-        for (int m : o.movers) keep[u] = keep[u] || (unitOf.count(m) && within(m, int(u)));
+        for (const auto *list : {&o.movers, &o.goes})
+            for (int m : *list) keep[u] = keep[u] || (unitOf.count(m) && within(m, int(u)));
     }
     // each row against what's in its own way, inner rows first (a unit's parent is numbered before it): one
     // with no room stays, with the rows past it; the rows nearer the centre row go on as they were (Sol, #22)
@@ -562,7 +565,8 @@ Placed<M> Resized(const std::vector<edgesnap::Panel<M>> &panels, const std::map<
 //   `panels`: the shown panels in the room (`id` among them when shown); `hidden`: each panel hidden on its
 // own where it was last shown (`id` among them when hidden), which nothing here moves; `centres`, `centreAt`:
 // Resized's. A row tilted (#24) stays tilted: each panel keeps its turn from facing about the edge it's
-// joined by. The joins with a hidden end are kept (Settle's deferred: each is judged when that panel is
+// joined by, measured on the hidden panel as it was (hiding) or as the closed row has it (showing), so a
+// show puts back exactly what the hide moved, wherever the head is. The joins with a hidden end are kept (Settle's deferred: each is judged when that panel is
 // shown again, by its own HideSlide). `id` in neither: nothing (not ok).
 template <class M>
 Placed<M> HideSlide(std::vector<edgesnap::Panel<M>> panels, const std::vector<edgesnap::Panel<M>> &hidden, const std::map<int, Join> &joins,
@@ -573,7 +577,10 @@ Placed<M> HideSlide(std::vector<edgesnap::Panel<M>> panels, const std::vector<ed
     for (const auto &[owner, j] : joins)
         if (j.on()) on[owner] = j;
     Options<M> o;
-    o.needRoom = true, o.movers = {id};
+    o.needRoom = true;
+    // hidden, its ghost is placed in any case; shown again, it stays where its join holds (it comes back
+    // where it was) and only its row always goes
+    (shown ? o.goes : o.movers) = {id};
     std::vector<edgesnap::Panel<M>> room = WithGhosts(panels, hidden, &o);
     bool self = false;
     for (const auto &p : room)
@@ -586,6 +593,17 @@ Placed<M> HideSlide(std::vector<edgesnap::Panel<M>> panels, const std::vector<ed
     for (const auto &p : room)
         if (p.id == centres.own)
             for (int i = 0; i < 3; ++i) c[i] = p.pose.m[i][3];
+    if (shown) {
+        // its neighbours' turns from facing, measured on it as the closed row has it (a ghost where it was
+        // placed then), so showing it puts each back exactly as hiding it found it, wherever the head is
+        // (the Frame proof of #23: the head 1.6 m off the arc's centre, a slid panel came back turned)
+        std::vector<edgesnap::Panel<M>> closed = room;
+        Options<M> d;
+        d.ghosts = o.ghosts, d.ghosts.push_back(id);
+        Outward(closed, on, {id}, centres, c, head, d);
+        for (auto p : closed)
+            if (p.id == id) p.width = kGhost, o.before[id] = p;
+    }
     const std::vector<int> stayed = Outward(room, on, {id}, centres, c, head, o);
     Placed<M> out = Settle(Shown(room, o), was, joins, on, {}, {id}, head);
     out.stayed = Shown(stayed, o);

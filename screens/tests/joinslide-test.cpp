@@ -653,6 +653,31 @@ static void ghostNotRoot() {
           h.poses.count(11) && h.poses.count(13) && CornerGap(After(h, y), -0.6, 0, g, 0, 0) < 1e-3 && CornerGap(After(h, x), 0.6, 0, g, 0, 0) < 1e-3);
 }
 
+// The head 1.6 m behind the arc the row was laid out round (the Frame proof of #23): hiding A and showing it
+// again puts D back exactly where it was, its turn and all, as it does with the head at the arc's centre.
+static void hideWithTheHeadAside() {
+    const Row w;   // (laid out round kHead)
+    const double behind[3] = {kHead[0], kHead[1], kHead[2] + 1.6};
+    double at[3];
+    CentreOf(w.c, at);
+    for (int id : {2, 4, 1}) {   // A, L, then C itself
+        std::vector<P> shown, hidden;
+        for (const P &p : {w.c, w.a, w.d, w.l, w.ll}) (p.id == id ? hidden : shown).push_back(p);
+        const R r = HideSlide(shown, hidden, w.joins, id, false, w.c.id, at, behind);
+        std::vector<P> back = Moved(r, shown);
+        back.push_back(hidden[0]);
+        const R s = HideSlide(back, {}, w.joins, id, true, w.c.id, at, behind);
+        bool exact = r.ok && s.ok;
+        for (const P &p : {w.c, w.a, w.d, w.l, w.ll}) {
+            const P moved = After(r, p);
+            exact = exact && SamePose(After(s, moved).pose, p.pose, 1e-3);
+        }
+        char what[96];
+        std::snprintf(what, sizeof what, "the head 1.6 m behind the arc: screen %d hidden and shown, every panel back exactly", id + 1);
+        check(what, exact);
+    }
+}
+
 int main() {
     growRight();
     pcPrimary();
@@ -679,6 +704,7 @@ int main() {
     hideTilted();
     resizePastHidden();
     ghostNotRoot();
+    hideWithTheHeadAside();
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }
