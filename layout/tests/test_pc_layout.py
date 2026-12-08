@@ -32,7 +32,7 @@ PLACES = {"pc-dp2": (-37.5, 0.0, 0.96), "pc-s90d": (0.0, 0.0, 1.536), "pc-v1": (
 
 
 def pc(monitors=True):
-    return {"name": "PC", "address": "192.0.2.7", "monitors": monitors, "displays": [
+    return {"name": "PC", "address": "192.0.2.7", "monitors": monitors, "backend": "kscreen", "displays": [
         {"id": "pc-dp2", "client": "frametop-pc-1", "app": "display:DP-2", "size": [1920, 1080], "screen": 101},
         {"id": "pc-s90d", "client": "frametop-pc-2", "app": "display:HDMI-A-1", "size": [3840, 2160], "screen": 102},
         {"id": "pc-v1", "client": "frametop-pc-3", "app": "monitor", "size": [3840, 2160], "screen": 103},
@@ -48,7 +48,8 @@ def answer():
                  "position": {"x": 0, "y": 226}},
                 {"id": "HDMI-A-1", "on": True, "primary": True, "mode": UHD, "modes": [UHD], "scale": 1.25,
                  "position": {"x": 1920, "y": 0}}],
-            "virtual_outputs": [{"id": "Virtual-1", "on": True, "scale": 1.7}, {"id": "Virtual-2", "on": True, "scale": 1.7}],
+            "virtual_outputs": [{"id": "Virtual-1", "on": True, "scale": 1.7, "mode": UHD},
+                                {"id": "Virtual-2", "on": True, "scale": 1.7, "mode": UHD}],
             "frametop_clients": {"scale_percent": 0, "clients": {
                 "frametop-pc-3": {"output": "Virtual-1", "retained_scale": 1.7},
                 "frametop-pc-4": {"output": "Virtual-2", "retained_scale": 1.7}}}}
@@ -139,7 +140,7 @@ def ft_hostmonitors_id(display_id):
 
 
 def unnumbered(body):
-    return {k: v for k, v in body.items() if k != "seq"}
+    return {k: v for k, v in body.items() if k not in ("seq", "boot")}
 
 
 class WhatIsSent(unittest.TestCase):
@@ -162,6 +163,10 @@ class WhatIsSent(unittest.TestCase):
     def test_a_virtual_monitors_size_rounds_up_as_kde_does(self):
         """At 175%, 3840 x 2160 is 2194.3 x 1234.3 logical: KDE takes 2195 x 1235."""
         reply = answer()
+        reply["virtual_outputs"][0]["scale"] = 1.75
+        ms, _, _ = ft_pclayout.monitors(pc(), reply, panels_for(pc()))
+        self.assertEqual(next(m["size"] for m in ms if m["name"] == "frametop-pc-3"), (2195, 1235))
+        reply["virtual_outputs"] = []   # not made yet: the scale the PC will give it
         reply["frametop_clients"]["scale_percent"] = 175
         ms, _, _ = ft_pclayout.monitors(pc(), reply, panels_for(pc()))
         self.assertEqual(next(m["size"] for m in ms if m["name"] == "frametop-pc-3"), (2195, 1235))
@@ -456,7 +461,7 @@ class SolRound2(unittest.TestCase):
                 timeouts.append(timeout)
             return request(address, method, path, body, timeout, port)
         ft_pclayout.send(pc(), lambda h: panels_for(h), [].append, record)
-        self.assertGreater(timeouts[0], 10.0 + 5.0)
+        self.assertGreater(timeouts[0], 10.0 + 16.0 + 5.0, "the lease wait, the write budget and a last write")
 
 
 class SolRound3(unittest.TestCase):
@@ -482,6 +487,130 @@ class SolRound3(unittest.TestCase):
         panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "r1": flat(-span, 1.1, 1.0, 0.6), "va": flat(span, 1.1, 1.0, 0.6)}
         b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
         self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 1000, "y": -1200}})
+
+
+class Sizes(unittest.TestCase):
+    """A virtual monitor's size from the PC's live output; a row held by a real monitor; each send's seq."""
+
+    def setUp(self):
+        self.host = {"name": "PC", "address": "192.0.2.7", "monitors": True, "backend": "kscreen", "displays": [
+            {"id": "s90d", "client": "frametop-pc-1", "app": "display:HDMI-A-1", "size": [3840, 2160]},
+            {"id": "v1", "client": "frametop-pc-v1", "app": "monitor", "size": [3840, 2160]},
+            {"id": "v3", "client": "frametop-pc-v3", "app": "monitor", "size": [1920, 1080]}]}
+        self.reply = {"backend": "kscreen", "monitors": [
+                          {"id": "HDMI-A-1", "on": True, "primary": True, "mode": UHD, "scale": 1.25, "position": {"x": 0, "y": 0}}],
+                      "virtual_outputs": [{"id": "Virtual-1", "on": True, "scale": 1.0, "mode": FHD},
+                                          {"id": "Virtual-3", "on": True, "scale": 1.0, "mode": FHD}],
+                      "frametop_clients": {"scale_percent": 0, "clients": {
+                          "frametop-pc-v1": {"output": "Virtual-1", "retained_scale": 1.0},
+                          "frametop-pc-v3": {"output": "Virtual-3", "retained_scale": 1.0}}}}
+        self.panels = {"s90d": flat(0.0, 0.0, 1.536, 0.864), "v1": flat(30.0, 0.0, 1.0, 0.56), "v3": flat(55.0, 0.0, 1.0, 0.56)}
+
+    def test_a_virtual_monitor_takes_its_live_mode_not_its_saved_size(self):
+        """v1's panel was saved at 3840 x 2160, but the PC made its monitor 1920 x 1080: the virtual
+        monitor beyond it starts 1920 on, with no 1920-wide gap between them in KDE."""
+        b = ft_pclayout.body_for(self.host, self.reply, self.panels, seq=SEQ)
+        self.assertEqual(b["virtual"]["frametop-pc-v3"]["x"] - b["virtual"]["frametop-pc-v1"]["x"], 1920)
+        ms, _, _ = ft_pclayout.monitors(self.host, self.reply, self.panels)
+        self.assertEqual({m["name"]: (m["size"], m["pending"]) for m in ms if m.get("virtual")},
+                         {"frametop-pc-v1": ((1920, 1080), False), "frametop-pc-v3": ((1920, 1080), False)})
+
+    def test_a_live_output_turned_a_quarter_is_tall(self):
+        self.reply["virtual_outputs"][0]["sideways"] = True
+        ms, _, _ = ft_pclayout.monitors(self.host, self.reply, self.panels)
+        self.assertEqual(next(m["size"] for m in ms if m["name"] == "frametop-pc-v1"), (1080, 1920))
+
+    def test_a_virtual_monitor_not_made_yet_is_sized_by_its_launch_and_pending(self):
+        self.reply["virtual_outputs"] = self.reply["virtual_outputs"][1:]
+        ms, _, _ = ft_pclayout.monitors(self.host, self.reply, self.panels)
+        self.assertEqual(next((m["size"], m["pending"]) for m in ms if m["name"] == "frametop-pc-v1"), ((3840, 2160), True))
+        self.assertEqual(ft_pclayout.pending_clients(self.host, self.reply), {"frametop-pc-v1"})
+
+    def test_a_row_held_by_a_real_monitor_takes_both_coordinates_from_its_desk_place(self):
+        """The switch off: a desk monitor 3000 x 1500 at 0,0, a real monitor 1000 x 600 at 3000,0, and in VR
+        that real monitor's panel above the big one with a virtual one beside it. The row goes by where
+        the real one is on the desk, both ways: the virtual one beside it at 4000,0, sharing its edge, not
+        at 4000,-600 touching it only at a corner."""
+        host = {"name": "PC", "address": "192.0.2.7", "monitors": False, "backend": "kscreen", "displays": [
+            {"id": "big", "client": "frametop-pc-1", "app": "display:BIG", "size": [3000, 1500]},
+            {"id": "r", "client": "frametop-pc-2", "app": "display:R", "size": [1000, 600]},
+            {"id": "va", "client": "frametop-pc-a", "app": "monitor", "size": [1000, 600]}]}
+        big = {"width": 3000, "height": 1500, "refresh_mhz": 60000}
+        small = {"width": 1000, "height": 600, "refresh_mhz": 60000}
+        reply = {"backend": "kscreen", "monitors": [
+                     {"id": "BIG", "on": True, "primary": True, "mode": big, "scale": 1.0, "position": {"x": 0, "y": 0}},
+                     {"id": "R", "on": True, "mode": small, "scale": 1.0, "position": {"x": 3000, "y": 0}}],
+                 "frametop_clients": {"scale_percent": 100, "clients": {}}}
+        span = math.degrees(math.atan(0.5 / 2))
+        panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "r": flat(-span, 1.1, 1.0, 0.6), "va": flat(span, 1.1, 1.0, 0.6)}
+        b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 4000, "y": 0}})
+
+    def test_a_virtual_monitor_moved_out_of_the_way_still_shares_an_edge(self):
+        """As above, with a second real monitor (no panel here) at 4000,0, where the virtual one would go:
+        it moves up past it, and sits on that monitor's top edge (a whole edge shared, so the pointer
+        crosses), touching the held one only at its corner."""
+        host = {"name": "PC", "address": "192.0.2.7", "monitors": False, "backend": "kscreen", "displays": [
+            {"id": "big", "client": "frametop-pc-1", "app": "display:BIG", "size": [3000, 1500]},
+            {"id": "r", "client": "frametop-pc-2", "app": "display:R", "size": [1000, 600]},
+            {"id": "va", "client": "frametop-pc-a", "app": "monitor", "size": [1000, 600]}]}
+        big = {"width": 3000, "height": 1500, "refresh_mhz": 60000}
+        small = {"width": 1000, "height": 600, "refresh_mhz": 60000}
+        reply = {"backend": "kscreen", "monitors": [
+                     {"id": "BIG", "on": True, "primary": True, "mode": big, "scale": 1.0, "position": {"x": 0, "y": 0}},
+                     {"id": "R", "on": True, "mode": small, "scale": 1.0, "position": {"x": 3000, "y": 0}},
+                     {"id": "R2", "on": True, "mode": small, "scale": 1.0, "position": {"x": 4000, "y": 0}}],
+                 "frametop_clients": {"scale_percent": 100, "clients": {}}}
+        span = math.degrees(math.atan(0.5 / 2))
+        panels = {"big": flat(0.0, 0.0, 3.0, 1.5), "r": flat(-span, 1.1, 1.0, 0.6), "va": flat(span, 1.1, 1.0, 0.6)}
+        b = ft_pclayout.body_for(host, reply, panels, seq=SEQ)
+        self.assertEqual(b["virtual"], {"frametop-pc-a": {"x": 4000, "y": -600}})
+        self.assertTrue(ft_pclayout._touches((4000, -600, 1000, 600), (4000, 0, 1000, 600)), "on R2's top edge")
+        self.assertFalse(ft_pclayout._touches((4000, -600, 1000, 600), (3000, 0, 1000, 600)), "R's corner only")
+
+    def test_each_send_is_numbered_on_the_monotonic_clock_and_names_its_boot(self):
+        """The Frame's wall clock may step back (NTP, a dead RTC); its seq counts on the monotonic clock,
+        and its boot says which count it is, so a reboot's sends are never stale at the PC."""
+        with tempfile.NamedTemporaryFile("w", suffix=".boot", delete=False) as f:
+            f.write("6c1f0a2e-boot\n")
+        self.addCleanup(pathlib.Path(f.name).unlink)
+        posted = []
+
+        def request(address, method, path, body=None, timeout=2.0, port=0, **kw):
+            if method == "GET":
+                return 200, answer()
+            posted.append(body)
+            return 200, {"layout": "written"}
+        with mock.patch.object(ft_pclayout, "BOOT_ID", f.name), \
+                mock.patch.object(ft_pclayout.time, "time_ns", return_value=0), \
+                mock.patch.object(ft_pclayout.time, "monotonic_ns", side_effect=[5_000_000, 9_000_000]):
+            ft_pclayout.send(pc(), lambda h: panels_for(h), [].append, request)
+            ft_pclayout.send(pc(), lambda h: panels_for(h), [].append, request)
+        self.assertEqual([b["seq"] for b in posted], [5000, 9000], "the wall clock stepped back to 0: not used")
+        self.assertEqual({b["boot"] for b in posted}, {"6c1f0a2e-boot"})
+
+    def test_a_stale_answer_is_logged(self):
+        said = []
+
+        def request(address, method, path, body=None, timeout=2.0, port=0, **kw):
+            return (200, answer()) if method == "GET" else (200, {"layout": "stale"})
+        ft_pclayout.send(pc(), lambda h: panels_for(h), said.append, request)
+        self.assertEqual(len(said), 1)
+        self.assertIn("stale", said[0])
+
+    def test_a_virtual_only_host_is_sent_its_layout_on_its_own_instance(self):
+        """A host whose only display panel is a virtual monitor's on stream port 48989: the GET and the
+        POST go to that instance (its port and its own token), never the default one."""
+        host = {"name": "PC", "address": "192.0.2.7", "backend": "kscreen", "displays": [
+            {"id": "v", "client": "frametop-pc-3", "app": "monitor", "size": [3840, 2160], "port": 48989},
+            {"id": "w", "client": "frametop-pc-w", "app": "display:DP-2", "window": True, "port": 50000}]}
+        ports = []
+
+        def request(address, method, path, body=None, timeout=2.0, port=0, **kw):
+            ports.append((method, port))
+            return (200, answer()) if method == "GET" else (200, {"layout": "written"})
+        ft_pclayout.send(host, lambda h: {"v": panels_for(pc())["pc-v1"]}, [].append, request)
+        self.assertEqual(ports, [("GET", 48989), ("POST", 48989)])
 
 
 class CentrePanel(unittest.TestCase):
@@ -556,6 +685,8 @@ class WhenItIsSent(unittest.TestCase):
         hm.sync_all = lambda hosts, log, request=None: self.events.append("plans") or set()
         self.screens = Screens(self.events)
         self.m.screens_socket = lambda: self.screens
+        self.refreshed = []   # (pc-refresh runs of its own: recorded, not started)
+        self.m.refresh_pc_layouts = lambda names: self.refreshed.append(names)
 
         self.real_place = self.m.place_remotes
 
@@ -759,6 +890,96 @@ class WhenItIsSent(unittest.TestCase):
             t.join(5)
             self.assertEqual(done, [1], args)
 
+    def test_hiding_on_a_pc_that_isnt_kde_only_hides(self):
+        """On Hyprland or Windows, or a PC whose desktop isn't known yet, hiding a panel keeps the hide it
+        had before #23: its row closes up in VR, its stream goes on (slowly) and nothing goes to the PC."""
+        for backend in ("hyprland", "windows", None):
+            host = pc()
+            if backend:
+                host["backend"] = backend
+            else:
+                host.pop("backend")
+            self.m.save_layout({"hosts": [host]})
+            self.screens.words.clear()
+            self.events.clear()
+            self.screens.running = [101, 102, 103, 104]
+            self.m.set_hidden("101", True)
+            self.assertEqual(self.screens.words, ["conceal 101 slide"], backend)
+            self.assertEqual(self.events, [], backend)
+
+    def test_a_pcs_desktop_is_learned_from_its_answer(self):
+        """The PC's answer says its desktop (`backend`): kept on the host, so a hide knows a KDE PC."""
+        host = pc()
+        host.pop("backend")
+        self.m.save_layout({"hosts": [host]})
+        self.m.remote_command(["pc-layout"])
+        self.assertEqual(self.m.load_layout()["hosts"][0]["backend"], "kscreen")
+
+    def test_a_cold_show_starts_its_stream_to_turn_its_monitor_on(self):
+        """No stream holds the plan on the PC (`streams` 0): showing a real monitor's panel whose monitor is
+        off sends the plan and the layout, then starts its stream at once; the PC's display launch turns
+        the monitor on (its hold comes first there)."""
+        self.screens.running = []
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"][0]["hidden"] = True
+        self.m.save_layout(layout)
+        self.pc.reply["streams"] = 0
+        self.pc.reply["monitors"][0]["on"] = False   # DP-2 off, as the desk layout has it
+        self.m.set_hidden("101", False)
+        self.assertEqual(self.events[:3], ["plans", "layout", "start 101"])
+        self.assertIsNone(self.m.load_layout()["hosts"][0]["displays"][0].get("hidden"))
+
+    def test_a_live_show_waits_for_its_monitor_to_come_on(self):
+        """A stream holds the plan (`streams` 1): the plan's change is applied now, so the show waits for
+        the monitor to be on, and without it, it's hidden again."""
+        self.screens.running = [102]
+        layout = self.m.load_layout()
+        layout["hosts"][0]["displays"][0]["hidden"] = True
+        self.m.save_layout(layout)
+        self.pc.reply["streams"] = 1
+        self.pc.reply["monitors"][0]["on"] = False
+        self.addCleanup(setattr, hm, "ON_WAIT_S", hm.ON_WAIT_S)
+        hm.ON_WAIT_S = 0.05
+        self.m.set_hidden("101", False)
+        self.assertNotIn("start 101", self.events)
+        self.assertIs(self.m.load_layout()["hosts"][0]["displays"][0]["hidden"], True)
+
+    def test_a_layout_with_a_virtual_monitor_not_made_yet_goes_again_once_it_is(self):
+        """Sent before the PC made Virtual-1 (sized by its stream's launch size), a refresh is asked for;
+        it sends once the PC has made it, with its live size, and asks for no refresh of its own."""
+        made = self.pc.reply["virtual_outputs"]
+        self.pc.reply["virtual_outputs"] = made[1:]
+        self.m.remote_command(["pc-layout"])
+        self.assertEqual(self.refreshed, [["PC"]])
+        self.pc.reply["virtual_outputs"] = made
+        self.pc.posted.clear()
+        self.m.pc_refresh({"PC"})
+        self.assertEqual(self.sent(), [unnumbered(USERS)])
+        self.assertEqual(self.refreshed, [["PC"]], "no second refresh")
+
+    def test_a_refresh_gives_up_on_a_virtual_monitor_never_made(self):
+        self.pc.reply["virtual_outputs"] = []
+        self.addCleanup(setattr, self.m, "PC_REFRESH_WAIT_S", self.m.PC_REFRESH_WAIT_S)
+        self.m.PC_REFRESH_WAIT_S, self.m.PC_REFRESH_STEP_S = 0.05, 0.01
+        self.m.pc_refresh({"PC"})
+        self.assertEqual(self.sent(), [])
+        self.assertTrue(any("not made" in line for line in self.said))
+
+    def test_the_glows_kept_answer_goes_when_the_layout_changes(self):
+        """The glow keeps the PC's answer for one drag (PC_SPOT_KEEP_S): a layout sent, a panel hidden or
+        shown, and the switch changed each let it go, so the next glow asks the PC afresh."""
+        cache = pathlib.Path(self.m.PC_SPOT_CACHE)
+        self.addCleanup(setattr, hm, "sync", hm.sync)
+        self.addCleanup(setattr, hm, "release", hm.release)
+        hm.sync = lambda host, log, request=None: None
+        hm.release = lambda host, log, request=None: True
+        for why, run in (("a layout sent", lambda: self.m.remote_command(["pc-layout"])),
+                         ("a hide", lambda: self.m.set_hidden("101", True)),
+                         ("the switch", lambda: self.m.remote_command(["host", "PC", "monitors=off"]))):
+            cache.write_text('{"192.0.2.7:0": {"at": 1e18, "answer": {}}}')
+            run()
+            self.assertFalse(cache.exists(), why)
+
     def test_hiding_a_virtual_monitors_panel_lets_it_go(self):
         self.screens.running = [101, 102, 103, 104]
         self.m.set_hidden("103", True)
@@ -925,8 +1146,10 @@ class WhenItIsSent(unittest.TestCase):
         seqs = [body["seq"] for _, body, _ in self.pc.posted]
         self.assertLess(seqs[0], seqs[1])
 
-    def test_the_headset_back_on_sends_it_after_the_streams_start(self):
-        """Not before: no stream waits on the PC's answer, and every panel has its place by then."""
+    def test_the_headset_back_on_sends_it_before_the_streams_start_and_again_once_placed(self):
+        """Spec #15: the layout goes when the headset goes on, before the streams start, from the panels'
+        saved places (the PC keeps it for the connect they make); once they're placed it goes again, a
+        correction for any panel placed anew."""
         ra = sys.modules.get("ft_remoteaway") or importlib.import_module("ft_remoteaway")
         self.addCleanup(setattr, ra, "LOCK", ra.LOCK)
         ra.LOCK = str(pathlib.Path(self.tmp.name) / "away.lock")
@@ -938,8 +1161,10 @@ class WhenItIsSent(unittest.TestCase):
             d.update(pos=[2 * math.sin(a), up, -2 * math.cos(a)], face=[-across, 0.0], roll=0.0, metres=metres)
         self.m.save_layout(layout)
         self.m.remote_command(["away", "off"])
-        self.assertEqual(self.events, ["plans"] + [f"start {n}" for n in (101, 102, 103, 104)] + ["placed", "layout"])
-        self.assertEqual(self.sent(), [unnumbered(USERS)])
+        self.assertEqual(self.events, ["plans", "layout"] + [f"start {n}" for n in (101, 102, 103, 104)] + ["placed", "layout"])
+        self.assertEqual(self.sent(), [unnumbered(USERS), unnumbered(USERS)])
+        seqs = [body["seq"] for _, body, _ in self.pc.posted]
+        self.assertLess(seqs[0], seqs[1], "the correction is the newer one")
 
     def test_connect_sends_it_once_the_panel_is_placed(self):
         """The Samsung's panel connected: it has no place until it's placed, so the layout goes

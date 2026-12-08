@@ -34,13 +34,21 @@ def monitor_of(d):
     return app[len("display:"):] if app.startswith("display:") and not d.get("window") else None
 
 
+def kde(host):
+    """Whether the host is a KDE Plasma PC (its Vibepollo answered its monitors from KScreen: the
+    host's `backend`, ft_layout.remember_backends). Hyprland, Windows, or not known yet: no."""
+    return host.get("backend") == "kscreen" and host.get("kind", "vibepollo") == "vibepollo"
+
+
 def put_away(host, d):
     """Whether a display panel the user has hidden puts its monitor away while it's hidden (#23, the
-    user's decision on #19): a real monitor's with the host's switch on, or one of Frametop's virtual
-    monitors' (Vibepollo's), whatever the switch. Its stream stops, its monitor goes off (a virtual one
-    is let go), and both come back when it's shown. Not a window panel's, and not desktopless mode's
-    hiding ("hidden": "desktopless"): the PC's windows float from those monitors."""
-    if d.get("hidden") is not True or d.get("window") or d.get("off"):
+    user's decision on #19): on a KDE PC (kde()), a real monitor's with the host's switch on, or one
+    of Frametop's virtual monitors' (Vibepollo's), whatever the switch. Its stream stops, its monitor
+    goes off (a virtual one is let go), and both come back when it's shown. Not on another PC
+    (Hyprland, Windows, one not known yet), where hiding a panel only hides it and its stream goes on
+    slowly, as it did before #23. Not a window panel's, and not desktopless mode's hiding ("hidden":
+    "desktopless"): the PC's windows float from those monitors."""
+    if d.get("hidden") is not True or d.get("window") or d.get("off") or not kde(host):
         return False
     if monitor_of(d) is not None:
         return controls(host)
@@ -188,9 +196,11 @@ def _same_mode(a, b):
 
 
 def port_of(host):
-    """The port of the host's Vibepollo (its display panels'; a window panel's is its Frametop
-    windows instance), 0 for the default."""
-    return next((int(d["port"]) for d in host.get("displays", []) if d.get("port") and monitor_of(d)), 0)
+    """The port of the host's Vibepollo instance of its displays: the one its display panels of a real
+    or a virtual monitor stream from (a virtual-only host's own, with its own token); a window panel's
+    is its Frametop windows instance, never this. 0 for the default."""
+    return next((int(d["port"]) for d in host.get("displays", [])
+                 if d.get("port") and not d.get("window") and (monitor_of(d) or d.get("app") == "monitor")), 0)
 
 
 def ask(host, timeout=3.0, request=None):
@@ -229,10 +239,13 @@ def sync(host, log, request=None):
 ON_WAIT_S = 5.0
 
 
-def on_of(host, ids, log, request=None, timeout=None, step=0.5):
+def on_of(host, ids, log, request=None, timeout=None, step=0.5, cold=False):
     """Which of the host's monitors `ids` are on, asked until they all are or `timeout` seconds
-    (ON_WAIT_S) have passed; each on its own, so one unplugged holds back only its own panel's show
-    (Sol, #23 round 3, S15). The ones not on are logged."""
+    (ON_WAIT_S) have passed; each on its own, so one unplugged holds back only its own panel's show.
+    The ones not on are logged. `cold`: on a PC with no stream holding its plan (its answer's
+    `streams` 0) all of them, at once: the plan applies only once a stream holds it, and the display
+    launch of a monitor the plan turns on takes that hold first (Vibepollo's hold_first), so its
+    stream is what turns it on."""
     timeout = ON_WAIT_S if timeout is None else timeout
     want, on = set(ids), set()
     deadline = time.monotonic() + timeout
@@ -242,6 +255,8 @@ def on_of(host, ids, log, request=None, timeout=None, step=0.5):
         except (OSError, ValueError):
             status, answer = 0, None
         if status == 200 and isinstance(answer, dict):
+            if cold and answer.get("streams") == 0:
+                return want
             on = want & {m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("on")}
             if on == want:
                 return on

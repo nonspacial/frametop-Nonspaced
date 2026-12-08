@@ -160,6 +160,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout remote pc-centre N...    (ft-screens) remote panels N went live with their PC's centre
                                      panel unknown: the PC asked which is its primary, and
                                      ft-screens told (`centre`), nothing else sent
+  ft-layout remote pc-refresh NAME...  (ft-layout's own) a KDE PC's layout went with a virtual
+                                     monitor the PC hadn't made yet, sized by a guess: sent again
+                                     once the PC has made it, with its size there (30 s at most)
   ft-layout remote pc-spot N POSE(12) [TO REL POINT] [broken M...] [curve R] [gen G]
                                      (ft-screens) remote panel N dropped at POSE: its PC's KDE
                                      snap point, for the glow, as kde-spot's for a desktop screen
@@ -788,6 +791,7 @@ def set_hidden(which, hidden):
 def _set_hidden(which, hidden):
     import ft_hostmonitors
     import ft_desktopless
+    forget_pc_spots()   # (a hidden panel's monitor goes off: the glow's kept answer of the PC is old)
     layout = load_layout()
     ft_desktopless.migrate(layout)   # (an older layout's mode-made hidden, before this one's: Sol, #23 round 2, S7)
     n = screen_count(layout)
@@ -851,14 +855,16 @@ def _set_hidden(which, hidden):
     if hosts:
         sync_monitors(hosts)    # its monitor on in the plan,
         send_pc_layouts(hosts)  # off the VR layout's off list,
-        # and on, before its stream is asked for (Sol S2); not on in time, it's hidden again and stays to
-        # show (round 2): the PC told so, and the file left as it was, so the next show starts again
-        # (each monitor on its own: one unplugged holds back only its own panel, Sol round 3, S15)
+        # and on, before its stream is asked for (else the PC refuses it); not on in time, it's hidden again
+        # and stays to show: the PC told so, and the file left as it was, so the next show starts again
+        # (each monitor on its own: one unplugged holds back only its own panel). A PC with no stream
+        # holding its plan (a cold session) doesn't wait: the plan applies only under a stream's hold, and
+        # the display launch of a monitor the plan turns on takes it first (ft_hostmonitors.on_of, cold)
         failed = []
         for h in hosts:
             mine = [num for num in back if host_of[num] is h]
             ids = [ft_hostmonitors.monitor_of(remotes[num]) for num in mine if ft_hostmonitors.monitor_of(remotes[num])]
-            ready = set(ids) if not ids or not ft_hostmonitors.controls(h) else ft_hostmonitors.on_of(h, ids, log)
+            ready = set(ids) if not ids or not ft_hostmonitors.controls(h) else ft_hostmonitors.on_of(h, ids, log, cold=True)
             failed += [num for num in mine if ft_hostmonitors.monitor_of(remotes[num]) not in (ready | {None})]
         if failed:
             for num in failed:
@@ -1488,7 +1494,7 @@ def sync_monitors(hosts):
 PC_LAYOUT_LOCK = LOCK_PATH + ".pc-layout"
 
 
-def send_pc_layouts(hosts):
+def send_pc_layouts(hosts, refresh=True):
     """Each KDE PC's VR layout from its panels (ft_pclayout, #19), once they're placed: on connect,
     disconnect and remove, profile and desktop start, the headset back on (after the streams
     start, so none waits on it), a size or switch change, and when a PC panel's move ends (remote
@@ -1497,14 +1503,83 @@ def send_pc_layouts(hosts):
     PC that answered."""
     import threading
     import ft_pclayout   # (its own module: a PC's KDE layout)
+    forget_pc_spots()   # (the glow asks the PC afresh: what this sends changes it)
     if not any(ft_pclayout.applies(h) or pc_centre_word(h, None) for h in hosts):
         return
+    learned = {}
     with open(PC_LAYOUT_LOCK, "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        _send_pc_layouts(hosts, ft_pclayout, threading.Lock(), {})
+        pending = _send_pc_layouts(hosts, ft_pclayout, threading.Lock(), {}, learned)
+    if learned:
+        remember_backends(learned)   # (after the PC layout lock: a hide holds the shown lock, then that one)
+    if pending and refresh:
+        refresh_pc_layouts(sorted(pending))
 
 
-def _send_pc_layouts(hosts, ft_pclayout, lock, room):
+def refresh_pc_layouts(names):
+    """`ft-layout remote pc-refresh NAME...` on its own, for PCs whose layout went with a virtual monitor
+    the PC hadn't made yet: it waits for the PC to make it and sends again (pc_refresh)."""
+    try:
+        subprocess.Popen([os.path.join(REPO, "layout", "ft-layout"), "remote", "pc-refresh", *names],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as e:
+        log(f"{', '.join(names)}: KDE layout not sent again once the PC makes its virtual monitors: {e}")
+
+
+PC_REFRESH_WAIT_S = 30.0   # how long pc-refresh waits for the PC to make a virtual monitor
+PC_REFRESH_STEP_S = 1.0
+
+
+def pc_refresh(names):
+    """Each named PC's layout sent again once the PC has made the virtual monitors a send sized by a
+    guess (ft_pclayout.pending_clients): asked every PC_REFRESH_STEP_S for PC_REFRESH_WAIT_S at most.
+    One the PC hasn't made by then is logged and left (its next send sizes it)."""
+    import ft_hostmonitors
+    import ft_pclayout
+    deadline = time.monotonic() + PC_REFRESH_WAIT_S
+    waiting = {h.get("name"): h for h in load_layout().get("hosts", []) if h.get("name") in names}
+    while waiting:
+        for name, host in list(waiting.items()):
+            try:
+                status, answer = ft_hostmonitors.ask(host, timeout=3.0)
+            except (OSError, ValueError):
+                status, answer = 0, None
+            if status == 200 and isinstance(answer, dict) and not ft_pclayout.pending_clients(host, answer):
+                del waiting[name]
+                fresh = next((h for h in load_layout().get("hosts", []) if h.get("name") == name), None)
+                if fresh is not None:
+                    send_pc_layouts([fresh], refresh=False)   # (one refresh: never a chain of them)
+        if not waiting:
+            return
+        if time.monotonic() >= deadline:
+            log(f"{', '.join(sorted(waiting))}: a virtual monitor not made in {PC_REFRESH_WAIT_S:.0f} s: "
+                "its KDE layout keeps the size it guessed")
+            return
+        time.sleep(PC_REFRESH_STEP_S)
+
+
+def remember_backends(learned):
+    """Saves each host's desktop as its Vibepollo answered ({name: "kscreen"|"hyprland"|"windows"}: the
+    host's `backend`), which ft_hostmonitors.put_away goes by (a KDE PC's hidden panels put their
+    monitors away), over the layout as it is now, under the hide and show lock (shown_state) as hides
+    save theirs. A layout that can't be saved now is logged: it's learned again at the next send."""
+    with shown_state():
+        layout = load_layout()
+        changed = False
+        for h in layout.get("hosts", []):
+            if h.get("name") in learned and h.get("backend") != learned[h["name"]]:
+                h["backend"] = learned[h["name"]]
+                changed = True
+        if not changed:
+            return
+        try:
+            save_layout(layout)
+        except LayoutFileError as e:
+            log(f"{', '.join(sorted(learned))}: their desktops not saved: {e}")
+
+
+def _send_pc_layouts(hosts, ft_pclayout, lock, room, learned):
 
     def connect():   # (under the lock)
         if not room:
@@ -1520,6 +1595,10 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room):
             return {d["id"]: pc_panel(room["sock"], room["anchor"], d) for d in host.get("displays", []) if not d.get("off")}
 
     def centre(host, answer):
+        backend = answer.get("backend") if isinstance(answer, dict) else None
+        if isinstance(backend, str) and backend != host.get("backend") and host.get("name"):
+            with lock:
+                learned[host["name"]] = host["backend"] = backend   # (this command's hosts too: put_away)
         word = pc_centre_word(host, answer)
         if word is None:
             return
@@ -1536,7 +1615,7 @@ def _send_pc_layouts(hosts, ft_pclayout, lock, room):
     for h in {id(h): h for h in hosts}.values():
         if not ft_pclayout.applies(h):
             centre(h, None)
-    ft_pclayout.send_all(hosts, panels, log, centre=centre)
+    return set(ft_pclayout.send_all(hosts, panels, log, centre=centre))
 
 
 def pc_key(host):
@@ -1601,6 +1680,17 @@ def tell_pc_centres(sock, hosts):
 PC_SPOT_CACHE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-pc-spot.json")
 PC_SPOT_ASK_S = 0.8      # within ft-screens' 1.5 s before it asks again (vredgesnap.cpp kKdeAskMs)
 PC_SPOT_KEEP_S = 10.0    # one drag's questions reuse the PC's answer this long
+
+
+def forget_pc_spots():
+    """The glow's kept answers of the PCs (PC_SPOT_CACHE) let go: a layout sent, a panel hidden or shown,
+    or a host's switch changed makes them old (another monitor off or on, another frame)."""
+    try:
+        os.remove(PC_SPOT_CACHE)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log(f"pc-spot: its kept answer not let go: {e}")
 
 
 def pc_monitors(host, now=None):
@@ -1935,6 +2025,7 @@ def _remote_command(args):
         save_layout(layout)
         if monitors is not None:
             import ft_hostmonitors   # (its own module: a PC's monitors)
+            forget_pc_spots()   # (a real monitor's panel shows a KDE snap only with the switch on)
             # a hidden real monitor's panel puts its monitor away only with the switch on: its stream
             # stops before the plan turns the monitor off, and starts once it's the PC's own (Sol, #23 S9)
             mine = [(n, h, d) for n, h, d in remote_displays(layout) if h is host and d.get("hidden") is True]
@@ -2033,6 +2124,11 @@ def _remote_command(args):
         live = {int(a) for a in args[1:]}
         hosts = list({id(h): h for n, h, d in remote_displays(layout) if n in live}.values())
         return tell_pc_centres(screens_socket(), hosts)
+    if what == "pc-refresh":
+        # (ft-layout's own) a KDE PC's layout sent again once the PC has made its pending virtual monitors
+        if not args[1:]:
+            raise RuntimeError("remote pc-refresh NAME...")
+        return pc_refresh(set(args[1:]))
     if what == "pc-spot":
         # (ft-screens) where a dragged PC panel would snap in its PC's KDE layout: its glow, asked
         # as kde-spot asks for a desktop screen

@@ -505,6 +505,7 @@ class Desktopless(unittest.TestCase):
         import ft_hostmonitors
         layout = self.m.load_layout()
         layout["hosts"][0]["monitors"] = True
+        layout["hosts"][0]["backend"] = "kscreen"   # (a KDE PC: the user's hiding puts a monitor away there)
         layout["hosts"][0]["displays"].append({"id": "linuxpc-hdmi", "client": "c", "app": "display:HDMI-A-1",
                                                "size": [1920, 1080], "hidden": True})
         self.m.save_layout(layout)
