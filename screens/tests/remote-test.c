@@ -5,18 +5,25 @@
 // "blur" it's told (the shared clipboard's moments), and each "move" and "leave" (the pointer
 // coming onto its panel and going). With the app window:0x1 the host has no
 // such window, with window:0x2 it's full: either way it says why and ends. window:0x3 goes live
-// and ends 100 ms later (its window closed on the host). It connects to nothing.
+// and ends 100 ms later (its window closed on the host). With the app "slow" it takes input 200 ms in
+// ("input", as Moonlight's connection comes up) and shows its first picture 200 ms after that; with
+// "connecting" it never takes input; with "stall" it reads nothing for its first 400 ms (its socket fills),
+// and notes each key's press and release with its code; "ring" is "stall" with a ring of three buffers,
+// whose pictures it shows 150 ms in, and it notes each buffer given back. It connects to nothing.
 // And it is the ft-peerpanel remote.c starts for a panel of a Together room ($FT_PEERPANEL):
 // the same, with "room" (or the room's socket it was given) for its host.
-// Built by `just test-c` (justfile): remote.c with -DFT_REMOTE_QUIT_MS=600, so the SIGKILL comes soon.
+// Built by `just test-c` (justfile): remote.c with -DFT_REMOTE_QUIT_MS=600, so the SIGKILL comes soon, and
+// -DFT_REMOTE_QUEUE=8, so a few keys fill the queue of what its socket had no room for.
 #define _GNU_SOURCE
 #include <limits.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -33,6 +40,13 @@ void ft_vr_screen_destroy(int i) { (void)i, ++g_destroyed; }
 bool ft_vr_remote_create(int i, const char *l, double m, bool *r) { (void)i, (void)l, (void)m; *r = false; return true; }
 static char g_named[256];   // the last ft_vr_remote_named: "INDEX HOST APP" (the index is the number - 1)
 void ft_vr_remote_named(int i, const char *h, const char *a) { snprintf(g_named, sizeof g_named, "%d %s %s", i, h, a); }
+
+// compositor.c's hook (ft_screens_remote_reset): each index it was told of, in order, as "101 102 ..."
+static char g_resets[256];
+void ft_screens_remote_reset(int i) {
+    const size_t at = strlen(g_resets);
+    snprintf(g_resets + at, sizeof g_resets - at, "%s%d", at ? " " : "", i + 1);
+}
 
 static char g_scaled[64];   // the last ft_vr_remote_scale: "INDEX SCALE WxH", "!" for an answer
 void ft_vr_remote_scale(int i, double s, int w, int h, bool a) { snprintf(g_scaled, sizeof g_scaled, "%d %g %dx%d%s", i, s, w, h, a ? "!" : ""); }
@@ -70,7 +84,36 @@ static int fake_stream(const char *host, const char *app) {
     }
     if (!strcmp(app, "hang")) signal(SIGTERM, SIG_IGN), alarm(10);  // gone in the end, even if nothing kills it
     else signal(SIGTERM, on_term);
-    send(3, "state live via network", 22, MSG_NOSIGNAL);
+    const bool slow = !strcmp(app, "slow"), ring = !strcmp(app, "ring"), stall = !strcmp(app, "stall") || ring;
+    if (slow) {   // (what ft-screens says meanwhile waits in the socket, as it would for ft-stream's connection)
+        send(3, "state connecting", 16, MSG_NOSIGNAL);
+        usleep(200000);
+        send(3, "input", 5, MSG_NOSIGNAL);
+        usleep(200000);
+    }
+    if (!strcmp(app, "connecting")) send(3, "state connecting", 16, MSG_NOSIGNAL);
+    else send(3, "state live via network", 22, MSG_NOSIGNAL);
+    if (ring) {   // three buffers (any fds do: the panel is a stub), then a picture in each
+        int fds[3];
+        for (int i = 0; i < 3; ++i) fds[i] = memfd_create("ring", 0);
+        char control[CMSG_SPACE(sizeof fds)] = {0};
+        char words[] = "buffers 64 64 34324241 0 0 256";
+        struct iovec iov = {words, sizeof words - 1};
+        struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
+        struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_RIGHTS, c->cmsg_len = CMSG_LEN(sizeof fds);
+        memcpy(CMSG_DATA(c), fds, sizeof fds);
+        sendmsg(3, &m, MSG_NOSIGNAL);
+        usleep(150000);
+        for (int i = 0; i < 3; ++i) {
+            char f[16];
+            send(3, f, (size_t)snprintf(f, sizeof f, "frame %d", i), MSG_NOSIGNAL);
+            usleep(30000);
+        }
+        usleep(160000);
+    } else if (stall) {
+        usleep(400000);
+    }
     bool open = true;
     while (!g_term) {
         // A short wait, not pause(): a SIGTERM just before it would be missed.
@@ -83,10 +126,27 @@ static int fake_stream(const char *host, const char *app) {
             continue;
         }
         m[n] = 0;
+        unsigned code;
+        int down;
         if (!strcmp(m, "focus") || !strcmp(m, "blur") || !strcmp(m, "leave")) note(m, getpid(), host, app);
-        else if (!strncmp(m, "move ", 5)) note("move", getpid(), host, app);
+        else if (!strcmp(m, "blur keep 42 56")) note("Blur", getpid(), host, app);   // (the touch modifiers it keeps)
+        else if (stall && sscanf(m, "key %u %d", &code, &down) == 2) {   // "~d42": key 42 down
+            char w[16];
+            snprintf(w, sizeof w, "~%c%u", down ? 'd' : 'u', code);
+            note(w, getpid(), host, app);
+        } else if (stall && sscanf(m, "peerkey %u %d", &code, &down) == 2) {   // "~D42": someone else's key 42 down
+            char w[16];
+            snprintf(w, sizeof w, "~%c%u", down ? 'D' : 'U', code);
+            note(w, getpid(), host, app);
+        } else if (ring && sscanf(m, "release %u", &code) == 1) {   // "~R0": buffer 0 given back
+            char w[16];
+            snprintf(w, sizeof w, "~R%u", code);
+            note(w, getpid(), host, app);
+        }
+        else if (!strncmp(m, "move ", 5)) { if (!stall) note("move", getpid(), host, app); }
         else if (!strncmp(m, "button ", 7)) note(m[n - 1] == '1' ? "press" : "raise", getpid(), host, app);
         else if (!strncmp(m, "scroll ", 7)) note("scroll", getpid(), host, app);
+        else if (!strncmp(m, "key ", 4) && strstr(m, " touch")) note("tkey", getpid(), host, app);   // (a touch modifier's)
         else if (!strncmp(m, "key ", 4)) note("key", getpid(), host, app);
         else if (!strncmp(m, "peerkey ", 8)) note("Key", getpid(), host, app);
     }
@@ -136,9 +196,11 @@ struct proc {
     char host[64], app[64];
     long start, term, gone;  // 0: not yet
     bool killed;
-    // f: focus, b: blur, m: move, l: leave, p and r: a button pressed and raised, s: scroll,
-    // k: key, K: peerkey, in order
+    // f: focus, b: blur, B: a blur keeping Shift and Alt, m: move, l: leave, p and r: a button
+    // pressed and raised, s: scroll, k: key, K: peerkey, t: a touch modifier's key, in order
     char said[32];
+    // The "stall" and "ring" apps' keys and buffers given back, in order: "d42 u42 R0 "
+    char wire[256];
 };
 static struct proc g_procs[16];
 static int g_nprocs;
@@ -169,7 +231,10 @@ static void read_log(void) {
             snprintf(p->host, sizeof p->host, "%s", host), snprintf(p->app, sizeof p->app, "%s", app);
         } else if (p && !strcmp(what, "term")) p->term = t;
         else if (p && (!strcmp(what, "reaped") || !strcmp(what, "killed"))) p->gone = t, p->killed = what[0] == 'k';
-        else if (p && strstr(" focus blur move leave press raise scroll key Key ", spaced(what)) && strlen(p->said) < sizeof p->said - 1)
+        else if (p && what[0] == '~' && strlen(p->wire) + strlen(what) < sizeof p->wire - 1)
+            strcat(strcat(p->wire, what + 1), " ");
+        else if (p && strstr(" focus blur Blur move leave press raise scroll key Key tkey ", spaced(what)) &&
+                 strlen(p->said) < sizeof p->said - 1)
             p->said[strlen(p->said)] = what[0];
     }
     if (f) fclose(f);
@@ -309,8 +374,9 @@ static bool focus_blur(void) {
     ft_remote_focus(100);
     ft_remote_focus(100);  // every click says it
     run(100);
-    ft_remote_blur(100);
+    ft_remote_blur(100, NULL, 0);
     ft_remote_focus(101);
+    ft_remote_blur(101, (const uint32_t[]){42, 56}, 2);  // a touch's Shift and Alt stay down there
     ft_remote_focus(7);  // not a remote screen: nothing
     run(300);
     read_log();
@@ -320,7 +386,191 @@ static bool focus_blur(void) {
     const struct proc *y = x == &g_procs[0] ? &g_procs[1] : &g_procs[0];
     EXPECT(!strcmp(x->app, "display:X") && !strcmp(y->app, "display:Y"));
     EXPECT(!strcmp(x->said, "ffb"));
-    EXPECT(!strcmp(y->said, "f"));
+    EXPECT(!strcmp(y->said, "fB"));
+    return true;
+}
+
+// A touch modifier's key goes marked ("key 42 1 touch": no clipboard
+// moment, ft-stream.cpp), and ft-screens hears when nothing it sent is down on a host any more: a stream
+// going live (what came before it read went nowhere), and one ending (a stop, a drop, a restart).
+static bool touch_keys_and_resets(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    run(300);
+    EXPECT(!strcmp(g_resets, "101"));   // (live)
+    ft_remote_touch_key(100, 42, true);
+    ft_remote_key(100, 30, true);
+    run(100);
+    cmd("remote 101 stop");
+    run(800);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].said, "tk"));
+    EXPECT(!strcmp(g_resets, "101 101"));   // (its end)
+    return true;
+}
+
+// Moonlight takes input before its first picture. ft-stream says so ("input"):
+// ft-screens forgets what it held there then, not again as the picture comes (a touch's Shift pressed
+// between the two was forgotten, and its release never sent), and before it no key goes there (it would
+// reach the host after the reset, held by nobody).
+static bool input_before_live(void) {
+    start(101, "192.0.2.7", "slow", 60);
+    run(100);                                   // connecting
+    ft_remote_touch_key(100, 42, true);         // goes nowhere: its connection isn't up
+    EXPECT(!strcmp(g_resets, ""));
+    run(200);                                   // "input"
+    EXPECT(!strcmp(g_resets, "101"));
+    ft_remote_touch_key(100, 42, true);         // the touch presses its own again
+    run(300);                                   // "state live": what's held there stays held
+    EXPECT(!strcmp(g_resets, "101"));
+    ft_remote_touch_key(100, 42, false);        // ...and its release goes
+    run(100);
+    cmd("remote 101 stop");
+    run(800);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].said, "tt"));
+    EXPECT(!strcmp(g_resets, "101 101"));       // (its end)
+    return true;
+}
+
+// Issue #36: a key's press and release its socket has no room for wait, in order,
+// and go as it has room; motion may go missing. Each press the host has down keeps a
+// place for its release, one from before the socket filled too, so a new press goes missing once its
+// release wouldn't find room, and so does the release of one that went missing (it took the place of the
+// touch's Shift-up, and Shift stayed down on the host). FT_REMOTE_QUEUE is 8 here: Shift keeps one, and
+// each press that waits two.
+static bool full_socket(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    ft_remote_touch_key(100, 42, true);   // goes at once
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) ft_remote_event(&e);   // (the socket fills: the rest go missing)
+    for (uint32_t k = 30; k < 36; ++k) ft_remote_key(100, k, true);     // three wait, three go missing
+    for (uint32_t k = 36; k-- > 30;) ft_remote_key(100, k, false);      // the missing three's releases go nowhere
+    ft_remote_touch_key(100, 42, false);                                // ...so Shift's finds its place
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d42 d30 d31 d32 u32 u31 u30 u42 "));
+    return true;
+}
+
+// A button pressed on a live panel and released over one still connecting comes up
+// through the stream it went down on, and nothing holds it after.
+static bool release_where_pressed(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    start(102, "192.0.2.8", "connecting", 60);
+    run(300);
+    struct ft_event b = {.type = FT_BUTTON, .screen = 100, .x = 5, .y = 5, .button = BTN_LEFT, .pressed = true};
+    ft_remote_event(&b);
+    b.screen = 101, b.pressed = false;
+    ft_remote_event(&b);
+    EXPECT(!ft_remote_held());
+    run(200);
+    read_log();
+    EXPECT(g_nprocs == 2);
+    const struct proc *x = !strcmp(g_procs[0].app, "display:X") ? &g_procs[0] : &g_procs[1];
+    const struct proc *y = x == &g_procs[0] ? &g_procs[1] : &g_procs[0];
+    EXPECT(!strcmp(x->said, "mpr") && !strcmp(y->said, ""));
+    return true;
+}
+
+// A ring buffer taken off the panel while an ordered message waits goes back once the
+// socket has room, after it (a KWin window's stream had three, and its picture stopped).
+static bool owed_buffers(void) {
+    start(101, "192.0.2.7", "ring", 60);
+    run(100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) ft_remote_event(&e);   // (the socket fills)
+    ft_remote_key(100, 30, true);                          // waits
+    run(1500);                                             // its three pictures: 0 and 1 come off the panel
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d30 R0 R1 "));
+    return true;
+}
+
+// Every click on the panel typing has says "focus" again, and its blur keeps one place in the queue however
+// many come: each used to keep another, and after a queue's worth of clicks (64; 8 here) every key's press
+// there went nowhere until typing left.
+static bool refocus(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    for (int i = 0; i < 100; ++i) ft_remote_focus(100);
+    ft_remote_key(100, 30, true);
+    ft_remote_key(100, 30, false);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d30 u30 "));
+    return true;
+}
+
+// A lone Alt's release goes with its F24 guard before it (F24 down, F24 up, Alt up) once its press went, the
+// queue nearly full: its press keeps the places the guard takes. The guard's press used to find no room
+// while Alt's release went in its own place, and the host opened its menu bar on the bare Alt.
+static bool guarded_alt(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) ft_remote_event(&e);              // (the socket fills)
+    ft_remote_touch_key(100, KEY_LEFTALT, true);                       // waits
+    for (uint32_t k = 30; k < 36; ++k) ft_remote_key(100, k, true);    // the queue fills: one waits
+    ft_remote_touch_key(100, KEY_F24, true);                           // the lone Alt's guard...
+    ft_remote_touch_key(100, KEY_F24, false);
+    ft_remote_touch_key(100, KEY_LEFTALT, false);                      // ...and its release
+    for (uint32_t k = 36; k-- > 30;) ft_remote_key(100, k, false);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d56 d30 d194 u194 u56 u30 "));
+    return true;
+}
+
+// The same for someone of a Together room's touch Alt on a window of the wearer's PC: the F24 ft-screens makes
+// for their lone Alt (peerinput.h) takes the places their Alt's press kept, so the host gets F24 down, F24 up,
+// Alt up however full the queue (their F24 found no room, and the host had a bare Alt).
+static bool guarded_peer_alt(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) ft_remote_event(&e);              // (the socket fills)
+    EXPECT(ft_remote_peer_key(100, KEY_LEFTALT, true));                // waits
+    for (uint32_t k = 30; k < 36; ++k) ft_remote_key(100, k, true);    // the queue fills: one waits
+    EXPECT(ft_remote_peer_key(100, KEY_F24, true) && ft_remote_peer_key(100, KEY_F24, false) &&
+           ft_remote_peer_key(100, KEY_LEFTALT, false));               // the lone Alt's guard, and its release
+    for (uint32_t k = 36; k-- > 30;) ft_remote_key(100, k, false);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "D56 d30 D194 U194 U56 u30 "));
+    return true;
+}
+
+// What the host took, as compositor.c needs it: a scroll or a button its socket dropped says no host took it
+// (-1), so it doesn't count as input between a touch's lone Alt and its release (the host got a bare Alt tap);
+// a touch modifier's press with no room left is turned away (false), quietly, and taken once there's room (the
+// touch held it all the same, and the host never had it).
+static bool what_took(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    struct ft_event sc = {.type = FT_SCROLL, .screen = 100, .x = 5, .y = 5, .dy = 1};
+    EXPECT(ft_remote_event(&sc) == 100);                               // (room: it went)
+    struct ft_event b = {.type = FT_BUTTON, .screen = 100, .x = 5, .y = 5, .button = BTN_LEFT, .pressed = true};
+    EXPECT(ft_remote_event(&b) == 100);                                // (and a click)
+    b.pressed = false;
+    EXPECT(ft_remote_event(&b) == 100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) EXPECT(ft_remote_event(&e) == -1);   // (the socket fills)
+    EXPECT(ft_remote_event(&sc) == -1);                                // dropped: no host took it
+    for (uint32_t k = 30; k < 33; ++k) EXPECT(ft_remote_key(100, k, true));   // three wait, keeping seven places
+    EXPECT(!ft_remote_touch_key(100, KEY_LEFTALT, true));              // Alt keeps three more: no room
+    b.pressed = true;
+    EXPECT(ft_remote_event(&b) == -1);                                 // its move takes the last place: dropped
+    EXPECT(!ft_remote_key(100, 33, true));                             // none now
+    b.pressed = false;
+    EXPECT(ft_remote_event(&b) == -1);                                 // (its press went nowhere: nor this)
+    for (uint32_t k = 33; k-- > 30;) EXPECT(ft_remote_key(100, k, false));
+    EXPECT(!ft_remote_touch_key(100, KEY_LEFTALT, false));             // (its press went nowhere: nor this)
+    run(1200);                                                         // the queue goes: room again
+    EXPECT(ft_remote_touch_key(100, KEY_LEFTALT, true) && ft_remote_touch_key(100, KEY_LEFTALT, false));
+    run(300);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "d30 d31 d32 u32 u31 u30 d56 u56 "));
     return true;
 }
 
@@ -570,7 +820,10 @@ int main(int argc, char **argv) {
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
         {"named for its tile", named},
-        {"apple backend", apple_backend},
+        {"apple backend", apple_backend},   {"touch keys and resets", touch_keys_and_resets},
+        {"input before live", input_before_live}, {"full socket", full_socket},
+        {"release where pressed", release_where_pressed}, {"owed buffers", owed_buffers},
+        {"refocus", refocus}, {"guarded alt", guarded_alt}, {"guarded peer alt", guarded_peer_alt}, {"what took", what_took},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

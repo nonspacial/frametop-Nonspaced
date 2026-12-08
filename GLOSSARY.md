@@ -43,3 +43,17 @@ _Avoid_: touching, adjacent, connected
 **Snap point**:
 Where a monitor meets its neighbour in the KDE layout: the neighbour's left edge, centre or right edge (above or below), or top edge, centre or bottom edge (beside).
 _Avoid_: alignment, anchor
+
+## Controllers
+
+**Touch modifier**:
+Shift, Ctrl or Alt, held for as long as a thumb rests on the right controller's A, B or X, on the Frametop panel the right laser is on.
+_Avoid_: touch key, capacitive modifier, soft modifier
+
+**Move-all**:
+Moving every panel at once, as Move All Windows does: armed while a thumb rests on the right controller's Y, held by either trigger on a panel.
+_Avoid_: grab-all, move everything
+
+**Tinted beam**:
+The thin coloured beam Frametop draws over SteamVR's laser while a touch modifier or move-all is touched: yellow for Shift, green for Ctrl, orange for Alt, fuchsia for move-all.
+_Avoid_: coloured laser, laser colour, tint

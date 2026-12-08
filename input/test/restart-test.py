@@ -89,6 +89,9 @@ class StubWatch:
     def set_touch_feed(self, on):
         pass
 
+    def set_faces(self, on):
+        pass
+
     def set_pad(self, on):
         pass
 

@@ -302,6 +302,30 @@ extern Press g_press;
 
 extern bool g_vr;
 extern bool g_ctrl, g_alt, g_meta, g_shift;   // held on a keyboard (ft_vr_key)
+// ...or, for a laser action or a carry's key on panel `index`, by a touch on that panel's target too (touch
+// modifiers: vrmods.cpp)
+bool CtrlOn(int index);
+bool AltOn(int index);
+bool ShiftOn(int index);
+bool ModsOn(int index);
+// A laser's button on panel `index`: with Y touched, either hand's trigger on a move-all panel is
+// move-all's (Move All Windows from there) and the app gets neither it nor its release. True if used up
+// (touchmods.h, #29).
+bool TouchMoveAll(Screen &s, int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *), void *data);
+// Every laser event on our overlays, first (PollOverlay): a trigger's press ends its device's claim on a
+// release; a trigger's release whose press move-all used up is used up too, wherever it lands (true).
+void TouchTriggerDown(const vr::VREvent_t &ev);
+bool TouchTriggerUp(const vr::VREvent_t &ev);
+// Each of panel `index`'s laser events on `overlay` (its content's or a popup's, any kind of panel): which
+// panel each hand's laser is on, for the touch modifiers (the right's), move-all (ft_vr_moveall_aim) and
+// their beams. A leave lets go only of the overlay it's from (touchmods.h's ft_touch_aim), and only the aim its
+// own device set, or every hand's from no device (ft_touch_aim_leaves). `ours`: the caller's OurPointer for the
+// event's device (HandOf is asked only for an enter or a move, which can change the aim).
+void MoveAllAim(int index, vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev, int ours);
+vr::TrackedDeviceIndex_t HandAimDevice(int hand);   // ...that hand's controller, last seen there (kNone: none)
+int HandOf(uint32_t d);   // touchmods.h's FT_HAND_RIGHT or FT_HAND_LEFT for a hand's controller; -1 neither
+void ForgetHands();       // a role changed: HandOf asks SteamVR again
+bool OffersMoveAll(const Screen &s, int i);   // its bar's menu offers Move All Windows (vrbarmenu.cpp's KindOf)
 extern bool g_manual;   // the hide key's switch
 extern bool g_paused;   // Frametop paused for a VR game: everything hidden
 extern bool g_quickOnly;   // Quick Access alone, the desktop closed (--quick-only)
@@ -310,6 +334,8 @@ extern InGames g_inGames;    // whether the panels hide in one
 int64_t NowMs();
 bool DevicePose(vr::TrackedDeviceIndex_t dev, Mat *out);
 bool LaserPose(vr::TrackedDeviceIndex_t dev, Mat *out);   // where its laser starts, pointing down its -z
+Mat TipOffset(vr::TrackedDeviceIndex_t dev);   // ...in the device's frame (its render model's tip)
+bool PredictedPose(vr::TrackedDeviceIndex_t dev, Mat *out);   // predicted for when the next frame shows
 bool IsHandController(vr::TrackedDeviceIndex_t i);   // a hand's controller (not the 3D mouse's, not a hand)
 int ControllerHolds(vr::TrackedDeviceIndex_t dev);   // a button down on it: 1, 0, or -1 (SteamVR won't say)
 vr::EVROverlayError PinShow(vr::VROverlayHandle_t overlay);
@@ -500,12 +526,23 @@ void CurveRadiusKnown(int i, const std::string &key);   // its key now: its reme
 void CurveRadiusGone(int i);
 void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
 
+// ---------------------------------------------------------------- vrbeam.cpp's
+
+// The touch modifiers' tinted beams (#28, #29): each tick (ft_vr_draw_touch_beam), over each hand's laser
+// in the colours ft_vr_touch_beam gave this tick for the panel it's on: the right's touch panel
+// (ft_vr_right_laser_panel), or a move-all panel (ft_vr_moveall_aim); hidden with none, and with none
+// wanted nothing is looked up. Their overlays go at shutdown.
+void UpdateTouchBeams();
+void TouchBeamLocked();   // Steam's PIN lock hid every overlay: the beams stay hidden through the unlock
+void DestroyTouchBeam();
+
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's
 
 void LayoutGrabStart(Screen &s, int index, vr::TrackedDeviceIndex_t dev);   // Move All Windows held from panel `index`
 void UpdateLayoutGrab();   // each tick: every panel it moves where the laser has them; let go, it ends
 bool LayoutCarrying();     // it's on
 bool LayoutMoves(int i);   // ...and moves that panel
+vr::TrackedDeviceIndex_t LayoutHolder();   // ...held by this device (kNone: it's off)
 void LayoutShifted();      // the room's panels were moved under it (ShiftRoom)
 void LayoutLetGo(const char *why);   // let go where it is, if it's on (paused, a reset, the held panel placed by a command)
 void LayoutPlaced(int i);  // a command places panel i
@@ -561,6 +598,9 @@ bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and
 // neither comes back; a press by a laser whose bar press is still on means its release was lost.
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
+// ...what PollOverlay does with each event first: true if it used it up (ft_vr_poll's panels drain their
+// overlays themselves, to take their events in the order they happened: touchmods.h's ft_laser_order).
+bool UsedFirst(const vr::VREvent_t &ev);
 
 // ---------------------------------------------------------------- vrbarmenu.cpp's
 
@@ -586,7 +626,7 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data);
 
 void GsGeometry(Screen &s, int index, const gsforward::Window &w);
 void GsStep();
-void GsPanelEvents(Screen &s, int index);
+void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data);
 void GsResize(int index, int w, int h);
 void GsSwitch(bool on, const char *why);   // (why: the setting, or the stream that holds it off)
 void GsShutdown();
@@ -607,7 +647,7 @@ int SteamDashIndex();   // Steam's window's panel index while Steam's windows ar
 // tile is that much wider. 0: none.
 int GluedPx(int index);
 void SteamDashStep();
-void SteamDashEvents(Screen &s, int index);
+void SteamDashEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data);
 void SteamDashSwitch(bool on, const char *why);
 // Steam's page in SteamVR's theater or not (ft-dashpatch's "steamvrmode", its fourth number).
 void SteamDashTheater(bool on);

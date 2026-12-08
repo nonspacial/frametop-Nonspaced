@@ -21,9 +21,11 @@
 # them to their pages in Steam's CEF, on a thread of its own (X's pointer doesn't reach them).
 # vrtiles.cpp is the dashboard tiles' glue (the anchor, the grid's places, the focus, the memory, the tiles commands),
 # vrtilecentre.cpp the centre display's glow (centreglow.h). vrlayoutgrab.cpp is Move All Windows (layoutgrab.h).
+# vrbeam.cpp is the touch modifiers' tinted beam over the right laser (laserbeam.h, touchmods.h's colours).
 # vrrecentre.cpp is the quick reset (recentre.h), vrarrangedfrom.cpp where the screens were last arranged from (arrangedfrom.h). vrdeskedge.cpp: a desktop screen's edge sets its resolution.
 # vrsizelock.cpp is a panel's size lock (Lock Size in its bar's menu). vrcurveradius.cpp keeps a panel's curve radius set by hand.
 # vrbandroom.cpp keeps a panel's resize band and its bar off the panels near it (bandclear.h); vrresizeboth.cpp: a grab between two panels resizes both.
+# vrmods.cpp: which modifiers a laser action or a carry's key counts (a keyboard's, and the touch's on its target).
 # vrcarry.cpp is carry and carry-all (the carry toggle and its keys); vrcommand.cpp is ft_vr_command, the control
 # socket's commands (vrcmd.h), and their panel, readout and visibility groups.
 # vr.cpp needs OpenVR's IVRIPCResourceManagerClient (ImportDmabuf), which the header
@@ -55,6 +57,7 @@ obj $cxx -c -o build/vrgsapps.o vrgsapps.cpp
 obj $cxx -c -o build/vrpcstream.o vrpcstream.cpp
 obj $cxx -c -o build/vrtiles.o vrtiles.cpp
 obj $cxx -c -o build/vrcarry.o vrcarry.cpp
+obj $cxx -c -o build/vrmods.o vrmods.cpp
 obj $cxx -c -o build/vrcommand.o vrcommand.cpp
 obj $cxx -c -o build/vrtilecentre.o vrtilecentre.cpp
 obj $cxx -c -o build/vrbarmenu.o vrbarmenu.cpp
@@ -62,6 +65,7 @@ obj $cxx -c -o build/vrappscale.o vrappscale.cpp
 obj $cxx -c -o build/vrbarhold.o vrbarhold.cpp
 obj $cxx -c -o build/vrturn.o vrturn.cpp
 obj $cxx -c -o build/vrlayoutgrab.o vrlayoutgrab.cpp
+obj $cxx -c -o build/vrbeam.o vrbeam.cpp
 obj $cxx -c -o build/vrrecentre.o vrrecentre.cpp
 obj $cxx -c -o build/vrarrangedfrom.o vrarrangedfrom.cpp
 obj $cxx -c -o build/vrbarside.o vrbarside.cpp
@@ -121,7 +125,7 @@ for f in micear ownface; do   # the face of the avatar you wear: its mouth from 
 done
 objs_done
 vrlibs="$(pkg-config --libs egl glesv2 gbm) $OPENVR_LIBS"
-g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrarrangedfrom.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrbandroom.o build/vrresizeboth.o build/vrcurveradius.o build/vrresetask.o build/vrvoice.o build/vrgamepad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
+g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrmods.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrturn.o build/vrlayoutgrab.o build/vrbeam.o build/vrrecentre.o build/vrarrangedfrom.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrbandroom.o build/vrresizeboth.o build/vrcurveradius.o build/vrresetask.o build/vrvoice.o build/vrgamepad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
   $(pkg-config --libs wlroots-0.20 wayland-server xkbcommon pixman-1 xcb xcb-xtest xcb-icccm) $vrlibs -pthread
 g++ -o build/ft-handtest build/handtest.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs
 g++ -o build/ft-handview build/handview.o build/vroutput.o build/handmesh.o build/handskin.o build/handmodels.o build/modelfile.o build/handasset.o build/handrobot.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs

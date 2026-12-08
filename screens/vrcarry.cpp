@@ -211,7 +211,7 @@ static bool CarryTake(Screen &s, int i, vr::TrackedDeviceIndex_t dev) {
     StartDrag(s, Drag::Move, dev);
     if (s.drag != Drag::Move) return false;
     const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-    s.toggleCarry = true, s.carryMode = g_ctrl ? 1 : g_alt ? 2 : 0, s.carryWaitUntil = NowMs() + 400, s.carryAims = 0;
+    s.toggleCarry = true, s.carryMode = CtrlOn(i) ? 1 : AltOn(i) ? 2 : 0, s.carryWaitUntil = NowMs() + 400, s.carryAims = 0;
     s.carryDist = std::sqrt((at[0] - eye[0]) * (at[0] - eye[0]) + (at[1] - eye[1]) * (at[1] - eye[1]) + (at[2] - eye[2]) * (at[2] - eye[2]));
     s.carryGrab = Identity(), s.carryPlane = p;
     for (int k = 0; k < 3; ++k) s.carryAt[k] = at[k], s.carryEye[k] = eye[k];
@@ -434,6 +434,12 @@ bool ft_vr_carry_wheel(int notches) {
     return g_mouseDevice != kNone && OurPointer(g_mouseDevice) > 0 && CarryWheel(g_mouseDevice, notches);
 }
 
+bool ft_vr_carry_active(void) {
+    for (auto &[i, s] : g_screens)
+        if (s.toggleCarry) return true;
+    return false;
+}
+
 bool ft_vr_carry_key(uint32_t code, int value) {
     static std::set<uint32_t> kept;  // presses the desktop didn't get: their releases don't go either
     const bool mod = code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL || code == KEY_LEFTALT || code == KEY_RIGHTALT ||
@@ -457,12 +463,13 @@ bool ft_vr_carry_key(uint32_t code, int value) {
     }
     if (value == 0) return kept.erase(code) > 0;
     if (kept.count(code)) return true;
-    Screen *c = nullptr;
+    int c = -1;
     for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) c = &s;
-    if (!c) return false;
+        if (s.toggleCarry) c = i;
+    if (c < 0) return false;
     kept.insert(code);
-    if (code == KEY_TAB) CarryCycle(g_shift ? -1 : 1);
+    // Shift+Tab: a keyboard's Shift, or a touch's on the carried panel's target (as its Ctrl and Alt modes)
+    if (code == KEY_TAB) CarryCycle(ShiftOn(c) ? -1 : 1);
     // (user, 2026-11-01: "let's have enter behave just like single click, and esc behave just like backspace")
     if (code == KEY_ENTER || code == KEY_KPENTER) CarryLetGo("Enter");
     if (code == KEY_ESC || code == KEY_BACKSPACE) CarryUndoAll();

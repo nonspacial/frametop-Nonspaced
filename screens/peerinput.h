@@ -19,6 +19,14 @@
 //   peer <screen> button B 0|1       B: 1 left, 2 right, 3 middle; where they last moved to
 //   peer <screen> scroll RIGHT DOWN  120 a notch
 //   peer <screen> key CODE 0|1       a key, by its Linux code
+//   peer <screen> touch CODE 0|1     a touch modifier's key (42, 29 or 56: a thumb resting on their right
+//                                    controller's A, B or X, screens/touchmods.h). A lone Alt's release
+//                                    gets an F24 first, made here, so the app doesn't open its menu bar:
+//                                    their side can't send it (F24 isn't a key they may type). One the
+//                                    seat refuses (typing is on another screen) stays wanted until it's
+//                                    lifted: their click gives its screen the focus, the modifier goes
+//                                    down, then the click; refused still, the click and its release go
+//                                    nowhere (an unmodified click under their tinted beam isn't theirs)
 //   peer letgo                       every button and key they hold comes up
 //
 // They share the seat with the wearer, so what is kept here is theirs alone: where their
@@ -68,6 +76,12 @@ struct ft_peer_desk {
     // A key. False for a press that isn't taken: typing isn't that screen's now. A release
     // comes with the screen their pointer is on.
     bool (*key)(void *ctx, int screen, uint32_t code, bool pressed);
+    // Their press on `screen` gives it KWin's keyboard focus now, as the click itself would (seat_event): a touch
+    // modifier of theirs goes down after it, before the click. NULL: nothing to do (another machine's display).
+    void (*focus)(void *ctx, int screen);
+    // Someone else holds a modifier other than `code` at `screen`'s seat (the wearer's keyboard Ctrl, the
+    // wearer's touch's Shift): a lone Alt of theirs released there is no tap. NULL: none.
+    bool (*others)(void *ctx, int screen, uint32_t code);
 };
 
 struct ft_peer {
@@ -80,6 +94,9 @@ struct ft_peer {
     uint32_t pointed_at;          // ...last then (ms)
     bool wanted, said;            // "peer on" was said; the wearer's hand was told
     uint32_t wanted_at, own_at;   // ...and when (ms)
+    bool alt_alone;               // their touch's Alt is down, and nothing of theirs came since (ft_peer_touch_up)
+    uint32_t wants[3];            // their touch modifiers the seat refused, still touched: tried again with a click
+    int n_wants;
 };
 
 static inline void ft_peer_init(struct ft_peer *p) {
@@ -94,9 +111,23 @@ static inline void ft_peer_point(const struct ft_peer *p, const struct ft_peer_d
     d->pointer(d->ctx, &e);
 }
 
+// Their key `code` comes up where it went down: their touch's lone Alt (alone since its press, nothing else of
+// theirs held, and no modifier of anyone else's held there: the app has Ctrl+Alt then, and F24 would be
+// Ctrl+Alt+F24) gets an F24 down and up first, as the wearer's own does (touchmods.h's ft_touch_up).
+static inline void ft_peer_key_up(struct ft_peer *p, const struct ft_peer_desk *d, uint32_t code) {
+    if (code == KEY_LEFTALT && p->alt_alone && !p->n_keys && !(d->others && d->others(d->ctx, p->screen, code)) &&
+        d->key(d->ctx, p->screen, KEY_F24, true))
+        d->key(d->ctx, p->screen, KEY_F24, false);
+    if (code == KEY_LEFTALT) p->alt_alone = false;
+    d->key(d->ctx, p->screen, code, false);
+}
+
 // Everything they hold comes up: the keys, the last pressed first, then the buttons.
 static inline void ft_peer_letgo(struct ft_peer *p, const struct ft_peer_desk *d) {
-    while (p->n_keys) d->key(d->ctx, p->screen, p->keys[--p->n_keys], false);
+    while (p->n_keys) {
+        const uint32_t code = p->keys[--p->n_keys];
+        ft_peer_key_up(p, d, code);
+    }
     int width, height;
     const bool there = p->screen >= 0 && d->size(d->ctx, p->screen, &width, &height);
     for (int b = 0; b < 3; ++b)
@@ -106,10 +137,35 @@ static inline void ft_peer_letgo(struct ft_peer *p, const struct ft_peer_desk *d
         }
 }
 
+// Their touch modifier `code` is wanted (refused, still touched), or not; True if it was.
+static inline bool ft_peer_want(struct ft_peer *p, uint32_t code, bool want) {
+    int at = 0;
+    while (at < p->n_wants && p->wants[at] != code) ++at;
+    const bool was = at < p->n_wants;
+    if (want && !was && p->n_wants < 3) p->wants[p->n_wants++] = code;
+    if (!want && was) p->wants[at] = p->wants[--p->n_wants];
+    return was;
+}
+
+// Their press on `screen` (their pointer's) with touch modifiers wanted: the press gives the screen the focus,
+// as it would, and each goes down then, before the press. True if every one is down now; false if the seat
+// refuses one still, and the press goes nowhere.
+static inline bool ft_peer_wanted_down(struct ft_peer *p, const struct ft_peer_desk *d, int screen) {
+    if (!p->n_wants) return true;
+    if (d->focus) d->focus(d->ctx, screen);
+    for (int i = 0; i < p->n_wants;) {
+        const uint32_t code = p->wants[i];
+        if (p->n_keys == FT_PEER_KEYS || !d->key(d->ctx, screen, code, true)) return false;
+        p->keys[p->n_keys++] = code;
+        p->wants[i] = p->wants[--p->n_wants];
+    }
+    return true;
+}
+
 // The seat let go of every button itself (the pointer left the screens, Steam's PIN locked).
 static inline void ft_peer_buttons_gone(struct ft_peer *p) { p->buttons = 0; }
 // ...and of every key.
-static inline void ft_peer_keys_gone(struct ft_peer *p) { p->n_keys = 0; }
+static inline void ft_peer_keys_gone(struct ft_peer *p) { p->n_keys = 0, p->alt_alone = false; }
 
 // Whether one of the wearer's own pointer events is their hand on the desktop, and not a
 // pointer that rests on a screen or passes over it. `down`: the seat holds a button.
@@ -128,6 +184,7 @@ static inline bool ft_peer_holds(const struct ft_peer *p, uint32_t now) {
 // someone may be given a screen, and it wasn't told just before.
 static inline bool ft_peer_own(struct ft_peer *p, const struct ft_peer_desk *d, uint32_t now) {
     ft_peer_letgo(p, d);
+    p->n_wants = 0;   // (as what they held: the wearer's hand took it)
     p->pointing = false;
     if (!p->wanted || now - p->wanted_at >= FT_PEER_WANTED_MS) return p->wanted = false;
     if (p->said && now - p->own_at < FT_PEER_OWN_MS) return false;
@@ -137,9 +194,10 @@ static inline bool ft_peer_own(struct ft_peer *p, const struct ft_peer_desk *d, 
 
 // The words after "peer ", done. The reply: "ok", "ok" and why nothing was done, or "error" and why.
 static inline const char *ft_peer_command(struct ft_peer *p, const struct ft_peer_desk *d, const char *words, uint32_t now) {
-    static const char *const usage = "error peer on | peer letgo | peer <screen> move X Y | button B 0|1 | scroll RIGHT DOWN | key CODE 0|1";
+    static const char *const usage =
+        "error peer on | peer letgo | peer <screen> move X Y | button B 0|1 | scroll RIGHT DOWN | key CODE 0|1 | touch CODE 0|1";
     if (!strcmp(words, "on")) return p->wanted = true, p->wanted_at = now, "ok";
-    if (!strcmp(words, "letgo")) return ft_peer_letgo(p, d), "ok";
+    if (!strcmp(words, "letgo")) return ft_peer_letgo(p, d), p->n_wants = 0, "ok";
     int screen, a, b, width, height;
     char what[8], tail;
     if (p->screen >= 0 && !d->size(d->ctx, p->screen, &width, &height)) ft_peer_letgo(p, d), p->screen = -1;  // their screen went
@@ -160,35 +218,42 @@ static inline const char *ft_peer_command(struct ft_peer *p, const struct ft_pee
         const uint8_t bit = (uint8_t)(1u << (a - 1));
         const bool held = p->buttons & bit;
         if (held == (b == 1)) return held ? "ok held already" : "ok not held";
+        if (b && !ft_peer_wanted_down(p, d, screen)) return "ok not taken: their touch modifier isn't taken there";
         p->buttons ^= bit;
-        if (b) p->pointing = true, p->pointed_at = now;  // not a release: the desk lets go for them after the wearer's hand
+        if (b) p->pointing = true, p->pointed_at = now, p->alt_alone = false;  // not a release: the desk lets go for them after the wearer's hand
         ft_peer_point(p, d, FT_BUTTON, a == 1 ? BTN_LEFT : a == 2 ? BTN_RIGHT : BTN_MIDDLE, b, 0, 0);
         return "ok";
     }
     if (!strcmp(what, "scroll")) {
         if (a < -FT_PEER_SCROLL || a > FT_PEER_SCROLL || b < -FT_PEER_SCROLL || b > FT_PEER_SCROLL || (!a && !b)) return usage;
         if (p->screen != screen) return "error their pointer isn't on that screen";
-        p->pointing = true, p->pointed_at = now;
+        p->pointing = true, p->pointed_at = now, p->alt_alone = false;
         ft_peer_point(p, d, FT_MOTION, 0, false, 0, 0);  // back where they point: the wearer's pointer may have been elsewhere since
         ft_peer_point(p, d, FT_SCROLL, 0, false, a / 120.0, b / 120.0);
         return "ok";
     }
-    if (!strcmp(what, "key")) {
+    const bool touch = !strcmp(what, "touch");
+    if (touch || !strcmp(what, "key")) {
         if (a < 1 || a >= BTN_MISC || (b != 0 && b != 1)) return usage;
+        if (touch && a != KEY_LEFTSHIFT && a != KEY_LEFTCTRL && a != KEY_LEFTALT) return usage;
         int at = 0;
         while (at < p->n_keys && p->keys[at] != (uint32_t)a) ++at;
         if (b) {
             if (at < p->n_keys) return "ok held already";
             if (p->n_keys == FT_PEER_KEYS) return "error too many keys held";
+            if (touch) ft_peer_want(p, (uint32_t)a, true);   // (until it's taken, or lifted)
             if (!same_seat) return "ok not taken: their pointer is at another machine";
             if (!d->key(d->ctx, screen, (uint32_t)a, true)) return "ok not taken: typing isn't that screen's, or the key is down";
+            if (touch) ft_peer_want(p, (uint32_t)a, false);
+            p->alt_alone = touch && a == KEY_LEFTALT && !p->n_keys;   // (anything else of theirs: not alone)
             p->keys[p->n_keys++] = (uint32_t)a;
             return "ok";
         }
+        if (touch && ft_peer_want(p, (uint32_t)a, false)) return "ok";   // (lifted before the seat took it)
         if (at == p->n_keys) return "ok not held";
         --p->n_keys;
         memmove(&p->keys[at], &p->keys[at + 1], (size_t)(p->n_keys - at) * sizeof p->keys[0]);
-        d->key(d->ctx, p->screen, (uint32_t)a, false);  // where it went down: their pointer's seat
+        ft_peer_key_up(p, d, (uint32_t)a);  // where it went down: their pointer's seat
         return "ok";
     }
     return usage;

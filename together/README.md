@@ -219,7 +219,8 @@ Each link has one reliable, ordered stream of messages. A message is a `u32` bod
 | 11 Want | a file's SHA-256 | Anyone in the room, to the person who has that avatar on: send me its file |
 | 12 AskControl | panel id | Anyone in the room, to the panel's owner: may I control it |
 | 13 Grant | panel id, seconds | A panel's owner, to one person: it is yours for that many seconds more (30 at most), said again every three seconds while it stands. 0 seconds: it is yours no longer, or the answer is no |
-| 14 Act | panel id, what (1 a move, 2 a button, 3 a scroll, 4 a key), two `i32` | Anyone in the room, to the panel's owner: my input on your panel |
+| 14 Act | panel id, what (1 a move, 2 a button, 3 a scroll, 4 a key, 5 a touch modifier's key), two `i32` | Anyone in the room, to the panel's owner: my input on your panel |
+| 18 Takes | `u32` bits (1: a touch modifier's key, act 5) | A panel's owner, before each grant: the acts its Frame takes beyond the first four. A Frame of an earlier build never says it and lets it go by; act 5 goes only to an owner that said it takes it, to another as a key (4) |
 | 15 Move | panel id, its middle in the room (three `f32`), its turn (four `i16`) | The room's owner, or someone the panel was given to, to the panel's owner: I put your panel there |
 | 16 Sender | version, a code | A split compute PC, as its first word to its person's Frame, on a link that isn't in any room ("A PC's panels", below) |
 | 17 Encode | the panel's number among its person's (`u8`), a word (`u8`), a value (`u32`) | That Frame, to its PC: what to encode the panel at |
@@ -434,6 +435,7 @@ Everyone in a room sees everyone's pointer. Clicking and typing on someone's pan
 | `control act PANEL button B 0\|1` | Button B (1 left, 2 right, 3 middle) let go or pressed |
 | `control act PANEL scroll RIGHT DOWN` | A scroll, 120 a notch, 2400 at most |
 | `control act PANEL key CODE 0\|1` | A key, by its Linux code, let go or pressed |
+| `control act PANEL touch CODE 0\|1` | A touch modifier's key (42 Left Shift, 29 Left Ctrl, 56 Left Alt: a thumb resting on the right controller's A, B or X), let go or pressed. The owner's side gives a lone Alt's release an F24 first, so the app there doesn't open its menu bar (`screens/peerinput.h`); the F24 isn't one of the keys a guest may type. To an owner of an earlier build, which hasn't said it takes it (Takes, 18), it goes as `key` (a lone Alt there is a bare tap, as before) |
 | `control own` | Your own hand is on your desktop: nobody else's input is taken for the next moment |
 | `control here` | You are there, says the program that knows: what you gave stands ten seconds more |
 
@@ -453,7 +455,7 @@ Asking, giving and taking back are on Frametop Settings' Together page ("The pag
 
 ### Your hand on someone's panel
 
-Someone else's panel is a remote screen of ft-screens', shown by an `ft-peerpanel`, and ft-screens tells that program what your pointer and keyboard do on it in the words it tells a remote display's stream: `move X Y` in the picture's pixels, `button CODE 0|1`, `scroll DX DY` in notches, `key CODE 0|1` while the panel has the typing, and `blur` when typing goes elsewhere. A room's panel also hears `leave` when the pointer has left it: on SteamVR's own word for that, and whenever the pointer turns up on any other screen, because a 3D mouse or a gaze that moves on says none.
+Someone else's panel is a remote screen of ft-screens', shown by an `ft-peerpanel`, and ft-screens tells that program what your pointer and keyboard do on it in the words it tells a remote display's stream: `move X Y` in the picture's pixels, `button CODE 0|1`, `scroll DX DY` in notches, `key CODE 0|1` while the panel has the typing (`key CODE 0|1 touch` for a touch modifier's, which goes as a `touch` act, and its lone Alt's F24 guard, which goes nowhere: the owner's side makes it), and `blur` when typing goes elsewhere. A room's panel also hears `leave` when the pointer has left it: on SteamVR's own word for that, and whenever the pointer turns up on any other screen, because a 3D mouse or a gaze that moves on says none.
 
 `ft-peerpanel` turns them into what `@ft_together` takes (`local/panelhand.h`, sent by `local/handsend.h`):
 

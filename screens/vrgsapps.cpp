@@ -205,16 +205,17 @@ void GsStep() {
 }
 
 // Laser events on an app's panel and its popups: the X pointer, buttons and wheel there.
-void GsPanelEvents(Screen &s, int index) {
+void GsPanelEvents(Screen &s, int index, void (*handle)(const struct ft_event *, void *), void *data) {
     if (!g_gsControl) return;
     gsapps::Control &gs = *g_gsControl;
-    auto one = [&](const vr::VREvent_t &ev, int sub, int ox, int oy, int h) {
+    auto one = [&](const vr::VREvent_t &ev, vr::VROverlayHandle_t from, int sub, int ox, int oy, int h) {
         const int64_t now = NowMs();
         if (ev.eventType != vr::VREvent_FocusLeave) {
             s.inputMs = now;
             if (FromLaser(ev)) s.laserMs = now, s.laserDevice = ev.trackedDeviceIndex;
         }
         const int ours = OurPointer(ev.trackedDeviceIndex);
+        MoveAllAim(index, from, ev, ours);
         if (ev.eventType == vr::VREvent_FocusLeave) {
             if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
         } else if (ours > 0) {
@@ -230,7 +231,7 @@ void GsPanelEvents(Screen &s, int index) {
                 break;
             case vr::VREvent_MouseButtonDown:
             case vr::VREvent_MouseButtonUp: {
-                if (CarryClick(ev)) return;
+                if (CarryClick(ev) || TouchMoveAll(s, index, ev, handle, data)) return;
                 const bool down = ev.eventType == vr::VREvent_MouseButtonDown;
                 const uint32_t button = LinuxButton(ev.data.mouse.button);
                 if (!down) {
@@ -262,9 +263,9 @@ void GsPanelEvents(Screen &s, int index) {
         }
     };
     vr::VREvent_t ev;
-    while (PollOverlay(s.overlay, &ev)) one(ev, 0, s.gsX, s.gsY, s.height);
+    while (PollOverlay(s.overlay, &ev)) one(ev, s.overlay, 0, s.gsX, s.gsY, s.height);
     for (const auto &[k, sub] : s.subs)
-        while (PollOverlay(sub.overlay, &ev)) one(ev, k, sub.x, sub.y, sub.h);
+        while (PollOverlay(sub.overlay, &ev)) one(ev, sub.overlay, k, sub.x, sub.y, sub.h);
 }
 
 void GsResize(int index, int w, int h) {

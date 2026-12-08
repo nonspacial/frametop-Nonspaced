@@ -95,7 +95,20 @@ PACKAGES = {
                            "inputFocusStore.ForceActivateLaserMouse, LASER there; screens/padmode.h); "
                            "a Remote Play stream from a PC, and a PC's SteamVR over Steam Link: screens.log says "
                            "\"PC stream: ...\" as each starts and ends, and meanwhile dashboard apps and Steam's "
-                           "windows are gamescope's and Steam's own panels (screens/pcstream.h)",
+                           "windows are gamescope's and Steam's own panels (screens/pcstream.h); "
+                           "the touch modifiers' tinted beam (screens/vrbeam.cpp, screens/laserbeam.h): with a thumb "
+                           "resting on right A, B or X and the right laser on a panel, the beam starts at the "
+                           "laser's tip (LaserPose: the render model's tip component) and ends where SteamVR's "
+                           "laser meets the panel, flat and curved (ComputeOverlayIntersection), as long as the "
+                           "laser (its length set by SetOverlayTextureBounds and SetOverlayTexelAspect), wide enough "
+                           "that no white or cyan of SteamVR's beam shows beside it (laserbeam.h's kSteamVrBeam, "
+                           "assumed), drawn over SteamVR's beam (sort order 30) and keeping up with it through a "
+                           "quick sweep (SetOverlayTransformTrackedDeviceRelative on the right controller); "
+                           "Y touched, press on a popup and release over its window: no click reaches the app; "
+                           "A touched, laser from a popup back to its window: Shift stays (ft-screens orders a poll's "
+                           "laser events across a panel's overlays by eventAgeSeconds, screens/touchmods.h's "
+                           "ft_laser_order; screens.log saying \"every age in a poll is 0\" means SteamVR stopped "
+                           "giving ages)",
     "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
             "its scale a minute after the desktop starts (KWin's support information shows it; "
             "kscreen-doctor shows 1 from 6.6); every screen comes back "
@@ -1000,6 +1013,87 @@ def check_native_focus():
     report("ok", label)
 
 
+FACE_TOUCH = [f"/input/{b}/touch" for b in "abxy"]
+
+
+def face_touch(devices):
+    """The right Frame controller lists A, B, X and Y's touch components, which the touch modifiers
+    read off the web socket (input/touchmods.py, screens/touchmods.h): (state, label, detail), or
+    None with no right controller on."""
+    right = [d for d in devices if d.get("controller_type") == "frame_controller" and d.get("side") == "right"]
+    if not right:
+        return None
+    missing = sorted({c for d in right for c in FACE_TOUCH
+                      if not any(x.get("path") == c for x in d.get("components", []))})
+    if missing:
+        return ("warn", "touch modifiers", f"the right controller lists no {', '.join(missing)}: the touch modifiers "
+                "(Shift, Ctrl and Alt on A, B and X touched, move-all on Y) won't hold anything for those buttons")
+    return ("ok", "touch modifiers", "the right controller lists A, B, X and Y's touch")
+
+
+def ws_texts(buf):
+    """The text messages in `buf`, what vrserver sent on its web socket after the handshake: whole frames
+    only (a partial one at the end is left out), fragments joined."""
+    out, parts, pos = [], b"", 0
+    while len(buf) - pos >= 2:
+        b0, b1 = buf[pos], buf[pos + 1]
+        n, head = b1 & 0x7F, 2
+        if n == 126:
+            if len(buf) - pos < 4:
+                break
+            n, head = struct.unpack_from(">H", buf, pos + 2)[0], 4
+        elif n == 127:
+            if len(buf) - pos < 10:
+                break
+            n, head = struct.unpack_from(">Q", buf, pos + 2)[0], 10
+        mask = b1 & 0x80
+        head += 4 if mask else 0
+        if len(buf) - pos < head + n:
+            break
+        data = buf[pos + head:pos + head + n]
+        if mask:
+            key = buf[pos + head - 4:pos + head]
+            data = bytes(b ^ key[i % 4] for i, b in enumerate(data))
+        pos += head + n
+        if b0 & 0x0F in (0x0, 0x1):
+            parts += data
+            if b0 & 0x80:
+                out.append(parts.decode(errors="replace"))
+                parts = b""
+    return out
+
+
+def first_message(texts, device):
+    """`device`'s first update_component_states among `texts` (its components), or None. vrserver's first
+    message for a subscription has every component (input/game_pause.py's ControllerWatch reads it as the
+    baseline)."""
+    for text in texts:
+        try:
+            msg = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(msg, dict) and msg.get("type") == "update_component_states" and msg.get("device") == device:
+            return msg.get("components") or {}
+    return None
+
+
+def face_touch_live(texts, right):
+    """The right controller (root path `right`) streams A, B, X and Y's touch on the web socket, where the
+    touch modifiers read them (input/game_pause.py, input/touchmods.py): its first message there, its whole
+    state, has the four. Listed in its metadata (face_touch) isn't enough: an update could keep them there and
+    drop them from what streams. (state, label, detail); skip when it sent nothing."""
+    first = first_message(texts, right)
+    if first is None:
+        return ("skip", "touch modifiers", "the right controller sent nothing on the web socket in 3 s (lying still or "
+                "asleep?), so its A, B, X and Y touches weren't checked: pick it up and check again")
+    missing = [c for c in FACE_TOUCH if c not in first]
+    if missing:
+        return ("warn", "touch modifiers", f"the right controller's state on the web socket has no {', '.join(missing)}: "
+                "the touch modifiers (Shift, Ctrl and Alt on A, B and X touched, move-all on Y) won't hold anything "
+                "for those buttons")
+    return ("ok", "touch modifiers", "the right controller streams A, B, X and Y's touch")
+
+
 def check_vr_socket():
     """vrserver's web socket, which the pause gesture reads the controllers from (input/vrws.py,
     input/game_pause.py). It's undocumented: SteamVR's controller binding page uses it."""
@@ -1028,6 +1122,10 @@ def check_vr_socket():
     if found and not all(any(str(c.get("path", "")).endswith("/touch") for c in d.get("components", [])) for d in found):
         report("warn", "controller touch sensors", "a Frame controller lists no touch component; hand interaction's "
                "handoff (pointer/helper/handoff.h) falls back to motion alone")
+    faces = face_touch(found)
+    if faces is not None and faces[0] != "ok":
+        report(*faces)   # (listed, it's checked where it streams, below)
+    right = next((d["root_path"] for d in found if d.get("side") == "right"), None) if faces and faces[0] == "ok" else None
     if not found:
         report("skip", label, "no Frame controller is on, so it wasn't checked")
         return
@@ -1056,20 +1154,30 @@ def check_vr_socket():
                 payload, mask = text.encode(), os.urandom(4)
                 size = bytes([0x80 | len(payload)]) if len(payload) < 126 else bytes([0x80 | 126]) + struct.pack(">H", len(payload))
                 s.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+            # Until a controller sends anything and, with the touch modifiers' paths listed, the right one has
+            # sent its whole state (the left's may come first: either's click is the pause gesture's).
+            data = data.split(b"\r\n\r\n", 1)[1]   # (the frames after the handshake's answer)
             deadline = time.monotonic() + 3
             try:
-                while b"update_component_states" not in data and time.monotonic() < deadline:
+                while time.monotonic() < deadline and (b"update_component_states" not in data or (
+                        right and first_message(ws_texts(data), right) is None)):
+                    s.settimeout(max(0.05, deadline - time.monotonic()))
                     chunk = s.recv(65536)
                     if not chunk:
                         break
                     data += chunk
             except socket.timeout:
-                report("skip", label, "it took the subscription, but no controller sent anything in 3 s "
-                       "(lying still or asleep?): pick one up and check again")
-                return
+                if b"update_component_states" not in data:
+                    if right:
+                        report(*face_touch_live([], right))
+                    report("skip", label, "it took the subscription, but no controller sent anything in 3 s "
+                           "(lying still or asleep?): pick one up and check again")
+                    return
     except OSError as e:
         report("FAIL", label, f"{e}; the pause gesture can't read the controllers")
         return
+    if right:
+        report(*face_touch_live(ws_texts(data), right))
     if b"update_component_states" in data and b"/click" in data:
         report("ok", label, "it still streams the controllers' buttons, which the pause gesture reads")
     else:

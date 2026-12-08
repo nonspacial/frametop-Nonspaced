@@ -42,14 +42,19 @@
 //     button CODE 1|0       a linux BTN_* code, pressed or released
 //     scroll DX DY          wheel notches (positive DY: down)
 //     key CODE 1|0          a linux KEY_* code, pressed or released
+//     key CODE 1|0 touch    the same from a touch modifier (screens/touchmods.h), which follows the
+//                           right laser, not typing: the shared clipboard stays where it is
 //     peerkey CODE 1|0      the same from someone else of a Together room who was given this
 //                           window (screens/peerinput.h). Typing didn't come here for the
-//                           wearer, so the shared clipboard stays where it is
+//                           wearer, so the shared clipboard stays where it is ("peerkey 194 1|0
+//                           touch": their touch's lone Alt's F24 guard, which goes as a touch's)
 //     focus                 typing went to this screen (a click or a spin to it): the shared
 //                           clipboard sends the desktop's text
 //     blur                  typing went to another screen: the keys held here come up,
 //                           gamepad mode's pad goes, and the shared clipboard brings the host's
 //                           text back
+//     blur keep CODE...     the same, but those keys stay down (a touch modifier's, the right
+//                           laser still here: ft-screens lets go of them itself)
 //     pad B LT RT LX LY RX RY
 //                           gamepad mode (input/vrpad.py): the Frame controllers as an Xbox pad,
 //                           B its XInput buttons (hex), triggers 0-255, sticks -32767..32767 (up
@@ -58,6 +63,10 @@
 //     quit
 //   To ft-screens:
 //     state connecting|live|lost [TEXT]   (live via dongle|network: which way it came, see Route)
+//     input                 Moonlight's connection is up: the host takes input from here on, before the
+//                           first picture ("state live"). ft-screens sends no key or pointer input
+//                           before it, and forgets what it held on the host as it comes, not again
+//                           at "live" (a key pressed between the two would lose its release)
 //     buffers W H FORMAT MODIFIER OFFSET STRIDE    with the three buffers' dmabuf fds
 //                           (SCM_RIGHTS), single plane, FORMAT and MODIFIER in hex
 //     frame I               ring buffer I holds a new picture (the GPU is done with it)
@@ -78,6 +87,7 @@
 #include "host.h"
 #include "hostinput.h"
 #include "route_settings.h"
+#include "streamkeys.h"
 #include "sharedclip.h"
 
 #include <netdb.h>
@@ -667,65 +677,16 @@ struct Viewer {
 
 #include "kwin-window.h"  // a KDE PC's windows from KWin Window Stream (issue 81)
 
-// Typing: Moonlight wants Windows virtual-key codes and the modifiers held.
-struct Keys {
-    char modifiers = 0;
-    std::set<unsigned> held;
-    // Meta held back (a Win press waits for the next key) and Metas whose combination was Frametop's:
-    // the input relay passes Meta's press on at once, and when it then makes a key combination of
-    // Frametop's own (Meta+A: carry_toggle), it keeps the key and sends F24 before Meta's release, so
-    // the desktop doesn't take it for a Meta tap. Here F24 after a held-back Meta drops the three (user,
-    // 2026-11-01: "the key combo is reaching vibepollo remote desktops": dropped F24 left a Win tap,
-    // which opened Start; sent as VK_F24, Win+F24 darkened the host's desktop). Any other key sends
-    // Meta first; Meta's release alone sends the tap.
-    std::set<unsigned> metaWaiting, metaTaken;
-
-    // F13 to F23 too, past the table's end (VK_F13..VK_F23).
-    static unsigned Vk(unsigned code) {
-        if (code >= KEY_F13 && code <= KEY_F23) return 0x7C + (code - KEY_F13);
-        return code < sizeof keyCodes / sizeof keyCodes[0] ? keyCodes[code] : 0;
-    }
-
-    void Send(unsigned code, bool down) {
-        const bool meta = code == KEY_LEFTMETA || code == KEY_RIGHTMETA;
-        if (meta && down) return void(metaWaiting.insert(code));
-        if (meta && !down) {
-            if (metaTaken.erase(code)) return;
-            if (metaWaiting.erase(code)) Put(code, true);   // (alone: a tap)
-            return Put(code, false);
-        }
-        if (code == KEY_F24 && (!metaWaiting.empty() || !metaTaken.empty())) {
-            metaTaken.insert(metaWaiting.begin(), metaWaiting.end());
-            metaWaiting.clear();
-            return;
-        }
-        if (down)
-            for (const unsigned m : metaWaiting) Put(m, true);
-        if (down) metaWaiting.clear();
-        Put(code, down);
-    }
-
-    void Put(unsigned code, bool down) {
-        const unsigned vk = Vk(code);
-        if (!vk) return;
-        if (down) held.insert(code);
-        else if (!held.erase(code)) return;  // never went down here
-        char m = 0;
-        switch (code) {
-            case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: m = MODIFIER_SHIFT; break;
-            case KEY_LEFTALT: case KEY_RIGHTALT: m = MODIFIER_ALT; break;
-            case KEY_LEFTCTRL: case KEY_RIGHTCTRL: m = MODIFIER_CTRL; break;
-            case KEY_LEFTMETA: case KEY_RIGHTMETA: m = MODIFIER_META; break;
-        }
-        if (m) modifiers = down ? char(modifiers | m) : char(modifiers & ~m);
-        LiSendKeyboardEvent(short(0x80 << 8 | vk), down ? KEY_ACTION_DOWN : KEY_ACTION_UP, modifiers);
-    }
-
-    void Blur() {
-        metaWaiting.clear(), metaTaken.clear();
-        while (!held.empty()) Put(*held.begin(), false);
-    }
-};
+// Typing: Moonlight wants Windows virtual-key codes and the modifiers held (streamkeys.h).
+static_assert(ftstream::streamkeys::kShift == MODIFIER_SHIFT && ftstream::streamkeys::kCtrl == MODIFIER_CTRL &&
+              ftstream::streamkeys::kAlt == MODIFIER_ALT && ftstream::streamkeys::kMeta == MODIFIER_META);
+using Keys = ftstream::streamkeys::Keys;
+static Keys StreamKeys() {
+    return Keys([](unsigned vk, bool down, char modifiers) {
+                    LiSendKeyboardEvent(short(0x80 << 8 | vk), down ? KEY_ACTION_DOWN : KEY_ACTION_UP, modifiers);
+                },
+                keyCodes, sizeof keyCodes / sizeof keyCodes[0]);
+}
 
 // Gamepad mode's pad ("pad ..." from ft-screens): controller 0, an Xbox pad with analog
 // triggers, there from its first state till "pad off" or a blur. The buttons are XInput's,
@@ -1026,8 +987,9 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
         return viewer.Send("state lost can't connect"), g_clip.Close(), 1;
     std::printf("stream: connected, %d kbit/s asked\n", bitrate);
     std::fflush(stdout);
+    viewer.Send("input");   // (what it's told from here on reaches the host)
 
-    Keys keys;
+    Keys keys = StreamKeys();
     Pad pad;
     bool owned[3] = {};  // ring buffers ft-screens shows or is about to
     bool live = false;
@@ -1055,15 +1017,18 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
             } else if (std::sscanf(msg.c_str(), "scroll %lf %lf", &x, &y) == 2) {
                 if (y != 0) LiSendHighResScrollEvent(short(-y * 120));
                 if (x != 0) LiSendHighResHScrollEvent(short(x * 120));
-            } else if (std::sscanf(msg.c_str(), "key %u %d", &c, &down) == 2) {
-                if (down) g_clip.Focus();  // typing came back without a click (an older ft-screens says no "focus")
-                keys.Send(c, down != 0);
-            } else if (std::sscanf(msg.c_str(), "peerkey %u %d", &c, &down) == 2) {
-                keys.Send(c, down != 0);
+            } else if (ftstream::streamkeys::KeyWord k; ftstream::streamkeys::ParseKey(msg, &k)) {
+                // typing came back without a click (an older ft-screens says no "focus"); not a touch's key
+                if (k.Clips()) g_clip.Focus();
+                keys.Send(k.code, k.down, k.touch);
+            } else if (ftstream::streamkeys::KeyWord pk; ftstream::streamkeys::ParsePeerKey(msg, &pk)) {
+                keys.Send(pk.code, pk.down, pk.touch && pk.code == KEY_F24);   // (their touch Alt's guard: screens/peerinput.h)
             } else if (msg == "focus") {
                 g_clip.Focus();
-            } else if (msg == "blur") {
-                keys.Blur();
+            } else if (std::set<unsigned> keep; ftstream::streamkeys::ParseBlur(msg, &keep)) {
+                // typing left: every key comes up, but the touch modifiers' ("blur keep 42 56": the
+                // right laser is still here, and ft-screens lets go of them itself)
+                keys.Blur(keep);
                 pad.Off();
                 g_clip.Blur();
             } else if (msg.rfind("pad ", 0) == 0) {
