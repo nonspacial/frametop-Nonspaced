@@ -355,7 +355,7 @@ static void overlap() {
     check("...nor 4 m behind it", !Collide(a, Facing(6, 0, 6, 0, 0.4, 0.225), kHead));
     check("...but 0.2 m behind it, they do", Collide(a, Facing(7, 5, 2.2, 0, 0.6, 0.3), kHead));
     // a diamond's corner poking 4 cm into a panel's edge at its depth, off the middle of their shared bounds:
-    // a thin wedge a grid over those bounds missed (Sol, #22 round 2)
+    // a thin wedge a grid over those bounds missed (#22)
     P diamond = Facing(11, 0, 2, 0, 1.0, 1.0);
     diamond.pose = posemath::Mul(diamond.pose, posemath::RollZ<M>(M_PI / 4));
     const P beside = Along(Facing(12, 0, 2, 0, 1.0, 0.5625), std::sqrt(0.5) - 0.04 + 0.5, 0.04, 0);
@@ -365,7 +365,7 @@ static void overlap() {
           Collide(curvedA, Facing(10, -20, 1.9, 0, 0.4, 0.3), kHead));
 }
 
-// Sol, #22 round 1: each row is judged against what's in its own way. A panel only beside where the SECOND
+// #22: each row is judged against what's in its own way. A panel only beside where the SECOND
 // row above goes holds that row back, not the first: the first rides along, joined to the row below it,
 // and the second stays, its join to the first broken.
 static void rowByRow() {
@@ -388,7 +388,7 @@ static void rowByRow() {
 }
 
 // A panel turned 50 degrees, 0.4 m behind the moved one's middle: 0.4 m apart there, but its near side
-// comes within a few centimetres of it elsewhere in where they overlap (Sol, #22 round 1): they collide.
+// comes within a few centimetres of it elsewhere in where they overlap (#22): they collide.
 static void angled() {
     const P a = Facing(1, 0, 2, 0, 1.6, 0.9);
     P b = Facing(2, 0, 2.4, 0, 1.0, 0.5625);
@@ -400,7 +400,7 @@ static void angled() {
     check("...turned the same but 1 m behind: they don't", !Collide(a, Along(b, 0, 0, -0.6), kHead));
 }
 
-// The mover's only neighbour hidden (Sol, #22 round 1): nothing slides, and the join is left to judge.
+// The mover's only neighbour hidden (#22): nothing slides, and the join is left to judge.
 static void onlyNeighbourHidden() {
     const Row w;
     double at[3];
@@ -412,7 +412,7 @@ static void onlyNeighbourHidden() {
     check("...its join kept, left to judge once A's shown", JoinAfter(r, 3) == (Join{2, Rel::Right, Point::Centre}) && r.deferred.count(3));
 }
 
-// A few millimetres' resize (Sol, #22 round 1): the neighbour goes back corner to corner, not left
+// A few millimetres' resize (#22): the neighbour goes back corner to corner, not left
 // within the drop's looser tolerance.
 static void millimetres() {
     const Row w;
@@ -456,8 +456,8 @@ static void tilted() {
     }
 }
 
-// A grab between the centre panel and the tilted row above it resizes both (vrresizeboth.cpp; Sol, #22
-// round 2): placed in one go, each measured as it was before, the row stays tilted 30 degrees on C's new
+// A grab between the centre panel and the tilted row above it resizes both (vrresizeboth.cpp; #22):
+// placed in one go, each measured as it was before, the row stays tilted 30 degrees on C's new
 // top edge, joined, and its neighbour comes with it.
 static void bothTilted() {
     const P c = Facing(1, 0, 2, 0, 1.6, 0.9);
@@ -616,7 +616,7 @@ static void hideTilted() {
     check("...shown again: it goes back as it was", SamePose(After(s, a3).pose, t3.pose, 1e-3) && !s.poses.count(3) && s.changed.empty());
 }
 
-// A resize past a closed-up hidden panel (Sol, #23 round 3): A hidden, D slid onto C's edge; C grown, D
+// A resize past a closed-up hidden panel (#23): A hidden, D slid onto C's edge; C grown, D
 // slides out with C's edge, the hidden A a ghost between them.
 static void resizePastHidden() {
     const Row w;
@@ -630,7 +630,7 @@ static void resizePastHidden() {
     check("...D's join to A kept, A not moved", JoinAfter(g, 3) == w.joins.at(3) && !g.poses.count(2));
 }
 
-// A row with no centre panel in it, X - G - Y (Sol, #23 round 4): G hidden, Y closes onto X, X its root.
+// A row with no centre panel in it, X - G - Y (#23): G hidden, Y closes onto X, X its root.
 // Y grown later by its right edge, the centre point at G's old place: a hidden panel is never the root of a
 // resize (it would stay there, and X go onto it), so Y, nearest of the rest, is, and X stays.
 static void ghostNotRoot() {

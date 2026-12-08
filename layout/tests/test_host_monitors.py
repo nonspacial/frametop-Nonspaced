@@ -26,7 +26,7 @@ def size(w, h):
 
 
 def pc(**over):
-    host = {"name": "PC", "address": "192.0.2.7", "monitors": True, "displays": [
+    host = {"name": "PC", "address": "192.0.2.7", "monitors": True, "backend": "kscreen", "displays": [
         {"id": "pc-edp", "client": "c1", "app": "display:eDP-2", "size": [2560, 1600], "mode": HZ60},
         {"id": "pc-dp", "client": "c2", "app": "display:DP-1", "size": [3840, 2160]},
         {"id": "pc-virtual", "client": "c3", "app": "monitor", "size": [1920, 1080]},
@@ -50,6 +50,28 @@ class Plan(unittest.TestCase):
                                            "DP-1": {"on": True, "mode": size(3840, 2160)}},
                          "the virtual display and the window panel aren't monitors; a panel without a "
                          "picked mode asks for its stream size")
+
+    def test_hiding_puts_a_monitor_away_only_on_a_kde_pc(self):
+        """#23's monitor-off and stream-stop on hide is for a KDE PC (its Vibepollo answered from KScreen):
+        on Hyprland, Windows or a PC not known yet, a hidden panel only hides, its stream going on slowly."""
+        for backend, away in (("kscreen", True), ("hyprland", False), ("windows", False), (None, False)):
+            host = pc(backend=backend) if backend else {k: v for k, v in pc().items() if k != "backend"}
+            for d in host["displays"][:3]:
+                d["hidden"] = True
+            self.assertEqual(hm.put_away(host, host["displays"][0]), away, f"a real monitor's panel, {backend}")
+            self.assertEqual(hm.put_away(host, host["displays"][2]), away, f"a virtual monitor's panel, {backend}")
+            self.assertEqual(hm.wishes(host)["eDP-2"]["on"], not away, backend)
+            self.assertEqual(hm.streams(host, host["displays"][0]), not away, backend)
+
+    def test_the_instance_of_a_virtual_only_host(self):
+        """A host with only virtual monitor panels on an instance of its own (port 48989, its own token)
+        is asked there; a window panel's instance never is."""
+        host = {"name": "PC", "address": "192.0.2.7", "displays": [
+            {"id": "w", "app": "display:DP-1", "window": True, "port": 50000},
+            {"id": "v", "client": "c", "app": "monitor", "port": 48989}]}
+        self.assertEqual(hm.port_of(host), 48989)
+        host["displays"] = host["displays"][:1]
+        self.assertEqual(hm.port_of(host), 0, "only a window panel: the default instance")
 
     def test_a_disconnected_panel_turns_its_monitor_off(self):
         host = pc()
@@ -189,7 +211,7 @@ class Sending(unittest.TestCase):
         return self.replies[method]
 
     def test_the_last_real_monitor_hidden_while_a_virtual_one_streams(self):
-        """Every real monitor's panel hidden but a virtual monitor still streaming (Sol, #23 S12): the
+        """Every real monitor's panel hidden but a virtual monitor still streaming (#23): the
         plan turns them all off and is sent, not dropped (that would turn them back on)."""
         host = pc()
         host["displays"] = host["displays"][:3]
@@ -202,8 +224,20 @@ class Sending(unittest.TestCase):
         hm.sync(host, self.said.append, self.request)
         self.assertEqual([b for _, m, _, b, _ in self.sent if m == "POST"], [{"monitors": {}}])
 
+    def test_a_cold_pc_doesnt_wait_for_a_monitor_its_stream_turns_on(self):
+        """With no stream holding the plan on the PC (its `streams` 0), the plan applies only once a
+        stream holds it, and the display launch of a monitor the plan turns on takes that hold first: the
+        show goes on to start the stream at once. A live session's plan is applied now, so it waits."""
+        def request(answer):
+            return lambda *a, **kw: (200, answer)
+        cold = {"streams": 0, "monitors": [{"id": "eDP-2", "on": False}]}
+        self.assertEqual(hm.on_of(pc(), ["eDP-2"], self.said.append, request(cold), timeout=0, cold=True), {"eDP-2"})
+        live = {"streams": 1, "monitors": [{"id": "eDP-2", "on": False}]}
+        self.assertEqual(hm.on_of(pc(), ["eDP-2"], self.said.append, request(live), timeout=0, cold=True), set())
+        self.assertEqual(hm.on_of(pc(), ["eDP-2"], self.said.append, request(cold), timeout=0), set(), "without cold: as before")
+
     def test_wait_on_asks_until_the_monitor_is_on(self):
-        """Shown again (Sol, #23 S2): its monitor is on before its stream is asked for."""
+        """Shown again (#23): its monitor is on before its stream is asked for."""
         answers = [{"monitors": [{"id": "eDP-2", "on": False}]}, {"monitors": [{"id": "eDP-2", "on": True}]}]
         asked = []
         request = lambda *a, **kw: (asked.append(1), (200, answers[min(len(asked), len(answers)) - 1]))[1]
@@ -215,7 +249,7 @@ class Sending(unittest.TestCase):
         self.assertTrue(hm.wait_on(pc(monitors=False), ["eDP-2"], self.said.append, never), "the switch off: not Frametop's")
 
     def test_on_of_says_which_monitors_came_on(self):
-        """Each monitor on its own (Sol, #23 round 3, S15): those on, once asked, up to the wait."""
+        """Each monitor on its own (#23): those on, once asked, up to the wait."""
         reply = (200, {"monitors": [{"id": "eDP-2", "on": True}, {"id": "DP-1", "on": False}]})
         got = hm.on_of(pc(), ["eDP-2", "DP-1"], self.said.append, lambda *a, **kw: reply, timeout=0.05, step=0.01)
         self.assertEqual(got, {"eDP-2"})

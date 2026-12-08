@@ -25,13 +25,19 @@ connect), and puts its own desk layout back when Frametop lets go. `real_monitor
   on the monitor it's on or beside in VR (a row above or below one as a whole), so the whole
   desktop touches with no gaps. A virtual monitor above the top real one has a negative y there:
   KWin may then move the whole desktop to keep 0,0, which the anchor's live place accounts for.
-`seq` grows with each send: the PC ignores one older than the last it took. A PC busy changing its
-layout (making a virtual monitor) answers 503 after waiting up to 10 s, and is asked once more a
-second later; the request waits POST_TIMEOUT_S, longer than the PC does.
+`seq` grows with each send on the Frame's monotonic clock, and `boot` names the Frame's boot (its
+boot id), so a clock that steps back or a reboot never makes a later send look older: the PC ignores
+one older than the last it took from the same boot this session, and answers `"layout": "stale"`,
+which is logged. A PC busy changing its layout (making a virtual monitor) answers 503 after waiting up
+to 10 s, and is asked once more a second later; the request waits POST_TIMEOUT_S, longer than the PC
+does.
 
 Real monitors' sizes are what the PC's plan makes them (its resolved `wish`, even while a
 monitor is still in its desk mode waiting for the plan's first stream; a size it refused isn't in
-it), else as they are on the PC now.
+it), else as they are on the PC now. A virtual monitor's is its output's live mode, rotation and
+scale when the PC has it (the GET's `frametop_clients` output in its `virtual_outputs`), else
+(pending: not made yet) its stream's launch size at the scale the PC will give it; a layout sent with
+one pending is sent again once the PC has made it (ft-layout remote pc-refresh).
 
 A panel's monitor isn't in it while the panel has no place yet (not placed since it connected):
 neither placed nor off, so it stays as it is. A panel the user hides puts its monitor away
@@ -63,9 +69,13 @@ from layout_geometry import panel_axes, turn_yaw
 
 PATH = "/api/frametop/layout"
 BUSY_RETRY_S = 1.0   # a PC busy changing its layout (503) is asked once more after this
-# Longer than the PC's own wait for its layout's turn (10 s behind a virtual monitor being made,
-# then the write and its check), so its 503 arrives and the retry runs.
-POST_TIMEOUT_S = 25.0
+# Longer than the PC's own wait: 10 s for its layout's turn behind a virtual monitor being made, then
+# its write, check and rollback within Vibepollo's budget for them (16 s, manager_t::vr_write_budget),
+# and a last kscreen-doctor run started within it (5 s); so its answer or its 503 arrives and the
+# retry runs.
+PC_LEASE_WAIT_S, PC_WRITE_BUDGET_S, PC_APPLY_S = 10.0, 16.0, 5.0
+POST_TIMEOUT_S = PC_LEASE_WAIT_S + PC_WRITE_BUDGET_S + PC_APPLY_S + 4.0   # (35 s, with room for the network)
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 # The PC's scales for its virtual monitors (Vibepollo's virtual_display_scale.h), for its automatic one (-1).
 SCALES = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
 
@@ -139,6 +149,54 @@ def virtual_scale(answer, client, w, h):
     return float(me.get("retained_scale") or (out or {}).get("scale") or 1.0)
 
 
+def boot():
+    """The Frame's boot id (each send's `boot`: its seq counts on the monotonic clock of this boot), or
+    None where it can't be read."""
+    try:
+        with open(BOOT_ID) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def next_seq():
+    """A send's seq: microseconds on the monotonic clock, which never steps back within a boot."""
+    return time.monotonic_ns() // 1000
+
+
+def live_output(answer, client):
+    """The PC's output of Frametop's virtual monitor `client` (its GET's `virtual_outputs` entry for
+    the output `frametop_clients` gives it) while it's on with a mode; None: not made yet (pending)."""
+    me = ((answer.get("frametop_clients") or {}).get("clients") or {}).get(client) or {}
+    out = next((o for o in answer.get("virtual_outputs") or []
+                if me.get("output") and isinstance(o, dict) and o.get("id") == me["output"]), None)
+    mode = (out or {}).get("mode")
+    if not out or not out.get("on") or not isinstance(mode, dict) or not mode.get("width") or not mode.get("height"):
+        return None
+    return out
+
+
+def virtual_size(answer, client, d):
+    """A virtual monitor's logical size in the VR layout and whether it's a guess: (size, pending).
+    Its output's live mode, turned a quarter if it's sideways, over its live scale when the PC has it
+    (the monitor the stream made may not be its panel's saved size); else its stream's launch size
+    (ft_layout.stream_size) at the scale the PC will give it (virtual_scale), pending."""
+    out = live_output(answer, client)
+    if out:
+        w, h = int(out["mode"]["width"]), int(out["mode"]["height"])
+        if out.get("sideways"):
+            w, h = h, w
+        return logical(w, h, float(out.get("scale") or virtual_scale(answer, client, w, h))), False
+    w, h = (max(2, int(v) // 2 * 2) for v in d.get("size", [2560, 1440]))
+    return logical(w, h, virtual_scale(answer, client, w, h)), True
+
+
+def pending_clients(host, answer):
+    """The clients of the host's shown virtual monitor panels whose monitors the PC hasn't made yet."""
+    return {d["client"] for d in shown_panels(host)
+            if is_virtual(d) and d.get("client") and live_output(answer, d["client"]) is None}
+
+
 def logical(w, h, scale):
     """Pixels in KDE's logical units (rounded up, as KWin and the PC do)."""
     return math.ceil(w / scale - 1e-6), math.ceil(h / scale - 1e-6)
@@ -189,7 +247,7 @@ def saved_panel(d, size):
 def monitors(host, answer, panels):
     """kde_layout.arrange's monitors for the host, in the PC's order (its real monitors as it
     lists them, then Frametop's virtual ones), and the centre (its primary monitor, primary_of's, as
-    centre_panel has it: Sol, #23 S4): ([monitor],
+    centre_panel has it: #23): ([monitor],
     centre, {name: the display id of its panel}). panels: {display id: its panel in the head
     frame, or None: no place yet}. A real monitor without a connected panel is off; one whose
     panel has no place yet is left out (unknown: neither placed nor off). One whose panels are all
@@ -218,9 +276,9 @@ def monitors(host, answer, panels):
     for d in shown:
         if not is_virtual(d) or not d.get("client") or not panels.get(d["id"]) or ft_hostmonitors.put_away(host, d):
             continue  # (not placed yet: unknown; put away: let go)
-        w, h = (int(v) // 2 * 2 for v in d.get("size", [2560, 1440]))  # as its stream asks (ft_layout.stream_size)
-        out.append({"name": d["client"], "size": logical(w, h, virtual_scale(answer, d["client"], w, h)),
-                    "panel": panels[d["id"]], "hidden": False, "virtual": True})
+        size, pending = virtual_size(answer, d["client"], d)
+        out.append({"name": d["client"], "size": size, "panel": panels[d["id"]], "hidden": False, "virtual": True,
+                    "pending": pending})
         by_name[d["client"]] = d["id"]
     return out, centre, by_name
 
@@ -278,6 +336,16 @@ def _overlap(a, b):
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
+def _touches(a, b):
+    """Whether rectangles a and b share an edge of some length, not only a corner: KWin moves the
+    pointer and windows across a shared edge, never across a corner."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    beside = (ax + aw == bx or bx + bw == ax) and min(ay + ah, by + bh) - max(ay, by) > 0
+    over = (ay + ah == by or by + bh == ay) and min(ax + aw, bx + bw) - max(ax, bx) > 0
+    return beside or over
+
+
 def _row_anchor(snaps, name):
     """The panel a row of panels above or below another snaps by (kde_layout.row_spot's), for
     `name`: following the panels beside it to the one that's above or below; None in the centre row."""
@@ -299,7 +367,10 @@ def anchored(got, ms, answer):
     place in the row (as kde_layout lays it out and the glow shows). One that would overlap a
     monitor there (a real one the rule left out, having no panel) goes on past it the same way,
     touching it. One whose chain reaches nothing goes beside the real monitor reaching furthest
-    right, at its top. {client: (x, y)}."""
+    right, at its top. A row with a real monitor in it is fixed by that monitor's desk place: each
+    other panel of it at its offset from that monitor in the row, both ways. Each virtual monitor
+    placed shares an edge with another monitor (a corner isn't enough): one left touching only a
+    corner goes beside its nearest neighbour in its row, past what's in the way. {client: (x, y)}."""
     rects = desk_rects(answer)
     if not rects:
         return {}
@@ -330,9 +401,14 @@ def anchored(got, ms, answer):
         lo = min(pos[n][0] for n in members)
         width = max(pos[n][0] + size[n][0] for n in members) - lo
         held = next((n for n in members if n in fixed), None)
-        x0 = rects[held][0] - (pos[held][0] - lo) if held else _over(under, width, 0, up, point)[0]
-        row = {n: (x0 + pos[n][0] - lo, under[1] - size[n][1] if up else under[1] + under[3], *size[n])
-               for n in members if n not in rects}
+        if held:
+            # the row as the rule laid it out, from where that real monitor is on the desk: x and y
+            hx, hy = rects[held][:2]
+            row = {n: (hx + pos[n][0] - pos[held][0], hy + pos[n][1] - pos[held][1], *size[n]) for n in members if n not in rects}
+        else:
+            x0 = _over(under, width, 0, up, point)[0]
+            row = {n: (x0 + pos[n][0] - lo, under[1] - size[n][1] if up else under[1] + under[3], *size[n])
+                   for n in members if n not in rects}
         # One move for the row's movable panels together, away from the monitor it's on, until none
         # of them overlaps another (each keeps its place in the row: the rule's, and the glow's), a
         # real monitor of the row that holds where it starts included.
@@ -344,6 +420,17 @@ def anchored(got, ms, answer):
                 break
             row = {n: (x, y - need if up else y + need, w, h) for n, (x, y, w, h) in row.items()}
         rects.update(row)
+        # each one sharing an edge with another monitor, in the order the row goes out from its held one
+        for n in sorted(row, key=lambda k: abs(pos[k][0] - pos[held or members[0]][0])):
+            r = rects[n]
+            if any(_touches(r, o) for k, o in rects.items() if k != n):
+                continue
+            near = min((k for k in members if k != n and k in rects), key=lambda k: abs(pos[k][0] - pos[n][0]), default=None)
+            if near is None:
+                continue
+            side = 1 if pos[n][0] > pos[near][0] else -1
+            nx, ny, nw, _ = rects[near]
+            rects[n] = clear((nx + nw if side > 0 else nx - r[2], ny + pos[n][1] - pos[near][1], r[2], r[3]), (side, 0))
 
     def place(name, seen):
         if name in rects:
@@ -370,7 +457,7 @@ def body_for(host, answer, panels, seq=None):
     """The POST body for the host from its panels, or None: nothing shown to lay out (or, with
     the switch off, nothing of Frametop's to place)."""
     ms, centre, by_name = monitors(host, answer, panels)
-    seq = seq if seq is not None else time.time_ns() // 1000
+    seq = seq if seq is not None else next_seq()
     if not any(m["panel"] for m in ms):
         return None if ft_hostmonitors.controls(host) else {"real_monitors": False, "virtual": {}, "seq": seq}
     got = kde_layout.arrange_joined(ms, (0.0, 0.0, 0.0), centre, joins(host, by_name))
@@ -394,7 +481,7 @@ def body_for(host, answer, panels, seq=None):
             "monitors": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n not in virtual},
             "virtual": {n: {"x": x - x0, "y": y - y0} for n, (x, y) in pos.items() if n in virtual},
             "off": [n for n in got["off"] if n not in virtual], "seq": seq}
-    # those off for their hidden panels, not for having none (#23, Sol S12): while one is, the PC lets a
+    # those off for their hidden panels, not for having none (#23): while one is, the PC lets a
     # virtual monitor keep its desktop on, every real monitor off
     hidden = sorted(m["name"] for m in ms if m.get("hidden") and not m.get("virtual") and m["name"] in body["off"])
     if hidden:
@@ -404,7 +491,7 @@ def body_for(host, answer, panels, seq=None):
     anchor = got["primary"] if got["primary"] in body["monitors"] else next(iter(sorted(body["monitors"])), None)
     if anchor:
         body["anchor"] = {"id": anchor, **body["monitors"][anchor]}
-    # The PC's primary (Sol, #23 S3): the centre panel's monitor, or while it's hidden the one standing in
+    # The PC's primary (#23): the centre panel's monitor, or while it's hidden the one standing in
     # for it (kde_layout), by its id or a virtual monitor's client; the PC makes it KDE's primary and
     # checks it, and puts its own back with the desk layout.
     if got["primary"] in body["monitors"] or got["primary"] in body["virtual"]:
@@ -414,13 +501,15 @@ def body_for(host, answer, panels, seq=None):
 
 def send(host, panels, log, request=None, answer=None, centre=None):
     """Sends the host its VR layout, made from its panels (`panels(host)`: {display id: panel in
-    the head frame}, asked once the PC has answered). Only to a KDE PC (KScreen). `answer`: its
-    GET /api/frametop/monitors already (else asked here). `centre(host, answer)`, if given, runs
-    once the PC has answered, whatever its desktop, or with None once it hasn't (asleep): ft_layout
-    tells ft-screens the PC's centre panel (centre_panel), or only its panels. Never raises: what
-    went wrong goes to log()."""
+    the head frame}, asked once the PC has answered). Only to a KDE PC (KScreen), on the instance of
+    its displays (ft_hostmonitors.port_of). `answer`: its GET /api/frametop/monitors already (else
+    asked here). `centre(host, answer)`, if given, runs once the PC has answered, whatever its
+    desktop, or with None once it hasn't (asleep): ft_layout tells ft-screens the PC's centre panel
+    (centre_panel), or only its panels. The clients of the virtual monitors it sized by a guess, the PC
+    not having made them yet (pending_clients), when it took the layout (set(): none). Never raises:
+    what went wrong goes to log()."""
     if not applies(host):
-        return
+        return set()
     request = request or ft_hostapi.request
     name = host.get("name") or host.get("address")
     told = False
@@ -433,15 +522,18 @@ def send(host, panels, log, request=None, answer=None, centre=None):
             if status != 200 or not isinstance(answer, dict):
                 if centre is not None:
                     centre(host, None)
-                return
+                return set()
         if centre is not None and isinstance(answer, dict):
             told = True
             centre(host, answer)
         if not isinstance(answer, dict) or answer.get("backend") != "kscreen":
-            return  # no token, an older build, not KDE (Hyprland, Windows): no VR layout there
+            return set()  # no token, an older build, not KDE (Hyprland, Windows): no VR layout there
         body = body_for(host, answer, panels(host))
         if body is None:
-            return
+            return set()
+        frame_boot = boot()
+        if frame_boot:
+            body["boot"] = frame_boot
         for attempt in (1, 2):
             status, reply = request(host["address"], "POST", PATH, body=body, timeout=POST_TIMEOUT_S,
                                     port=ft_hostmonitors.port_of(host))
@@ -451,19 +543,28 @@ def send(host, panels, log, request=None, answer=None, centre=None):
         if status != 200:
             error = reply.get("error") if isinstance(reply, dict) else None
             log(f"{name}: KDE layout not changed: {error or f'it answered {status}'}")
+            return set()
+        if isinstance(reply, dict) and reply.get("layout") == "stale":
+            log(f"{name}: KDE layout not taken: the PC has a newer one (stale, seq {body['seq']})")
+            return set()
+        placed = set(body.get("virtual") or {})
+        return pending_clients(host, answer) & placed
     except (OSError, ValueError, KeyError, TypeError) as e:
         log(f"{name}: KDE layout not changed: {e}")
         if centre is not None and not told:
             centre(host, None)
+        return set()
 
 
 def send_all(hosts, panels, log, request=None, centre=None):
-    """send() to each host that gets one, all at once (each may wait for its PC)."""
+    """send() to each host that gets one, all at once (each may wait for its PC): {host name: the
+    clients send() sized by a guess} for the hosts with any."""
     hosts = [h for h in {id(h): h for h in hosts}.values() if applies(h)]
     if not hosts:
-        return
+        return {}
     with concurrent.futures.ThreadPoolExecutor(len(hosts)) as pool:
-        list(pool.map(lambda h: send(h, panels, log, request, centre=centre), hosts))
+        sent = list(pool.map(lambda h: send(h, panels, log, request, centre=centre), hosts))
+    return {h.get("name") or h.get("address"): got for h, got in zip(hosts, sent) if got}
 
 
 def kde_spot(host, answer, panels, display_id, join=None, broken=()):

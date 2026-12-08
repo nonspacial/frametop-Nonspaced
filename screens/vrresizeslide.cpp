@@ -11,7 +11,7 @@
 //   Nothing slides while the resize goes on: the laser's point on the panel sets its size, and a panel
 // moving under it feeds back (DEE-336). Let go (ResizeLetGo), the slide runs on the next tick; the wheel's
 // once it has rested a moment (ResizeWheeled). Only a size that changed slides: a press and let-go of the
-// handle, or a wheel back where it began, moves nothing (Sol, #22). A panel whose only joined neighbour is
+// handle, or a wheel back where it began, moves nothing (#22). A panel whose only joined neighbour is
 // hidden slides nothing, but that join is left to judge once it's shown (JudgeLater). A size that settles later (a floating window's answer, a PC
 // window's picture at its new size, a desktop screen's stretch given up) is watched until then, and slides
 // again if it changed. ft-layout hears the changed joins once a tick (KeepJoins), and the KDE layout follows
@@ -67,7 +67,7 @@ struct Began {
 std::map<int, Began> g_began;   // a resize under way: its panel as it was when it started
 
 // Shown, and joined to any panel (one a hand has too: both of a grab between two are let go together; or
-// a hidden one: nothing slides then, but the join is left to judge when it's shown: Sol, #22).
+// a hidden one: nothing slides then, but the join is left to judge when it's shown: #22).
 bool JoinedShown(int index) {
     const std::vector<SnapPanel> shown = SnapOthers(-1);
     if (!joinslide::IndexOf(shown).count(index)) return false;
@@ -77,7 +77,7 @@ bool JoinedShown(int index) {
 }
 
 // The resized panels' groups placed again in one go (both of a grab between two together, each measured
-// as it was before: Sol, #22 round 2): the panels moved, their joins set; the changed ones added to `changed`.
+// as it was before: #22): the panels moved, their joins set; the changed ones added to `changed`.
 void Slide(const std::vector<int> &movers, const std::map<int, SnapPanel> &before, std::vector<int> *changed, bool *desktop) {
     double eye[3], centreAt[3];
     if (movers.empty() || !HeadPoint(eye)) return;
@@ -90,7 +90,7 @@ void Slide(const std::vector<int> &movers, const std::map<int, SnapPanel> &befor
     for (int i : r.changed) {
         const auto j = r.joins.find(i);
         const edgesnap::Join now = j == r.joins.end() ? edgesnap::Join{} : j->second;
-        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: where it's parked, Sol #23 S10)
+        if (!TakeJoin(i, now)) continue;   // (a panel put away while hidden: where it's parked, #23)
         if (!now.on()) std::printf("screen %d: not joined (screen %d resized%s)\n", i + 1, index + 1,
                                               joinslide::Has(r.stayed, i) ? ": no room in its row to ride along" : "");
         changed->push_back(i);
@@ -126,8 +126,8 @@ bool ResizeLetGo(Screen &s, int index) {
     const bool began = b != g_began.end();
     const Began from = began ? b->second : Began{};
     if (began) g_began.erase(b);
-    // joined: never turned to face the head on its own (FaceAfterResize would pull it off its join: Sol, #22
-    // round 2); pressed and let go without a change of size, nothing slides either (it would only turn to
+    // joined: never turned to face the head on its own (FaceAfterResize would pull it off its join: #22);
+    // pressed and let go without a change of size, nothing slides either (it would only turn to
     // face the head again, and its neighbours with it, wherever the head has gone since)
     if (!JoinedShown(index)) return false;
     if (!began || !Differs(SizeOf(s), SizeOf(from.was))) return true;

@@ -231,11 +231,11 @@ def kde_spot(sock, layout, n, pose, join, count, broken=(), gen=None, curve=None
     joined by `join` or not, with the others where they are: `kdespot N TO above|below POINT` (the
     snap point on the screen its row stands on, or hangs from: kde_layout.row_spot), or `kdespot N
     none` (in the centre row, or nothing to go by). The whole rule, so a row of several panels over
-    one screen snaps as one, as KDE will (Sol, #20). `broken`: the screens whose joins to n won't
+    one screen snaps as one, as KDE will (#20). `broken`: the screens whose joins to n won't
     hold where it would drop (ft-screens' edgesnap::Holds, as the drop breaks them): left out, as
     they will be. `gen`: the question's, said back (`... gen G`) so ft-screens takes only the answer
     to its latest. `curve`: its radius as it drops (FitCurve's there; `pose` is where it drops with it),
-    in place of the one it has now (Sol, #20 round 3)."""
+    in place of the one it has now (#20)."""
     import kde_layout
     sizes = []
     for i in range(count):

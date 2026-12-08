@@ -6,7 +6,9 @@ headset has been off for ten seconds (or SteamVR says standby), and `remote away
 back on. Away, the stream of every connected remote display stops: the PC's sound no longer
 plays in a headset nobody wears, nothing is encoded for nobody, and a PC whose monitors follow
 its panels (ft_hostmonitors) puts them back at once, for whoever sat down at it. Back on, the
-plans go out again and the streams start, each panel where it was.
+plans go out again, each KDE PC's VR layout goes from the panels' known or saved places before the
+streams start (the PC keeps it for the connect they make, #19), the streams start, each panel where
+it was, and the layout goes again once they're placed.
 
 The panels stay connected in the layout throughout: `off` is the user's. ft-screens itself
 starts no display's stream while the headset is off, so one connected or applied meanwhile
@@ -48,15 +50,19 @@ def away(L):
 
 
 def back(L):
-    """The headset is back on: the PCs' monitors follow their panels again (their plans), every
-    connected display's stream starts, and then each KDE PC's VR layout goes (ft_pclayout). One whose panel ft-screens kept comes back where it was, one that
-    runs already is left alone, and a new one is placed like the others."""
+    """The headset is back on: the PCs' monitors follow their panels again (their plans), each KDE PC's
+    VR layout goes (ft_pclayout) from the panels' places ft-screens kept or the layout file has, before
+    the streams start (spec #15: "when the headset goes on (before the streams start)"; the PC keeps it
+    for the connect they make, and writes it once it has recorded the desk layout), then every
+    connected display's stream starts and the layout goes again once they're placed, a correction for
+    any panel placed anew. One whose panel ft-screens kept comes back where it was, one that runs
+    already is left alone, and a new one is placed like the others."""
     layout = L.load_layout()
     on = connected(L, layout)
     away = [d["id"] for _, h, d in L.remote_displays(layout) if not d.get("off") and ft_hostmonitors.put_away(h, d)]
     if away:
         # hidden with their monitors put away: ft-screens keeps their places as ghosts, which a desktop
-        # start with no head pose couldn't give it (Sol, #23 round 2, S11); one it has stays
+        # start with no head pose couldn't give it (#23); one it has stays
         try:
             sock = L.screens_socket()
             eye, heading = L.remote_anchor(sock, layout)
@@ -66,6 +72,9 @@ def back(L):
     if not on:
         return
     L.sync_monitors([h for _, h, _ in on])
+    # the layout as the panels were left, before any stream asks the PC for its connect (no refresh for a
+    # virtual monitor not made yet: the send after placing has it)
+    L.send_pc_layouts([h for _, h, _ in on], refresh=False)
     new = set()
     try:
         sock = L.screens_socket()
@@ -84,7 +93,8 @@ def back(L):
         L.log(f"not started now: {e}")
     except RuntimeError as e:
         L.log(f"not placed now: {e}")
-    # Each KDE PC's layout, the panels placed and the streams on their way (none waits on it).
+    # Each KDE PC's layout again, the panels placed and the streams on their way: a panel placed anew
+    # has its place now.
     L.send_pc_layouts([h for _, h, _ in on])
 
 

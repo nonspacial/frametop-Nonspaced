@@ -45,12 +45,12 @@ void TurnWord(const char *words, char *reply, int size) {
     Mat p;
     if (!std::strcmp(words, "begin")) {
         // from where the hand has it, not an edge snap's pose (GripPose), and a turn doesn't snap: the snap
-        // and its glow end here, or a let-go before the next one-hand tick would join it back (Sol, #20)
+        // and its glow end here, or a let-go before the next one-hand tick would join it back (#20)
         if (!GripPose(*s, &p)) return (void)std::snprintf(reply, size, "error no pose");
         if (s->snapNow.on()) SetAbsolute(*s, p);
         s->snapNow = s->kdeSpot = {};
-        KdeSpotForget();   // (an answer on its way would light the KDE glow again mid-turn: Sol, #20 round 2)
-        SwapRestart(ScreenIndexOf(*s));   // (nor a swap: its half second starts again after the turn, Sol #21)
+        KdeSpotForget();   // (an answer on its way would light the KDE glow again mid-turn: #20)
+        SwapRestart(ScreenIndexOf(*s));   // (nor a swap: its half second starts again after the turn, #21)
         s->turnFrom = p, s->turning = true;
         std::printf("screen %d: two-hand turn\n", ScreenIndexOf(*s) + 1);
     } else if (!std::strcmp(words, "end")) {

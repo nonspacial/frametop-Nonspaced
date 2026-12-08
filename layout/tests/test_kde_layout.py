@@ -386,10 +386,10 @@ class JoinedThroughTheMiddle(Layouts):
                          {"P": ("above", "L"), "Q": ("above", "M"), "T": ("above", "R")})
 
 
-class Review(Layouts):
-    """Cases from review (round 1 on #18)."""
+class RowsAndEnds(Layouts):
+    """Rows by overlap, a panel past an end, and a row moved out of the way."""
 
-    def test_s1_a_row_is_every_panel_overlapping_any_in_it(self):
+    def test_a_row_is_every_panel_overlapping_any_in_it(self):
         """Side panels each overlapping the centre panel's height by 0.3 m are in its row, though
         they don't overlap each other's: not the far one stacked on the near one."""
         ms = [monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
@@ -399,7 +399,7 @@ class Review(Layouts):
         self.assertEqual([r[n][0] for n in ("C", "R", "RR")], [0, 1920, 3840])
         self.assertEqual(result["snaps"]["RR"][0], "beside")
 
-    def test_s2_past_the_end_keeps_its_place(self):
+    def test_past_the_end_keeps_its_place(self):
         """P past the right end goes flush with R's outer edge, fully above it, though a wide W
         centred on M would cover R's top: W moves instead, still on M."""
         ms = [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
@@ -411,7 +411,7 @@ class Review(Layouts):
         self.assertEqual(r["P"][:2], (r["R"][0], r["R"][1] - 540))
         self.assertEqual(result["snaps"]["W"][:2], ("above", "M"))
 
-    def test_s3_a_row_moved_out_of_the_way_still_touches(self):
+    def test_a_row_moved_out_of_the_way_still_touches(self):
         """A short S centred on C reaches past R; Y (short) and X (tall) past R's end, tops level,
         can't stand on R: wherever they go, Y and X touch the rest."""
         ms = [monitor("C", (1920, 1080), panel(0.0, 0.0, 1.6, 0.9)),
@@ -422,10 +422,10 @@ class Review(Layouts):
         self.arrange(ms, "C")
 
 
-class ReviewTwo(Layouts):
-    """Cases from review round 2 on #18."""
+class StableRows(Layouts):
+    """Rows that don't depend on the monitors' order, and panels past an end beside ones over a gap."""
 
-    def test_s1_the_row_does_not_depend_on_the_order_of_the_monitors(self):
+    def test_the_row_does_not_depend_on_the_order_of_the_monitors(self):
         """B level with a tall C and A over B, both overlapping C's height: B is in C's row and A
         above B, whichever comes first in the list."""
         ms = [monitor("C", (1920, 2160), panel(0.0, 0.0, 1.6, 1.8)),
@@ -437,7 +437,7 @@ class ReviewTwo(Layouts):
                 self.assertEqual(result["snaps"]["B"][:2], ("beside", "C"))
                 self.assertEqual(result["snaps"]["A"][:2], ("above", "B"))
 
-    def test_s2_past_the_end_before_a_panel_over_a_gap(self):
+    def test_past_the_end_before_a_panel_over_a_gap(self):
         """G over the gap between L and M (overlapping neither by an eighth, M more), very wide in
         KDE; P past R's outer end. P keeps R's outer edge, fully above R, and G takes the place
         left on M (its centre), not P's edge, which sent P above L."""
@@ -462,10 +462,10 @@ def random_layout(rng, sizes, free_metres=False):
     return ms
 
 
-class ReviewThree(Layouts):
-    """Cases from review round 3 on #18."""
+class PastTheEnd(Layouts):
+    """A row with a panel past an end, a row of panels over a gap, and the monitors off in a stable order."""
 
-    def test_s2_a_row_with_a_panel_past_the_end_snaps_to_the_outer_edge(self):
+    def test_a_row_with_a_panel_past_the_end_snaps_to_the_outer_edge(self):
         """G over the gap before R and P past R's end, both on R: their row goes flush with R's
         outer edge (not R's left edge, which left P 960 short of it)."""
         ms = [monitor("M", (1920, 1080), panel(0.0, 0.0, 1.2, 0.675)),
@@ -477,7 +477,7 @@ class ReviewThree(Layouts):
         self.assertEqual(result["snaps"]["P"], ("beside", "G", "bottom"))
         self.assertEqual(r["P"][0] + 480, r["R"][0] + 1920)
 
-    def test_s5_a_row_of_gap_panels_waits_for_one_over_a_monitor(self):
+    def test_a_row_of_gap_panels_waits_for_one_over_a_monitor(self):
         """A and B in the gaps either side of M, both on M, wide in KDE; Q right over R: Q keeps
         R's centre, and A and B's row takes the place left on M."""
         ms = [monitor(n, (1920, 1080), panel(a, 0.0, 1.2, 0.675)) for n, a in (("L", -45.0), ("M", 0.0), ("R", 45.0))]
@@ -489,14 +489,14 @@ class ReviewThree(Layouts):
         self.assertEqual(r["Q"][0], r["R"][0])
         self.assertIn(("above", "M"), {result["snaps"][n][:2] for n in "AB"})   # (their row on M)
 
-    def test_s6_off_in_a_stable_order(self):
+    def test_off_in_a_stable_order(self):
         ms = [monitor(n, (1920, 1080), None) for n in ("B", "A")] + [monitor("C", (1920, 1080), panel(0, 0, 1, 0.5))]
         self.assertEqual(kde_layout.arrange(ms, EYE, "C")["off"], ["A", "B"])
 
 
-class ReviewFour(Layouts):
-    """Cases from review round 4 on #18: an oversized row past an end claims its place only after
-    the rows past an end that fit and the rows right over a monitor."""
+class OversizedRows(Layouts):
+    """An oversized row past an end claims its place only after the rows past an end that fit and the
+    rows right over a monitor (#18)."""
 
     def test_a_an_oversized_row_does_not_take_a_fitting_ones_edge(self):
         """X past C's left end, 3840 wide (twice C); P past R's right end, 480 wide. P keeps R's
@@ -727,7 +727,7 @@ class Hidden(Layouts):
         self.assertEqual(through["primary"], "X", "joined, if further than one that isn't")
         up = kde_layout.arrange(ms + [monitor("U", (1920, 1080), panel(0.0, 1.0, 1.6, 0.9))], EYE, "C",
                                 joins={"L": ("C", "left", "centre"), "U": ("C", "above", "centre")})
-        self.assertEqual(up["primary"], "L", "of the centre row first, not the one joined above it (Sol, #23 round 1)")
+        self.assertEqual(up["primary"], "L", "of the centre row first, not the one joined above it (#23)")
 
     def test_nothing_shown(self):
         result = kde_layout.arrange(self.row({"L", "C", "R"}), EYE, "C")
@@ -816,7 +816,7 @@ class TiltIgnored(unittest.TestCase):
             self.assertEqual(got["snaps"], flat["snaps"], degs)
 
     def test_a_stack_rides_along(self):
-        """(Sol, #24 round 1) A three-panel stack, C, then M joined above it, then O joined above M: M
+        """(#24) A three-panel stack, C, then M joined above it, then O joined above M: M
         tilted on its bottom edge carries O along on its top edge (and O may be tilted further on its
         own). The rule reads O untilted on M untilted, so O stays above M in KDE."""
         c = panel(0.0, 0.0, 1.6, 0.9)
@@ -840,7 +840,7 @@ class TiltIgnored(unittest.TestCase):
                 self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
 
     def test_a_snapped_stack_tilted_75_degrees(self):
-        """(Sol, #24 round 2) The same stack 2 m from the eye, each panel where a snap puts it (on the top
+        """(#24) The same stack 2 m from the eye, each panel where a snap puts it (on the top
         edge of the one under it, facing the eye: edgesnap::Place), the middle one tilted 75 degrees from
         there toward the eye and the outer one put back on its top edge facing the eye, as a tilt leaves
         it (tiltrow::Poses). The outer row's side comes from its join (above M), not from how high it is
@@ -865,7 +865,7 @@ class TiltIgnored(unittest.TestCase):
                 self.assertEqual(got["snaps"], flat["snaps"], (deg, own))
 
     def test_a_gapped_stack(self):
-        """(Sol, #24 round 3) The same stack with the middle panel 15 cm clear of the centre panel (not
+        """(#24) The same stack with the middle panel 15 cm clear of the centre panel (not
         joined to it) and the top one snapped to the middle one: the middle row goes by its height, as an
         unjoined row does, and the top one by its join to it, carried back as the middle one's tilt is
         undone. It stays above the middle one in KDE, however far the middle one tilts."""
@@ -931,7 +931,7 @@ class JoinedInVr(unittest.TestCase):
         self.assertEqual(problems(got, ms), [])
 
     def test_the_glow_goes_by_the_row(self):
-        """(Sol, #20 round 1) Two 0.8 m panels in a row over a 1.6 m one: B alone would go at A's centre,
+        """(#20) Two 0.8 m panels in a row over a 1.6 m one: B alone would go at A's centre,
         but the row B and C snaps at A's right edge, and that's where the glow under it goes, whichever
         of the two is dragged (row_spot follows the row to the panel it snaps by)."""
         a, b, c = panel(0.0, 0.0, 1.6, 0.9), panel(2.0, 0.7, 0.8, 0.45), panel(-21.0, 0.7, 0.8, 0.45)

@@ -1,4 +1,4 @@
-// A panel shown again before it has a picture (screens/slidewait.h, Sol #23 S1): a PC monitor's panel whose
+// A panel shown again before it has a picture (screens/slidewait.h, #23): a PC monitor's panel whose
 // stream starts again comes back with no picture, so its row opens out once it's up, not before; hidden
 // again, or gone, it's forgotten.
 #include "../slidewait.h"

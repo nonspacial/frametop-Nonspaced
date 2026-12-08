@@ -117,7 +117,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     // "park N X Y Z YAW PITCH ROLL METRES HEIGHT CURVE": a PC monitor's panel hidden with its monitor put
     // away has no stream and so no panel: its place kept (as `place` takes it), a ghost its row closes over
     // until it's shown (#23); w the width, da the height, db the curve; word "keep": a place it has already
-    // stays (a display connected again, the headset back on: Sol, #23 round 2)
+    // stays (a display connected again, the headset back on: #23)
     if (char more; !std::strncmp(cmd, "park ", 5)) {
         c.word[0] = 0;
         const int got = std::sscanf(cmd, "park %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %15s %c", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch,

@@ -3,7 +3,7 @@
 // hide and show (ft-layout hide and show, Frametop Settings), run it once the panel is hidden or shown
 // (vrcommand.cpp); a profile's or desktopless mode's conceal and reveal slide nothing, as they place the
 // panels themselves. A panel shown before its picture is up (a PC monitor's, its stream queued again)
-// opens its row once it is (slidewait.h, UpdateHiddenSlides: Sol, #23 S1).
+// opens its row once it is (slidewait.h, UpdateHiddenSlides: #23).
 //   Every panel hidden on its own is a ghost of no width where it was last shown: the panels past it slide
 // in toward the centre panel (CentrePanelsFor, vrjoins.cpp: a PC's display panel's is its PC's primary
 // monitor's panel, else Screen 1), and the centre panel hidden, both sides close in by half its width, its
@@ -29,7 +29,7 @@ using SnapPanel = edgesnap::Panel<Mat>;
 
 namespace {
 // Panels shown again before their picture was up (a PC monitor's, its stream queued again): their rows
-// open out once it is (UpdateHiddenSlides, Sol #23 S1).
+// open out once it is (UpdateHiddenSlides, #23).
 slidewait::Waiting g_waiting;
 bool Up(const Screen &s) { return s.visible && s.drag == Drag::None; }
 }  // namespace
@@ -39,7 +39,7 @@ void SlideHidden(int index, bool shown) {
     const auto it = g_screens.find(index);
     if (it == g_screens.end()) return;
     Screen &x = it->second;
-    if (shown && !x.alone && !Up(x) && !x.shown) {   // (no picture yet: when it's up, Sol #23 S1)
+    if (shown && !x.alone && !Up(x) && !x.shown) {   // (no picture yet: when it's up, #23)
         g_waiting.Want(index);
         std::printf("screen %d: shown again, its row opens out once its picture is up\n", index + 1);
         std::fflush(stdout);

@@ -2572,7 +2572,7 @@ void UpdateToggleCarry(Screen &s) {
     if (mode != 2) {
         SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
     } else {   // Alt turns it: no snap, no KDE glow, and a question waiting is forgotten, so letting Alt go asks
-        s.snapNow = s.kdeSpot = {};   // again wherever it is (Sol, #20 round 3)
+        s.snapNow = s.kdeSpot = {};   // again wherever it is (#20)
         KdeSpotForget();
     }
     SetAbsolute(s, p);
@@ -2626,7 +2626,7 @@ void UpdateDrag(Screen &s, int index) {
             p = Mul(FacingPose(at, head), s.dragTurn);
         }
         // snapped to a neighbour's edge (vredgesnap.cpp): dragRel stays the hand's, so it lets go 5 cm off it.
-        // Only the panel's place takes the snap: the wrist's aim goes by where the hand has it (Sol, #20)
+        // Only the panel's place takes the snap: the wrist's aim goes by where the hand has it (#20)
         const Mat raw = p;
         SnapMove(s, index, IsHandController(s.dragDevice) || s.dragFacing ? edgesnap::Move::LaserDrag : edgesnap::Move::Mouse3D, &p);
         SetAbsolute(s, p);
@@ -5756,7 +5756,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
 
     std::set<int> letGo, thrown;   // panels a hand let go of, and ones thrown, this tick
     // a let-go's rewind (Settle, just after its GrabEnd, this tick): the drop is decided from where it
-    // settles, once, so one join is kept (Sol, #20)
+    // settles, once, so one join is kept (#20)
     std::map<int, Mat> rewound;
     std::set<int> settled;
     std::set<int> throwing;   // (thrown or pushed as it's let go: not a drop, so no swap)

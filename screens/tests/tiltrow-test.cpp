@@ -149,7 +149,7 @@ static void hinges() {
     check("above: its top comes toward you", ToHead(a1, 0, 0.45) < ToHead(a0, 0, 0.45) - 0.05);
     check("above: still joined to the centre panel", edgesnap::Holds(a1, s.at(0), s.joins.at(1), kHead));
     check("above: turned 20 degrees", near(Dot(a0.pose, 1, a1.pose, 1), std::cos(Rad(20))));
-    // (Sol, #24 round 1) far enough that its centre crosses the centre panel's edge plane: still joined
+    // (#24) far enough that its centre crosses the centre panel's edge plane: still joined
     for (double deg : {65.0, 75.0}) {
         const P far = With(a0, Poses(up, Rad(deg)).at(1));
         const P o = With(s.at(4), Poses(up, Rad(deg)).at(4));
@@ -360,7 +360,7 @@ static void loose() {
     check("facing in the centre row: still no Tilt", !Offered(s.ps, s.joins, 0, 6, kHead));
 }
 
-// (Sol, #24 round 1) A panel faced back alone (in the centre row now) may only face back: a hold or a
+// (#24) A panel faced back alone (in the centre row now) may only face back: a hold or a
 // command doesn't tilt it further.
 static void faceOnly() {
     Scene s = Wall();
@@ -443,8 +443,8 @@ static void pcCentre() {
     check("pc centre: nor Screen 1 nor a desktop screen: the first panel", CentreOf(pcOnly, 10, desktop) == 11);
 }
 
-// (Sol, #52 round 1) Every centre row in the room is kept flat, not only the pressed panel's: Screen 1's
-// and each PC's primary monitor's panel's, the rows riding along included. Sol's scene: a PC's primary P
+// (#52) Every centre row in the room is kept flat, not only the pressed panel's: Screen 1's
+// and each PC's primary monitor's panel's, the rows riding along included. The scene: a PC's primary P
 // (10) snapped above Screen 1 (0), a Frame panel F (1) joined beside P. F goes by Screen 1, so its row
 // (P's) counted as above it, and a 20 degree tilt on F turned P 20 degrees. Under Screen 1, D (5) and a
 // second PC's primary P2 (20) joined below D; over F, a Frame panel G (2).
@@ -498,8 +498,8 @@ static void centreRows() {
     check("centre rows: and only faces you", back.ok && Turn(back, Rad(30), FaceAngle(back)) == 0);
 }
 
-// (Sol, #52 round 2) Facing a tilted panel to you again is never refused for a centre row joined to it.
-// Sol's scene: a Frame panel F (1) joined above Screen 1 (0) is tilted 20 degrees, then a PC's primary P
+// (#52) Facing a tilted panel to you again is never refused for a centre row joined to it.
+// The scene: a Frame panel F (1) joined above Screen 1 (0) is tilted 20 degrees, then a PC's primary P
 // (10) is snapped to its outer (top) edge. Its row tilting would turn P, so a tilt isn't offered, but a
 // click still faces F to you, alone, P staying where it is; the menu and the command agree.
 static void faceAgain() {
