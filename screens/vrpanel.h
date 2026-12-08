@@ -542,6 +542,7 @@ void LayoutGrabStart(Screen &s, int index, vr::TrackedDeviceIndex_t dev);   // M
 void UpdateLayoutGrab();   // each tick: every panel it moves where the laser has them; let go, it ends
 bool LayoutCarrying();     // it's on
 bool LayoutMoves(int i);   // ...and moves that panel
+vr::TrackedDeviceIndex_t LayoutHolder();   // ...held by this device (kNone: it's off)
 void LayoutShifted();      // the room's panels were moved under it (ShiftRoom)
 void LayoutLetGo(const char *why);   // let go where it is, if it's on (paused, a reset, the held panel placed by a command)
 void LayoutPlaced(int i);  // a command places panel i

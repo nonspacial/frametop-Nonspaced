@@ -1246,6 +1246,18 @@ int main(void) {
         w.full = false;
         ft_touch_peer_send(&u, &g, &io, 101, KEY_A, false);
         assert(sent(&w, 0, NULL));
+        // "keys release" (a new relay) with their Shift down on 101, typing on 102 and the touch's Shift on 101 too:
+        // the touch's comes up its own way (theirs still holds it), 102 is blurred, then theirs comes up there, so
+        // nothing is down on 101's host once nobody holds anything (G3 Keys model, Touch: RelayDies -> PeerPress ->
+        // RelayStarts). Before, the holds were cleared with their Shift still down there, and a touch's Shift
+        // pressed and let go there later let it go under them.
+        ft_touch_heard(&u, FT_TOUCH_A);
+        deliver(&w, &u, &g, update(&u, &r, false), false, false);
+        assert(ft_touch_peer_send(&u, &g, &io, 101, SH, true) && sent(&w, 1, (int[]){SH, 1, 101}));
+        ft_touch_release_all(&u, &g, &io, 102);
+        assert(sent(&w, 2, (int[]){0, 9, 102, SH + PEER, 0, 101}) && w.n_down == 0 && g.n == 0);
+        ft_touch_peer_send(&u, &g, &io, 101, SH, false);   // (their release later: nothing down there, nothing goes)
+        assert(sent(&w, 0, NULL));
     }
 
     // The touch's lone Alt on a Moonlight PC (101), then a keyboard's Win held there. ft-stream holds Win back
@@ -1282,6 +1294,20 @@ int main(void) {
     assert(!ft_touch_aim_gone(60000, FT_TOUCH_AIM_TURN_DEG * 0.9, FT_TOUCH_AIM_MOVE_M * 0.9, false));   // (held still)
     assert(!ft_touch_aim_gone(60000, 30, 1, true));                                            // (a drag of its own)
     assert(FT_TOUCH_AIM_TURN_DEG >= 1 && FT_TOUCH_AIM_MOVE_M >= 0.01);   // far past a pixel (0.02 degrees at 2 m)
+
+    // What a controller holds, for its aim (vr.cpp's AimLaserOff): a laser press, any panel's drag or carry, a
+    // bar's waiting press, or Move All Windows. Y's move-all holds its press up with no laser press, and its
+    // panel follows the laser, so SteamVR may send no move: the right controller (3) holding the layout grab
+    // turns 30 degrees with nothing heard for a minute and keeps its aim. The left (4) aims elsewhere: another
+    // device's hold isn't its own, and its aim goes. No holder at all, and no device (`none`), hold nothing.
+    {
+        const uint32_t none = 0xFFFFFFFFu, right = 3, left = 4;
+        const uint32_t grab[] = {none, right};   // (no laser press; the layout grab's device)
+        assert(ft_touch_aim_held(right, grab, 2, none));
+        assert(!ft_touch_aim_gone(60000, 30, 1, ft_touch_aim_held(right, grab, 2, none)));
+        assert(ft_touch_aim_gone(60000, 30, 1, ft_touch_aim_held(left, grab, 2, none)));
+        assert(!ft_touch_aim_held(right, grab, 0, none) && !ft_touch_aim_held(none, grab, 2, none));
+    }
 
     // The right controller (3) aims at panel 2's window; a leave from that overlay by the headset (0), another
     // controller (4) or the 3D mouse (7) leaves the aim alone (the headset's cleared both hands' aim); the
