@@ -18,9 +18,14 @@ std::string Control::Who(int person) const {
 // in it starts with none, however soon after the last one they came.
 void Control::Same(int person, double now) {
     if (person < 0 || person >= proto::kPeople || Who(person) == who_[person]) return;
-    who_[person] = Who(person);
-    theirs_[person] = 0;   // (what the last one in it took isn't theirs)
+    who_[person] = Who(person);   // (what the last one in it said it takes was their link's: takesOn_)
     Ended(grants_.Sweep(now, [person](int, int theirs) { return theirs != person; }));
+}
+
+void Control::Down(int link) {
+    link_.erase(link);
+    takesOn_.erase(link);
+    for (auto it = touchAs_.begin(); it != touchAs_.end();) it = it->second.link == link ? touchAs_.erase(it) : std::next(it);
 }
 
 void Control::Tell(const room::Granted &g, double seconds) {
@@ -56,7 +61,7 @@ bool Control::Said(int link, uint16_t kind, const std::vector<uint8_t> &body, do
         proto::Takes t;
         if (!proto::Read(body, t)) return false;
         Same(person, now);
-        theirs_[person] = t.bits;
+        takesOn_[link] = t.bits;
         return true;
     }
     if (kind != proto::kAskControl && kind != proto::kGrant && kind != proto::kAct) return true;   // a later version's
@@ -96,9 +101,8 @@ void Control::Tick(double now) {
         desk_.Leave(holder, let);
         LetGo(holder, let);
         grants_.End(true);
-        held_.clear(), asked_.clear(), mine_.clear(), touchAs_.clear();
+        held_.clear(), asked_.clear(), mine_.clear(), touchAs_.clear(), takesOn_.clear();
         for (std::string &who : who_) who.clear();
-        for (uint32_t &t : theirs_) t = 0;
         return;
     }
     const proto::Room &room = session_.room();
@@ -172,16 +176,19 @@ std::string Control::Act(const proto::Act &said, double now) {
     proto::Act read;
     if (!proto::Read(proto::Body(said), read) || (said.what == proto::kActKey && !room::Typed(said.a))) return "that isn't input a panel takes";
     if (!mine_.try_emplace(p->owner()).first->second.acts.Spend(now)) return "too fast";
-    // A touch's key goes as one only to an owner that said it takes it (proto::Takes): to another (an earlier
-    // build, which would drop the link) as a key. Its release goes as its press went, whatever was said since.
+    // A touch's key goes as one only to an owner that said it takes it (proto::Takes) on the link it goes on: to
+    // another (an earlier build, which would drop the link) as a key. Its release goes as its press went, whatever
+    // was said since, on that link; a press made on a link that went (its owner let go of it then) is forgotten.
     proto::Act act = said;
     if (act.what == proto::kActTouch) {
-        const int owner = p->owner();
+        const int link = session_.LinkTo(p->owner());
         const auto key = std::make_pair(act.panel, act.a);
-        const auto went = touchAs_.find(key);
-        const bool touch = owner >= 0 && owner < proto::kPeople && (theirs_[owner] & proto::kTakesTouch);
-        act.what = !act.b && went != touchAs_.end() ? went->second : touch ? proto::kActTouch : proto::kActKey;
-        if (act.b) touchAs_[key] = act.what;
+        auto went = touchAs_.find(key);
+        if (went != touchAs_.end() && went->second.link != link) touchAs_.erase(went), went = touchAs_.end();
+        const auto takes = takesOn_.find(link);
+        const bool touch = link >= 0 && takes != takesOn_.end() && (takes->second & proto::kTakesTouch);
+        act.what = !act.b && went != touchAs_.end() ? went->second.as : touch ? proto::kActTouch : proto::kActKey;
+        if (act.b) touchAs_[key] = {link, act.what};
         else if (went != touchAs_.end()) touchAs_.erase(went);
     }
     return session_.Tell(p->owner(), proto::Pack(act));

@@ -115,7 +115,7 @@ static void keys() {
     h.word("key 30 1", 15.1), h.word("key 56 1", 15.2);
     check("typing leaving, the touch's Shift kept: the others come up", h.word("blur keep 42", 16) == "key 56 0 | key 30 0");
     check("...and the kept one comes up its own way, once, as it went down", h.word("key 42 0 touch", 16.1) == "touch 42 0" && h.word("blur", 16.2) == "");
-    // Astra R3 (council round 6): X touched and lifted. Its Alt goes down and up as a touch act, and the lone
+    // X touched and lifted. Its Alt goes down and up as a touch act, and the lone
     // Alt's F24 guard from ft-screens goes nowhere: the owner's side makes it (screens/peerinput.h), as F24 isn't
     // a key a guest may type. (It went as "key 194", which the owner refused: a bare Alt tap reached the app.)
     check("a touch's lone Alt: down and up as touch acts, its guard nowhere",

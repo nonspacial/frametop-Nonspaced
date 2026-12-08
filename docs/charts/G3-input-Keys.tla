@@ -27,32 +27,26 @@
               and the touch presses its own again. A VR game shuts the touch out in ft-screens itself
               (g_gameRunning), whatever a new relay thinks. A laser's click reaches its panel only
               after ft-screens has put the touch where the laser is (FT_TOUCH_SYNC).
-              Council round 1 (2026-12-07): typing may move with the keyboard's key held, and the
-              keyboard's may be Right Shift, another key on the same host, whose Shift bit a
-              Moonlight stream (r1) sends with every key (stream/streamkeys.h: either side's key held);
-              the shared clipboard goes to a remote display with typing alone, not a touch's key
-              (clipAt; ft-stream's "key C V touch"); a remote display's stream restarts or a new display
-              takes its index, with nothing of ours down on its host after (StreamRestarts: ft-screens
-              forgets what it held there, and the touch presses its own again); and the laser moves
-              from a panel's popup back onto its window (PopupMove: the window's enter, then the
-              popup's leave, in one poll; ft-screens follows the overlay the laser is on, touchmods.h's
-              ft_touch_aim). Each fix's undoing is a one-line swap (the Undo comments).
-              Council round 2 (2026-12-07): r1's stream ends and a new one connects in three steps
-              (conn), as Moonlight takes input before its first picture (R1); a key's transition to a
-              remote display may meet its socket full (R2: Lost); a popup the laser is on closes (R3:
-              PopupGoes); and a new relay lets go of the touch's key its own way (R6: RelayBare).
-              Council round 3 (2026-12-07): r1's socket may fill (stall), and what ft-screens sends there waits
-              in a queue of Cap places (qn wait), which takes a message or turns it away: a press its host
-              has down keeps a place for its release, and so do typing's focus there (fKept) and the
-              keyboard's Right Shift (rDown). A press turned away leaves the key up there (sLost: the
-              touch's or the keyboard's Left Shift), and its release goes nowhere either (R1: Reserve).
-              Council round 4 (2026-12-07): every click on r1's panel while typing's there says "focus"
-              again (Refocus), and typing's focus keeps one place however many come (R1: FocusOnce; fMore
-              counts the places it would keep beyond one, none in the code).
-              Council round 5 (2026-12-07): a press r1's host turns away (its queue full, or its stream not
-              taking input yet) isn't held there (R1: Refused): the touch presses its own again each step until
-              it's taken, and a click that would go without it goes nowhere meanwhile; the keyboard's is up
-              there while held (sLost). A click counts as modified only if the host has the key down.
+              Typing may move with the keyboard's key held, and the keyboard's may be Right Shift,
+              another key on the same host, whose Shift bit a Moonlight stream (r1) sends with every key
+              (stream/streamkeys.h: either side's key held). The shared clipboard goes to a remote display
+              with typing alone, not a touch's key (clipAt; ft-stream's "key C V touch"). A remote
+              display's stream restarts, or a new display takes its index, with nothing of ours down on
+              its host after (StreamRestarts: ft-screens forgets what it held there, and the touch presses
+              its own again); r1's stream ends and a new one connects in three steps (conn), as Moonlight
+              takes input before its first picture. The laser moves from a panel's popup back onto its
+              window (PopupMove: the window's enter, then the popup's leave, in one poll; ft-screens
+              follows the overlay the laser is on, touchmods.h's ft_touch_aim), and a popup the laser is
+              on closes (PopupGoes). A new relay lets go of the touch's key its own way (RelayBare).
+              r1's socket may fill (stall), and what ft-screens sends there waits in a queue of Cap places
+              (qn wait), which takes a message or turns it away: a press its host has down keeps a place
+              for its release, and so do typing's focus there (fKept: one place however many clicks say
+              "focus" again, Refocus) and the keyboard's Right Shift (rDown). A press its host turns away
+              (its queue full, or its stream not taking input yet) isn't held there, and its release goes
+              nowhere either: the touch presses its own again each step until it's taken, a click that
+              would go without it goes nowhere meanwhile, and the keyboard's is up there while held
+              (sLost). A click counts as modified only if the host has the key down. Each rule's undoing
+              is a one-line swap (the Undo comments); docs/charts/G3-input.md has the history.
               The seat's focus and its owed releases are left out here: the other kinds check them.
    Restarts: the relay may die and come back (systemd restarts it). Toggles: pause and POINTER=0/1. *)
 EXTENDS Naturals
@@ -281,7 +275,7 @@ RelayStarts ==
 
 \* Touch modifiers. A remote display's host takes ft-screens' keys while its stream takes input: r2 always
 \* (its restart is one step, StreamRestarts), r1 save from its stream's end until the new one takes input
-\* (R1: remote.c's ready; nothing goes there meanwhile, conn).
+\* (remote.c's ready; nothing goes there meanwhile, conn).
 Accepts(t) == t # "r1" \/ conn # "down"
 \* r1's queue (remote.c's say_ordered). A message to r1 meets its socket full (stall) or messages waiting
 \* before it (Queues): it waits, in order, in one of Cap places, and goes as there's room (Room, Flush), so
@@ -289,10 +283,10 @@ Accepts(t) == t # "r1" \/ conn # "down"
 \* of everything then). With Reserve, each press r1's host has down keeps a place for its release (Kept:
 \* the Left Shift, the Right Shift, typing's focus, whose blur brings the clipboard back): a press is taken
 \* only while its release would find room too, a release goes in its press's place, and one whose press was
-\* turned away goes nowhere. Undo R1 (round 3; as before, half the places for presses and half for releases,
+\* turned away goes nowhere. Undo Reserve (as before: half the places for presses and half for releases,
 \* whatever was down before the socket filled, and a turned-away press's release took a place):
 \*   Reserve == FALSE
-\* Undo R2 (round 2; no queue, a message meeting a full socket dropped, as before: issue #36): Dropping == TRUE
+\* Undo the queue (no queue, a message meeting a full socket dropped, as before: issue #36): Dropping == TRUE
 Reserve == TRUE
 Dropping == FALSE
 Queues == stall \/ qn > 0
@@ -309,10 +303,10 @@ BlurGoes(frees) == IF Dropping THEN ~stall
                    ELSE ~Queues \/ qn < Cap
 \* what a message taken does to the queue
 Waits(goes) == qn' = IF goes /\ Queues /\ ~Dropping THEN qn + 1 ELSE qn
-\* Round 5's R1: a press r1's host turns away (its queue full, or its stream not taking input yet) isn't held
+\* Refused: a press r1's host turns away (its queue full, or its stream not taking input yet) isn't held
 \* there (touchmods.h's ft_touch_refused, ft_touch_relay_send): nobody holds it, the keyboard's Left Shift is
 \* up there while held (sLost), and the touch's is pressed again by its next step once it would be taken
-\* (TouchStep). Undo R1 (as before: held all the same, sLost for either, the touch counting it down there):
+\* (TouchStep). Undo Refused (as before: held all the same, sLost for either, the touch counting it down there):
 \*   Refused == FALSE
 Refused == TRUE
 \* src's press of the key to t is taken: anywhere but r1, where a source holds it already (nothing is sent), or
@@ -468,7 +462,7 @@ StreamRestarts ==
 \* ft-screens forgets what it holds on remote display t (ft_screens_remote_reset)
 Forget(t) == /\ held' = [held EXCEPT ![t] = {}] /\ kbOn' = (IF kbOn = t THEN "none" ELSE kbOn)
              /\ tOn' = (IF tOn = t THEN "none" ELSE tOn)
-\* R1: r1's stream in three steps. It ends (a drop, ft-stream restarting, a new display at its index): its host
+\* r1's stream in three steps. It ends (a drop, ft-stream restarting, a new display at its index): its host
 \* lets go of everything, what waited in its socket goes nowhere, and ft-screens forgets what it held there
 \* (remote.c's disconnect). Nothing goes there until the new one takes input.
 StreamEnds ==
@@ -479,7 +473,7 @@ StreamEnds ==
   /\ OthersSame
 \* The new one takes input (ft-stream's "input", Moonlight's connection up), and later shows its first picture
 \* ("state live"). ft-screens forgets what it held there as it takes input (none of it went), and the touch
-\* presses its own again with its next step; the picture changes nothing. Undo R1 (as before: no gate, what
+\* presses its own again with its next step; the picture changes nothing. Undo ForgetAtInput (as before: no gate, what
 \* was sent meanwhile reaches the host as it takes input, and ft-screens forgets at the picture):
 \*   ForgetAtInput == FALSE
 ForgetAtInput == TRUE
@@ -494,9 +488,9 @@ StreamLive ==
   /\ IF ForgetAtInput THEN UNCHANGED <<held, kbOn, tOn>> ELSE Forget("r1")
   /\ UNCHANGED <<seen, spent, laser, kb, typingTo, down, game, relGame, clicked, bareUp, carrying, kbR, aim, onPopup, clipAt>>
   /\ UNCHANGED Sock /\ OthersSame
-\* R3: the panel's popup closes (a floating window takes away one that reached past its edge) with the laser
+\* The panel's popup closes (a floating window takes away one that reached past its edge) with the laser
 \* on it: the laser is on nothing now, and ft-screens sees so, as the overlay it went onto is no longer
-\* one of the panel's (vr.cpp's HandPanel, touchmods.h's ft_touch_aim_still). Undo R3 (the panel kept by
+\* one of the panel's (vr.cpp's HandPanel, touchmods.h's ft_touch_aim_still). Undo it (the panel kept by
 \* its index): laser' = laser
 PopupGoes ==
   /\ Kind = "touch" /\ onPopup /\ onPopup' = FALSE /\ aim' = "none" /\ laser' = "none"
@@ -521,8 +515,8 @@ CarryFlips ==
 \* first (FT_TOUCH_SYNC runs touch_step), so no step is left to take as the click goes
 \* (A click on r1 before its new stream takes input goes nowhere: remote.c's ready.) It's modified if the host
 \* has the key down. The touch's press its host turned away, tried again by that step to no avail: the click
-\* goes nowhere (compositor.c's touch_short), and clicked stays. (Round 4's rule counted a press turned away
-\* as down: the host's click was unmodified under a beam that showed the modifier.)
+\* goes nowhere (compositor.c's touch_short), and clicked stays (a press turned away counted as down would
+\* give the host an unmodified click under a beam that showed the modifier).
 Click ==
   /\ Kind = "touch" /\ Wanted /\ ~ENABLED TouchStep /\ Accepts(laser)
   /\ clicked' = IF tOn # laser THEN clicked ELSE IF down[laser] THEN "with" ELSE "without"
@@ -532,7 +526,7 @@ Click ==
 \* A click on r1's panel while typing goes there says "focus" again (compositor.c's set_key_remote, remote.c's
 \* ft_remote_focus). With typing's focus kept there already, it keeps no other place: it goes if the socket has
 \* room now, or not at all (ft-stream's clipboard acts once), and changes nothing here; one that was turned
-\* away is tried again, as the first. Undo round 4's R1 (each "focus" kept another place, so a queue's worth of
+\* away is tried again, as the first. Undo FocusOnce (each "focus" kept another place, so a queue's worth of
 \* clicks left no room for any press there until typing left):
 \*   FocusOnce == FALSE
 FocusOnce == TRUE
@@ -547,8 +541,8 @@ Refocus ==
                  aim, onPopup, stall, rDown, sLost>>
   /\ TouchSame
 
-\* R6: a new relay's "keys release" lets the touch's key up bare on a Moonlight stream (no guard: a lone Alt
-\* opens the app's menu bar)? Not with the fix: it comes up the touch's way. Undo R6 (as before, the bulk
+\* A new relay's "keys release" lets the touch's key up bare on a Moonlight stream (no guard: a lone Alt
+\* opens the app's menu bar)? Not with the fix: it comes up the touch's way. Undo it (as before, the bulk
 \* release first): RelayBare == tOn \in Keeps /\ down[tOn]
 RelayBare == FALSE
 
@@ -586,7 +580,7 @@ Next == \/ /\ \/ Press \/ Release \/ Reconcile \/ TypingFlip \/ ApplyRoles \/ Fo
         \* a new relay: ft-screens' "keys release" lets go of every key everywhere, the touch's and the
         \* keyboard's included; a touch still seen holds nothing until let go (ft_touch_letgo); the remote
         \* display typing is on is blurred (its clipboard comes back). The touch's key comes up its own way,
-        \* on its target, before the rest (R6: touchmods.h's ft_touch_letgo_keys, a lone Alt's guard first)
+        \* on its target, before the rest (touchmods.h's ft_touch_letgo_keys, a lone Alt's guard first)
         \/ /\ RelayStarts
            /\ down' = [t \in Places |-> FALSE] /\ held' = [t \in Places |-> {}] /\ tOn' = "none" /\ kbOn' = "none"
            /\ spent' = seen /\ relGame' = FALSE   \* (a new relay knows of no game yet)
@@ -617,7 +611,7 @@ HeldWhileHeld == Kind = "touch" =>
   /\ \A t \in Places : down[t] = (Accepts(t) /\ (tOn = t \/ (kbOn = t /\ ~kbR /\ ~(t = "r1" /\ sLost)))
                                    /\ ~(~Refused /\ t = "r1" /\ sLost))
   /\ rDown => (kb /\ kbR /\ kbOn = "r1")
-\* r1's queue keeps a place for the release of each press its host has down, and for typing's blur (R1).
+\* r1's queue keeps a place for the release of each press its host has down, and for typing's blur (Reserve).
 RoomForReleases == qn + Kept <= Cap
 \* A press to r1 with its socket free and nothing waiting there is taken: the Left Shift is never turned away
 \* then (only a press whose release couldn't find room is, and with nothing waiting it always can).

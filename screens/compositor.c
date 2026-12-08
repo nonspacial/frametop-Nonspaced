@@ -1316,8 +1316,27 @@ static bool peer_key(void *ctx, int screen, uint32_t code, bool pressed) {
     return true;
 }
 
+// Their press on one of the desktop's screens gives it KWin's keyboard focus, as the press itself does
+// (seat_event), first: a touch modifier of theirs the seat refused goes down after it (peerinput.h). On
+// another machine's display typing is that machine's to say.
+static void peer_focus(void *ctx, int screen) {
+    struct server *s = ctx;
+    if (remote_index(screen) || screen < 0 || screen >= s->n_config || !s->screens[screen]) return;
+    keyboard_enter(s, s->screens[screen]->toplevel->base->surface);
+}
+
+// A modifier other than `code` is down where their key would come up (the wearer's keyboard Ctrl or touch Shift
+// on the desktop, any other holder's on another machine's display): their lone Alt is no tap there.
+static bool peer_others(void *ctx, int screen, uint32_t code) {
+    struct server *s = ctx;
+    if (remote_index(screen)) return ft_holds_other_mods(&s->holds, screen, FT_BY_PEER);
+    for (size_t i = 0; i < s->keyboard.num_keycodes; ++i)
+        if (s->keyboard.keycodes[i] != code && ft_any_modifier(s->keyboard.keycodes[i])) return true;
+    return false;
+}
+
 static struct ft_peer_desk peer_desk(struct server *s) {
-    return (struct ft_peer_desk){s, peer_size, peer_seat, peer_pointer, peer_key};
+    return (struct ft_peer_desk){s, peer_size, peer_seat, peer_pointer, peer_key, peer_focus, peer_others};
 }
 
 // The wearer's own hand is on the desktop, or on the machine someone else is at through a

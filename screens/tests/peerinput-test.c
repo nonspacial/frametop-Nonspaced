@@ -7,6 +7,9 @@
 
 static char g_log[4096];
 static int g_typing = 1;   // the screen typing goes to (from 0); -1: not the desktop's
+static bool g_steam;           // typing is Steam's: no key of theirs goes down on the desktop, whatever has focus
+static bool g_click_focuses;   // a press gives KWin's keyboard focus to its screen, as compositor.c's seat_event does
+static bool g_others;          // the seat holds a modifier of someone else's (the wearer's Ctrl, their touch's Shift)
 
 static bool size(void *ctx, int screen, int *width, int *height) {
     (void)ctx;
@@ -29,11 +32,12 @@ static void pointer(void *ctx, const struct ft_event *e) {
     else if (e->type == FT_BUTTON) snprintf(line, sizeof line, "b%d:%.0f,%.0f:%u%s ", e->screen, e->x, e->y, e->button, e->pressed ? "+" : "-");
     else snprintf(line, sizeof line, "s%d:%.2f,%.2f ", e->screen, e->dx, e->dy);
     strcat(g_log, line);
+    if (e->type == FT_BUTTON && e->pressed && g_click_focuses && e->screen < 100) g_typing = e->screen;   // (as seat_event)
 }
 
 static bool key(void *ctx, int screen, uint32_t code, bool pressed) {
     (void)ctx;
-    if (pressed && screen < 100 && screen != g_typing) return false;
+    if (pressed && screen < 100 && (screen != g_typing || g_steam)) return false;
     char line[32];
     if (screen >= 100) snprintf(line, sizeof line, "k%d:%u%s ", screen, code, pressed ? "+" : "-");
     else snprintf(line, sizeof line, "k%u%s ", code, pressed ? "+" : "-");
@@ -41,8 +45,16 @@ static bool key(void *ctx, int screen, uint32_t code, bool pressed) {
     return true;
 }
 
+// Their click takes KWin's keyboard focus to a desktop screen (a PC's window takes its own).
+static void focus(void *ctx, int screen) {
+    (void)ctx;
+    if (g_click_focuses && screen < 100) g_typing = screen;
+}
+
+static bool others(void *ctx, int screen, uint32_t code) { return (void)ctx, (void)screen, (void)code, g_others; }
+
 static struct ft_peer g_peer;
-static const struct ft_peer_desk g_desk = {NULL, size, seat, pointer, key};
+static const struct ft_peer_desk g_desk = {NULL, size, seat, pointer, key, focus, others};
 
 // The reply to "peer <words>" at `now`.
 static const char *at(const char *words, uint32_t now) { return ft_peer_command(&g_peer, &g_desk, words, now); }
@@ -96,10 +108,10 @@ int main(void) {
     // ...and what they then release was let go already.
     assert(!strcmp(say("2 key 42 0"), "ok not held") && !strcmp(say("2 button 1 0"), "ok not held") && did(""));
 
-    // Astra R3 (council round 6): their touch's lone Alt (X touched and lifted on their side) gets an F24 down and
-    // up before its release, made here (their side can't send F24: it isn't a key they may type): a bare Alt tap
-    // opened the app's menu bar. Not with a key, a press or a scroll of theirs between, nor with another key of
-    // theirs held, nor for a typed Alt; a letgo guards it too. Only a touch modifier's key is a touch's.
+    // Their touch's lone Alt (X touched and lifted on their side) gets an F24 down and up before its release,
+    // made here (their side can't send F24: it isn't a key they may type), so the app doesn't open its menu bar.
+    // Not with a key, a press or a scroll of theirs between, nor with another key of theirs held, nor for a typed
+    // Alt; a letgo guards it too. Only a touch modifier's key is a touch's.
     assert(ok(say("2 touch 56 1")) && ok(say("2 touch 56 0")) && did("k56+ k194+ k194- k56- "));
     assert(ok(say("2 touch 56 1")) && ok(say("2 key 30 1")) && ok(say("2 key 30 0")) && ok(say("2 touch 56 0")) &&
            did("k56+ k30+ k30- k56- "));
@@ -111,6 +123,34 @@ int main(void) {
     assert(ok(say("101 move 0 0")) && ok(say("101 touch 56 1")) && ok(say("101 touch 56 0")) && ok(say("2 move 0 65535")) &&
            did("m100:0,0 k100:56+ k100:194+ k100:194- k100:56- m1:0,1440 "));   // (a window of the wearer's PC: the same)
     assert(error(say("2 touch 30 1")) && error(say("2 touch 194 1")) && did(""));
+    // Nor with a modifier someone else holds at that seat (the wearer's Ctrl on the focused screen): the app has
+    // Ctrl+Alt there, no lone Alt, and an F24 would be Ctrl+Alt+F24 to it.
+    g_others = true;
+    assert(ok(say("2 touch 56 1")) && ok(say("2 touch 56 0")) && did("k56+ k56- "));
+    assert(ok(say("101 move 0 0")) && ok(say("101 touch 56 1")) && ok(say("101 touch 56 0")) && ok(say("2 move 0 65535")) &&
+           did("m100:0,0 k100:56+ k100:56- m1:0,1440 "));
+    g_others = false;
+
+    // A touch modifier the seat refused (typing on another screen, Steam's, or their pointer at another machine)
+    // is still theirs until they lift: their click gives its screen KWin's focus first, the modifier goes down
+    // then, and the click after it, so they Shift-click what they aimed at (it went without Shift: the owner's
+    // focus was on another screen). Refused still, the click and its release go nowhere. Lifted, nothing waits.
+    g_click_focuses = true, g_typing = 1;
+    assert(ok(say("1 move 0 0")) && !strncmp(say("1 touch 42 1"), "ok not taken", 12) && did("m0:0,0 "));
+    assert(ok(say("1 button 1 1")) && ok(say("1 button 1 0")) && did("k42+ b0:0,0:272+ b0:0,0:272- "));
+    assert(ok(say("1 button 1 1")) && ok(say("1 button 1 0")) && ok(say("1 touch 42 0")) && did("b0:0,0:272+ b0:0,0:272- k42- "));
+    g_typing = 1;
+    assert(!strncmp(say("1 touch 42 1"), "ok not taken", 12) && ok(say("1 touch 42 0")) && ok(say("1 button 1 1")) &&
+           ok(say("1 button 1 0")) && did("b0:0,0:272+ b0:0,0:272- "));   // (lifted before the click: a plain click)
+    g_typing = 1, g_steam = true;
+    assert(!strncmp(say("1 touch 29 1"), "ok not taken", 12) && !strncmp(say("1 button 1 1"), "ok not taken", 12) &&
+           !strcmp(say("1 button 1 0"), "ok not held") && ok(say("1 touch 29 0")) && did(""));
+    assert(ok(say("1 button 1 1")) && ok(say("1 button 1 0")) && did("b0:0,0:272+ b0:0,0:272- "));
+    g_steam = false, g_typing = 1;
+    assert(!strncmp(say("1 touch 56 1"), "ok not taken", 12) && ok(say("letgo")) && ok(say("1 button 1 1")) &&
+           ok(say("1 button 1 0")) && did("b0:0,0:272+ b0:0,0:272- "));   // (a letgo: nothing of theirs waits)
+    g_click_focuses = false, g_typing = 1;
+    assert(ok(say("2 move 0 65535")) && did("m1:0,1440 "));
 
     // Eight keys at once, as ft-together's desk allows, and no ninth.
     for (int i = 0; i < FT_PEER_KEYS; ++i) {

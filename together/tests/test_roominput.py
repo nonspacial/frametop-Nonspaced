@@ -97,7 +97,7 @@ class Giving(unittest.TestCase):
         self.assertEqual((d.giver.passed, d.giver.dropped), (7, 0))
 
     def test_a_touch_modifiers_key_goes_as_one(self):
-        # Astra R3 (council round 6): a touch modifier's key (proto/control.h's kActTouch) reaches ft-screens as
+        # A touch modifier's key (proto/control.h's kActTouch) reaches ft-screens as
         # one, which gives its lone Alt an F24 guard there (screens/peerinput.h): as "key" it went bare
         d = Desk()
         d.control, d.panels = control(0), panels([(2, 0, True)])

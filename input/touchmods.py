@@ -32,6 +32,10 @@ KEYS = 64  # a mapping's keys that may wait for room in ft-screens' socket (Keys
 RESEND = 1.0  # a set that isn't empty goes to ft-screens again this often (s)
 RETRY = 0.05  # a set ft-screens' socket had no room for goes again this soon (s)
 FACE = ("a", "b", "x", "y")  # the right hand's face buttons, in the order the set names them
+# What a send to ft-screens' socket did (the relay's touch_send; a test's True and False are the first two):
+NO_ROOM = 0  # its socket had no room: it goes again
+SENT = 1  # it went
+NOBODY = 2  # nobody is listening (ft-screens isn't running): gone, and nothing of it is down there
 
 
 class TouchSet:
@@ -208,9 +212,12 @@ class Keys:
         self.retry_at = None  # the first had no room: it goes again then, not before
         self.lost = set()  # (code, word) whose key-down found the queue full: their key-up goes nowhere either
 
-    def takes(self):
-        """A key for ft-screens now comes here (put), not straight to its socket."""
-        return bool(self.acting or self.queue)
+    def takes(self, code=None, value=1, word=""):
+        """A key for ft-screens now comes here (put), not straight to its socket: while a mapping acts or a key
+        waits, and the key-up of a key-down a full queue turned away (`code`, `value` 0, `word`), however long
+        after: it's lost too, and the loss it leaves behind is gone with it (one that went straight there later
+        left it behind, to eat the key-up of the next tap of that key)."""
+        return bool(self.acting or self.queue) or (not value and (code, word) in self.lost)
 
     def act(self, act, button, value):
         """A mapping acts, act(button, value): its keys for ft-screens come here."""
@@ -222,29 +229,35 @@ class Keys:
 
     def put(self, code, value, send, now, word=""):
         """Key `code` down (1) or up (0) for ft-screens ("key C V", and `word` after it: " guard", " here",
-        " held"), after what waits: sent now by send(msg) (False: no room) if nothing waits, else queued. True if
-        it went or waits, False if it's lost (a full queue)."""
+        " held"), after what waits: sent now by send(msg) (SENT, NO_ROOM or NOBODY) if nothing waits, else
+        queued. True if it went or waits, False if it's lost (a full queue) or nobody was listening, as a key
+        sent straight there would say."""
         if value and len(self.queue) >= KEYS:
             self.lost.add((code, word))
             return False
         if not value and (code, word) in self.lost:
             self.lost.discard((code, word))
             return False
-        self.queue.append(f"key {code} {value}{word}")
-        self.flush(send, now)
-        return True
+        msg = f"key {code} {value}{word}"
+        mine = not self.queue  # (first in line: what the send says is this key's)
+        self.queue.append(msg)
+        return self.flush(send, now) != NOBODY or not mine
 
     def flush(self, send, now):
-        """What waits goes, in order, until the socket has no room: True once nothing waits."""
+        """What waits goes, in order, until the socket has no room: True once nothing waits; NOBODY if nobody
+        was listening for the first (it, and the rest, went nowhere: nothing of them is down there)."""
         if self.queue and self.retry_at is not None and now < self.retry_at - 1e-6:
             return False
+        nobody = False
         while self.queue:
-            if not send(self.queue[0]):
+            went = send(self.queue[0])
+            if not went:
                 self.retry_at = now + RETRY
                 return False
+            nobody = nobody or went == NOBODY
             self.queue.pop(0)
         self.retry_at = None
-        return True
+        return NOBODY if nobody else True
 
     def timeout(self, now):
         """Seconds until what waits goes again, or a long time."""

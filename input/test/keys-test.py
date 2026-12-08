@@ -2060,10 +2060,9 @@ def touch_modifiers():
     to_relay("vrtouch right")
     until(lambda g: "touch" in g)
 
-    # Astra R1 (council round 6): ft-screens' socket with room for two datagrams, then one, as A's press
-    # comes. The cancel goes, and the mapping's keys that found no room wait and go in order as there's
-    # room: before, the key-up was lost with two (Shift's cancel and "key 30 1" went: 30 stayed down
-    # there), and with one the whole mapping. Its key-down never goes twice.
+    # ft-screens' socket with room for two datagrams, then one, as A's press comes. The cancel goes, and the
+    # mapping's keys that found no room wait and go in order as there's room (a key-up with no room was lost,
+    # and the key stayed down there; with one room the whole mapping was). Its key-down never goes twice.
     for free in (2, 1):
         to_relay("vrtouch right a b")
         until(lambda g: "touch a b" in g)
@@ -2081,6 +2080,49 @@ def touch_modifiers():
         to_relay("vrbtn right/a 0")
         to_relay("vrtouch right")
         until(lambda g: "touch" in g)
+
+    # A keyboard's key-down that the mapping keys' full queue turned away (Keys.lost) is lost with its key-up,
+    # even when that key-up comes after the queue has gone: neither reaches ft-screens, and the next mapped tap
+    # of the same key sends both (the key-up went straight to ft-screens, and the loss it left behind ate the
+    # mapped tap's key-up: 30 stayed down there).
+    r, touchmods = RELAYS[0], relay.touchmods
+    limit = Room(r.screens_sock, 0)
+    r.screens_sock = limit
+    r.touch_keys.queue = ["key 48 0"] * touchmods.KEYS   # (as a mapping's keys that wait for room)
+    key(A, 1)
+    lost = (A, "") in r.touch_keys.lost
+    limit.free = None   # room again: the queue goes
+    got = until(lambda g: g.count("key 48 0") == touchmods.KEYS and not r.touch_keys.queue)
+    r.screens_sock = limit.sock
+    key(A, 0)
+    to_relay("vrbtn right/a 1")
+    to_relay("vrbtn right/a 0")
+    got += until(lambda g: g.count("key 30 0") >= 2 or ("key 30 1" in g and "key 30 0" in g[g.index("key 30 1"):]), 1.5)
+    check("touch: a key-down a full queue turned away sends nothing with its key-up; the next mapped tap sends both",
+          (lost, [m for m in got if m.startswith("key 30 ")]), (True, ["key 30 1", "key 30 0"]))
+
+    # What ft-screens' socket says of a datagram (touch_send): it went, it had no room (it goes again), or nobody
+    # is listening (ft-screens isn't running), and a mapping's key that goes nowhere is lost, as one sent
+    # straight there is (screens_key: False), not counted as gone.
+    class Nobody:
+        def sendto(self, data, addr):
+            raise ConnectionRefusedError
+    class Full:
+        def sendto(self, data, addr):
+            raise BlockingIOError
+    states = []
+    for sock in (Full(), Nobody(), r.screens_sock):
+        keep, r.screens_sock = r.screens_sock, sock
+        states.append(r.touch_send("vrtest"))
+        r.screens_sock = keep
+    keep, r.screens_sock = r.screens_sock, Nobody()
+    r.touch_keys.acting += 1
+    went = r.screens_key(48, 1)
+    r.touch_keys.acting -= 1
+    r.screens_sock = keep
+    check("touch: ft-screens' socket full, nobody there, or it went; a mapping's key to nobody went nowhere",
+          (states, went, r.touch_keys.queue), ([touchmods.NO_ROOM, touchmods.NOBODY, touchmods.SENT], False, []))
+    typed()
     devices["controller"] = {}
     use(None)
     to_relay("keyboard steam")

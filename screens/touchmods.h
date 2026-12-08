@@ -525,10 +525,11 @@ static inline bool ft_holds_other_mods(const struct ft_holds *h, int target, uns
 static inline bool ft_is_meta(uint32_t code) { return code == KEY_LEFTMETA || code == KEY_RIGHTMETA; }
 
 // Remote display `app`'s ft-stream holds a Meta's press back until the next key, and sends it then, or alone
-// as a tap with its release (a Moonlight stream: stream/streamkeys.h's Keys). A KWin window's, a Frametop
-// windows instance's, a Mac's (ft-appless) and a Together panel's don't.
+// as a tap with its release (a Moonlight stream: stream/streamkeys.h's Keys), a Frametop windows instance's
+// window (window:) too: ft-stream streams it as a display of its own, through the same Keys. A KWin window's,
+// a Mac's (ft-appless) and a Together panel's don't.
 static inline bool ft_touch_meta_waits(const char *app) {
-    return app && *app && strncmp(app, "kwin:", 5) && strncmp(app, "window:", 7) && strncmp(app, "apple:", 6) && strncmp(app, "peer:", 5);
+    return app && *app && strncmp(app, "kwin:", 5) && strncmp(app, "apple:", 6) && strncmp(app, "peer:", 5);
 }
 
 // Key `code` went down (value 1) or up on remote display `target` (any source's, taken there), whose ft-stream
@@ -882,6 +883,20 @@ static inline void ft_touch_aim_on(struct ft_touch_aim *a, int panel, uint64_t o
 static inline void ft_touch_aim_leave(struct ft_touch_aim *a, uint64_t overlay) {
     if (a->panel >= 0 && a->overlay == overlay) ft_touch_aim_init(a);
 }
+// A hand's laser mouse went off with no leave from the panel (its grip turns SteamVR's laser off, story 30;
+// OpenVR says nothing of a hand's laser mouse being on): SteamVR sends a move from that laser while it's on an
+// overlay and moves a pixel (about 0.02 degrees at 2 m), so a controller that turned FT_TOUCH_AIM_TURN_DEG or
+// moved FT_TOUCH_AIM_MOVE_M since its last event there (`turned`, `moved`), with nothing from it for
+// `quiet_ms` of FT_TOUCH_AIM_QUIET_MS or more, has no laser there: its aim goes (vr.cpp's AimLaserOff), and
+// with the right's the touch's modifier and the beam. A press it holds (a drag) keeps it (`held`). A controller
+// held still keeps its aim until it moves.
+#define FT_TOUCH_AIM_QUIET_MS 250
+#define FT_TOUCH_AIM_TURN_DEG 2.0
+#define FT_TOUCH_AIM_MOVE_M 0.03
+static inline bool ft_touch_aim_gone(uint32_t quiet_ms, double turned, double moved, bool held) {
+    return !held && quiet_ms >= FT_TOUCH_AIM_QUIET_MS && (turned >= FT_TOUCH_AIM_TURN_DEG || moved >= FT_TOUCH_AIM_MOVE_M);
+}
+
 // Whether a leave by device `dev` is the leave of the aim device `mine` set (the hand's own controller): that
 // device's, or one from no device at all (`none`: OpenVR's k_unTrackedDeviceIndexInvalid). Never the headset's,
 // another controller's or the 3D mouse's: the headset's leave from a panel used to clear both hands' aim.

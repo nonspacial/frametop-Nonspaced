@@ -134,6 +134,10 @@ static int fake_stream(const char *host, const char *app) {
             char w[16];
             snprintf(w, sizeof w, "~%c%u", down ? 'd' : 'u', code);
             note(w, getpid(), host, app);
+        } else if (stall && sscanf(m, "peerkey %u %d", &code, &down) == 2) {   // "~D42": someone else's key 42 down
+            char w[16];
+            snprintf(w, sizeof w, "~%c%u", down ? 'D' : 'U', code);
+            note(w, getpid(), host, app);
         } else if (ring && sscanf(m, "release %u", &code) == 1) {   // "~R0": buffer 0 given back
             char w[16];
             snprintf(w, sizeof w, "~R%u", code);
@@ -518,10 +522,29 @@ static bool guarded_alt(void) {
     return true;
 }
 
-// What the host took, as compositor.c needs it (council round 5): a scroll or a button its socket dropped
-// says no host took it (-1), so it doesn't count as input between a touch's lone Alt and its release (Astra
-// R4: the host got a bare Alt tap); a touch modifier's press with no room left is turned away (false),
-// quietly, and taken once there's room (Astra R1: the touch held it all the same, and the host never had it).
+// The same for someone of a Together room's touch Alt on a window of the wearer's PC: the F24 ft-screens makes
+// for their lone Alt (peerinput.h) takes the places their Alt's press kept, so the host gets F24 down, F24 up,
+// Alt up however full the queue (their F24 found no room, and the host had a bare Alt).
+static bool guarded_peer_alt(void) {
+    start(101, "192.0.2.7", "stall", 60);
+    run(100);
+    struct ft_event e = {.type = FT_MOTION, .screen = 100, .x = 5, .y = 5};
+    for (int i = 0; i < 20000; ++i) ft_remote_event(&e);              // (the socket fills)
+    EXPECT(ft_remote_peer_key(100, KEY_LEFTALT, true));                // waits
+    for (uint32_t k = 30; k < 36; ++k) ft_remote_key(100, k, true);    // the queue fills: one waits
+    EXPECT(ft_remote_peer_key(100, KEY_F24, true) && ft_remote_peer_key(100, KEY_F24, false) &&
+           ft_remote_peer_key(100, KEY_LEFTALT, false));               // the lone Alt's guard, and its release
+    for (uint32_t k = 36; k-- > 30;) ft_remote_key(100, k, false);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1 && !strcmp(g_procs[0].wire, "D56 d30 D194 U194 U56 u30 "));
+    return true;
+}
+
+// What the host took, as compositor.c needs it: a scroll or a button its socket dropped says no host took it
+// (-1), so it doesn't count as input between a touch's lone Alt and its release (the host got a bare Alt tap);
+// a touch modifier's press with no room left is turned away (false), quietly, and taken once there's room (the
+// touch held it all the same, and the host never had it).
 static bool what_took(void) {
     start(101, "192.0.2.7", "stall", 60);
     run(100);
@@ -800,7 +823,7 @@ int main(int argc, char **argv) {
         {"apple backend", apple_backend},   {"touch keys and resets", touch_keys_and_resets},
         {"input before live", input_before_live}, {"full socket", full_socket},
         {"release where pressed", release_where_pressed}, {"owed buffers", owed_buffers},
-        {"refocus", refocus}, {"guarded alt", guarded_alt}, {"what took", what_took},
+        {"refocus", refocus}, {"guarded alt", guarded_alt}, {"guarded peer alt", guarded_peer_alt}, {"what took", what_took},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

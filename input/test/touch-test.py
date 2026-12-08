@@ -298,7 +298,7 @@ check("the owed cancel, then A's mapping, then the newer set",
       wire, ["touch a", "touch", "right/a 1", "right/a 0", "touch a"])
 check("...and nothing waits after", (ts.due(1.0), ts.waiting(), aq.queue), (None, False, []))
 
-# Astra R1 (council round 6): A's mapping is keys:30 (its keys for ft-screens go through Keys, as the relay's
+# A's mapping is keys:30 (its keys for ft-screens go through Keys, as the relay's
 # to_screens does), and ft-screens' socket has room for `free` datagrams as A is pressed. The cancel, then the
 # key down and up, each once, in order, whatever had no room going as there's room again, and nothing newer
 # before them.
@@ -352,6 +352,26 @@ for code in range(1, tm.KEYS + 1):
 check("Keys: a key-down past KEYS is lost", ks.put(500, 1, lambda m: False, 0.0), False)
 check("...and so is its key-up, but another's waits", (ks.put(500, 0, lambda m: False, 0.0), ks.put(1, 0, lambda m: False, 0.0)),
       (False, True))
+
+# The key-up of a key-down the full queue turned away comes to Keys after the queue has gone too (takes), so it's
+# lost with its loss, and the next tap of that key sends both.
+ks, wire = tm.Keys(), []
+ks.queue = ["key 48 0"] * tm.KEYS
+check("Keys: a key-down past KEYS is lost", ks.put(30, 1, lambda m: False, 0.0), False)
+ks.queue = []
+check("...its key-up still comes here, and goes nowhere", (ks.takes(30, 0), ks.put(30, 0, wire.append, 0.0), ks.takes(30, 0)),
+      (True, False, False))
+ks.acting = 1
+check("...and the next tap sends both", (ks.put(30, 1, lambda m: wire.append(m) or tm.SENT, 0.0),
+                                         ks.put(30, 0, lambda m: wire.append(m) or tm.SENT, 0.0), wire), (True, True, ["key 30 1", "key 30 0"]))
+# A key to nobody (ft-screens isn't running) is lost, as one sent straight there is; one that waits behind others
+# waits.
+ks = tm.Keys()
+ks.acting = 1
+check("Keys: a key to nobody: lost, nothing waits", (ks.put(30, 1, lambda m: tm.NOBODY, 0.0), ks.queue), (False, []))
+ks.queue = ["key 48 0"]
+ks.retry_at = 1.0
+check("...one behind a key that waits: waits", (ks.put(30, 1, lambda m: tm.NOBODY, 0.0), ks.queue), (True, ["key 48 0", "key 30 1"]))
 
 if failures:
     print(f"{len(failures)} failed")

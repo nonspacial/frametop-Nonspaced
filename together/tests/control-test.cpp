@@ -323,6 +323,27 @@ static void touchacts() {
               ok && b.ask("control act 0 touch 42 0") == "ok" && a.last(1, proto::kActKey, 42, 0) && b.ask("control act 0 touch 29 1") == "ok" &&
                   a.last(1, proto::kActTouch, 29, 1));
     }
+    // What an owner said it takes is its connection's: Bo (a guest who owns panel 8) leaves and comes back at the
+    // same address and login on an earlier build, and Cy's touch goes to it as a key, its link standing. A press
+    // that went as a touch act on the last connection comes up as a key on this one (that owner let go of it as
+    // its link went): a touch act would drop the link.
+    {
+        Table t;
+        Hand &b = t.hb, &c = t.hc;
+        const auto given = [&] { return c.ask("control ask 8") == "ok" && b.ask("control here") == "ok" && b.ask("control give 0 2") == "ok"; };
+        bool ok = t.sit() && given() && c.ask("control act 8 touch 56 1") == "ok" && b.last(2, proto::kActTouch, 56, 1) &&
+                  c.ask("control act 8 touch 56 0") == "ok" && c.ask("control act 8 touch 42 1") == "ok" && b.last(2, proto::kActTouch, 42, 1);
+        ok = ok && t.b.ask("leave") == "ok";
+        t.tick(0.1);
+        b.control.takes = 0;   // (back on an earlier build)
+        ok = ok && join(t.a, t.b) && t.b.s->me() == 1 && t.b.s->Linked(2) && t.c.s->Linked(1) && t.b.ask(std::string("share 0") + kScreen) == "ok" && given();
+        const size_t before = b.got.size();
+        // (the release reaches its desk as late input of a key nobody holds there: dropped, the link standing)
+        ok = ok && c.ask("control act 8 touch 42 0") == "ok" && b.got.size() == before && b.has("\"dropped\":1") && t.b.s->Linked(2) &&
+             c.ask("control act 8 touch 56 1") == "ok" && b.last(2, proto::kActKey, 56, 1) && b.got.size() == before + 1;
+        check("an owner back on an earlier build at the same address and login gets a touch as a key, and the link stands",
+              ok && t.c.s->Linked(1) && t.b.s->Linked(2) && c.has("\"held\":[{\"panel\":8"));
+    }
     Table t;
     Hand &a = t.ha, &b = t.hb;
     b.control.takes = 0;   // (a guest of an earlier build)

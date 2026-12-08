@@ -34,7 +34,7 @@ BLUR, CONTRAST = b"\0KWin::blur_factory\0", b"\0KWin::contrast_factory\0"
 
 class SteamVRRetestHint(unittest.TestCase):
     def test_the_laser_order_retest_is_hinted(self):
-        # Opus F2 (council round 6): ft-screens' laser event order rests on SteamVR's eventAgeSeconds
+        # ft-screens' laser event order rests on SteamVR's eventAgeSeconds: an update is retested for it
         hint = load().PACKAGES["deckard-steamvr-rel"]
         self.assertIn("Y touched, press on a popup and release over its window: no click reaches the app", hint)
         self.assertIn("A touched, laser from a popup back to its window: Shift stays", hint)
@@ -155,7 +155,7 @@ def frames(*messages, fragment=False):
 
 
 class FaceTouchLive(unittest.TestCase):
-    """Council round 5 (Astra R5): the right controller's touches as they stream, not only as listed. An
+    """The right controller's touches are checked as they stream, not only as listed. An
     update that kept /input/y/touch in the device's metadata and dropped it from its updates passed, and a
     click from the left controller passed the socket check before the right one had said anything."""
 
