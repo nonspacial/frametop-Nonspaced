@@ -65,7 +65,7 @@ stateDiagram-v2
     p2: A desktop started mid-pause: the relay sends pause on again (screens_seen), remote access runs
   }
   state "ft-layout and the layout (ft_layout.py, layout.json, docs/profiles.md)" as ly {
-    l0: layout.json: preset or custom, each screen's place, size, curve, pin and hidden, the visibility settings, remote displays
+    l0: layout.json: preset or custom, each screen's place, size, curve, pin, hidden and join (the panel it's edge-snapped to, ft_joins.py), the visibility settings, remote displays
     l1: apply or reset: places every screen around the head, sends the settings, closes the VR keyboard
     l2: use PROFILE: its screens, hidden ones, remote displays and apps (ft-floatd profile)
     l3: hide N, show N (set_hidden): saved, and conceal or reveal now

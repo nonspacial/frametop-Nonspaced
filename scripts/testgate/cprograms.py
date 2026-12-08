@@ -183,6 +183,7 @@ def items(root, env=os.environ):
         single("stream/test/kwin-frame-test.cpp", CXX, cflags="-Istream", pkgs="libcrypto"),
         single("stream/test/visible-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/route-settings-test.cpp", CXX, cflags="-Istream"),
+        single("stream/test/hostrelease-test.cpp", CXX, cflags="-Istream"),
         # ft-appless's macOS High Performance Screen Sharing client: SRP, its crypto and a loopback session
         single("stream/test/apple-hp-test.cpp", CXX2, cflags="-Istream", pkgs="openssl zlib", libs="-lpthread"),
         # ft-clip, the shared clipboard's desktop side, against a wlroots data-control seat of the test's own
@@ -222,7 +223,7 @@ def items(root, env=os.environ):
         P("gslink-test", "screens/tests/gslink-test.cpp", "screens/gslink.cpp", "screens/gsforward.cpp",
           "screens/gamecores.cpp", flags=f"{CXX2} -pthread", cflags="-Iscreens", pkgs=XCB),
     ]
-    for name in ("universefix", "posemath", "roomshift", "layoutgrab", "recentre", "arrangedfrom", "tilekeep", "chromepool", "vrcmd", "windowdrag", "remoteaway", "laserbeam"):
+    for name in ("universefix", "posemath", "roomshift", "layoutgrab", "edgesnap", "tiltrow", "panelswap", "joinslide", "slidewait", "parkkeep", "centrepanel", "recentre", "arrangedfrom", "tilekeep", "chromepool", "vrcmd", "windowdrag", "remoteaway", "laserbeam", "pclayoutqueue"):
         out.append(single(f"screens/tests/{name}-test.cpp", CXX2))
     out.append(single("screens/tests/wallimage-test.cpp", CXX2, watch=("screens/handrender.cpp",)))   # reads it
     # stb_truetype.h, pinned, fetched once (prepare()); without it (no network) only this

@@ -6,12 +6,16 @@
 // starts from wherever the hand is then, so its release and its wheel come on whatever the laser is on:
 // another of our panels, a control, the menu, or the catcher (vr.cpp's UpdateCatcher). Every one of our
 // overlays reads its events through PollOverlay, which hands those to the bar first.
+//   The bar menu's Tilt held is let go the same way (#24): its laser goes wherever the hold
+// takes it, so its release is the catcher's too when it's off every overlay, and wherever it lands a
+// click faces the row to you (TiltClick, TiltFace) and a hold just ends.
 #include "vrpanel.h"
 #include "panelmenu.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 namespace ftvr {
 
@@ -47,17 +51,24 @@ bool BarTap(Screen &s, vr::TrackedDeviceIndex_t dev) {
     return s.drag == Drag::None && !s.layoutHeld && BarPressDrift(s, &moved, &turned) && panelmenu::IsTap(NowMs() - at, moved, turned);
 }
 
+// A Tilt held by `dev` (the bar menu's).
+bool TiltHeldBy(const Screen &s, vr::TrackedDeviceIndex_t dev) { return s.drag == Drag::Tilt && s.dragDevice == dev; }
+
 // The bar's press let go by `dev`, wherever its laser is: a tap opens the menu where it was pressed; a
-// move under way ends (EndDragsBy).
+// move under way ends (EndDragsBy); a Tilt held and let go without turning faces its row to you.
 void BarLetGo(vr::TrackedDeviceIndex_t dev) {
-    for (auto &[i, s] : g_screens)
+    std::vector<int> face;
+    for (auto &[i, s] : g_screens) {
         if (s.barPressMs >= 0 && s.barPressDevice == dev && BarTap(s, dev)) OpenBarMenu(i, s.barPressAlong, false);
+        if (TiltHeldBy(s, dev) && TiltClick(i)) face.push_back(i);
+    }
     EndDragsBy(dev);
+    for (int i : face) TiltFace(i, DeviceLabel(dev).c_str());
 }
 
-// Its bar's press by `dev`, waiting or carrying.
+// Its bar's press by `dev`, waiting or carrying, or a Tilt it holds.
 bool PressBy(const Screen &s, vr::TrackedDeviceIndex_t dev) {
-    return (s.barPressMs >= 0 && s.barPressDevice == dev) || (s.barCarry && s.drag == Drag::Move && s.dragDevice == dev);
+    return (s.barPressMs >= 0 && s.barPressDevice == dev) || (s.barCarry && s.drag == Drag::Move && s.dragDevice == dev) || TiltHeldBy(s, dev);
 }
 
 // A left press by a device whose bar press waits or carries: its release was lost where we don't see
@@ -70,6 +81,7 @@ void BarLost(vr::TrackedDeviceIndex_t dev) {
         const bool waiting = s.barPressMs >= 0;
         std::printf("screen %d: its bar's release was lost (a new press): %s\n", i + 1, waiting ? "no tap, no move" : "let go here");
         if (waiting) s.barPressMs = -1;
+        else if (TiltHeldBy(s, dev)) EndDrag(s);   // (where it is: a lost release is no click)
         else carried = true;
     }
     if (carried) EndBarCarriesBy(dev);
@@ -127,13 +139,13 @@ void BarHold(Screen &s) {
     }
 }
 
-// A bar's press, waiting or carrying, by a laser: its device (kNone: none). Its release comes on
+// A bar's press, waiting or carrying, or the bar menu's Tilt held, by a laser: its device (kNone: none). Its release comes on
 // whatever the laser is on, and the laser may be off the bar: drifted while the press waited (the
 // panel didn't follow), and kept off by the carry that starts from there.
 vr::TrackedDeviceIndex_t BarHolder() {
     for (auto &[i, s] : g_screens) {
         if (s.barPressMs >= 0) return s.barPressDevice;
-        if (s.barCarry && s.drag == Drag::Move) return s.dragDevice;
+        if ((s.barCarry && s.drag == Drag::Move) || s.drag == Drag::Tilt) return s.dragDevice;
     }
     return kNone;
 }

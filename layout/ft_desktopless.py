@@ -75,6 +75,28 @@ def frame_on(layout):
     return state(layout).get("frame") is not False
 
 
+# A PC display panel's "hidden" while the mode hides it: hidden as True is, but not the user's own, so its
+# monitor stays on (its windows float from it) where hiding it yourself turns it off (#23).
+MODE_HIDDEN = "desktopless"
+
+
+def migrate(layout):
+    """A layout saved with the mode on by a build before MODE_HIDDEN (#23): each held PC's
+    display the mode hid (`hidden: true`, not the user's: before.remotes) gets the mode's marker, so
+    its monitor isn't put away. Once (the state's `marked`, which a mode turned on now has from the
+    start): a hide the user makes afterwards stays theirs. True when it changed anything
+    (the caller saves)."""
+    s = state(layout)
+    if not s.get("on") or s.get("marked"):
+        return False
+    s["marked"] = True
+    mine = set(s.get("before", {}).get("remotes", []))
+    for _, d in displays_of(layout, held_hosts(layout)):
+        if d.get("hidden") is True and d.get("id") not in mine:
+            d["hidden"] = MODE_HIDDEN
+    return True
+
+
 def pulled_hosts(layout):
     """[(host, port)]: the PCs in the mode (window_hosts that opted in): their displays hide and
     their windows open as panels. None by default."""
@@ -323,7 +345,7 @@ def hide_desktops(layout):
     s = state(layout)
     displays = displays_of(layout, pulled_hosts(layout))
     if not s.get("on"):
-        s = dict(kept(s, True), before={"screens": hidden_screens(layout),
+        s = dict(kept(s, True), marked=True, before={"screens": hidden_screens(layout),
                                          "remotes": [d["id"] for _, d in displays if d.get("hidden")],
                                          "hosts": [host_name(h) for h, _ in pulled_hosts(layout)]})
         layout["desktopless"] = s
@@ -333,7 +355,8 @@ def hide_desktops(layout):
         fresh = False
     numbers = hide_screens(layout) if frame_on(layout) else []
     for _, d in displays:
-        d["hidden"] = True
+        if not d.get("hidden"):
+            d["hidden"] = MODE_HIDDEN   # (not the user's: its PC's monitor stays on, ft_hostmonitors.put_away)
     return numbers + [k for k, _ in displays], fresh
 
 
@@ -368,12 +391,19 @@ def show_screens(layout, before):
 
 
 def show_displays(layout, hosts, before):
-    """These PCs' display panels not hidden before the mode shown (not saved); returns their numbers."""
+    """These PCs' display panels the mode hid shown (not saved); returns their numbers. Only the mode's
+    own hiding goes (MODE_HIDDEN): one you hid yourself before the mode (before.remotes) or during it
+    (its "hidden" yours, true, over the mode's marker) stays hidden (K4). A state from before the marker
+    (not `marked`) hid them as true: there, any not hidden before goes."""
+    marked = state(layout).get("marked")
     shown = []
     for k, d in displays_of(layout, hosts):
-        if d["id"] not in before.get("remotes", []):
-            d.pop("hidden", None)
-            shown.append(k)
+        if d["id"] in before.get("remotes", []):
+            continue
+        if marked and d.get("hidden") and d.get("hidden") != MODE_HIDDEN:
+            continue   # (yours, made while in the mode)
+        d.pop("hidden", None)
+        shown.append(k)
     return shown
 
 
@@ -430,12 +460,21 @@ def turn_off(layout):
     shown = (show_screens(layout, before) if frame else []) + show_displays(layout, hosts, before)
     layout["desktopless"] = kept(s, False)
     L.save_layout(layout)
-    conceal(sock, shown, False)
-    if frame:
-        # (after the screens show: a window whose screen is still hidden docks onto the first that shows)
-        dock()
+    shown_again(sock, shown, frame)
     write_seen({})
     L.log("desktopless off: the windows are back on their desktops")
+
+
+def shown_again(sock, numbers, frame):
+    """The panels `numbers` the mode hid shown again (the mode off, or the Frame out of it): revealed,
+    then KWin's outputs following, since a scale pass while the mode hid the Frame's screens turned
+    theirs off (ft_layout.disabled_screens) and a bare reveal doesn't turn them on (#23);
+    then, `frame`, the Frame's windows dock, after the screens show (a window whose screen is still
+    hidden docks onto the first that shows)."""
+    conceal(sock, numbers, False)
+    L.kwin_follow()
+    if frame:
+        dock()
 
 
 def dock():
@@ -708,8 +747,7 @@ def set_frame(layout, on):
         s["frame"] = False
         shown = show_screens(layout, s.get("before", {}))
         L.save_layout(layout)
-        conceal(sock, shown, False)
-        dock()
+        shown_again(sock, shown, True)
         L.log("desktopless: the Frame's desktop is out: its windows are back on the screens")
 
 
@@ -744,7 +782,8 @@ def set_host(layout, name, on):
                              [d["id"] for _, d in displays_of(layout, mine) if d.get("hidden")])
         numbers = []
         for k, d in displays_of(layout, mine):
-            d["hidden"] = True
+            if not d.get("hidden"):
+                d["hidden"] = MODE_HIDDEN   # (the mode's: its monitor stays on, #23)
             numbers.append(k)
         L.save_layout(layout)
         conceal(sock, numbers, True)

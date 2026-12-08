@@ -156,6 +156,8 @@
 #include "windowdrag.h"
 #include "trackwatch.h"
 #include "universefix.h"
+#include "parkkeep.h"
+#include "pclayoutqueue.h"
 #include "remoteaway.h"
 #include "steampanels.h"
 #include "../frunner/reserve.h"
@@ -320,6 +322,7 @@ const char *DragName(Drag d) {
         case Drag::Move: return "move";
         case Drag::Resize: return "resize";
         case Drag::Roll: return "roll";
+        case Drag::Tilt: return "tilt";
         default: return "none";
     }
 }
@@ -1228,10 +1231,15 @@ void AttachDashWaits() {
 // and a screen curved up close, then thrown 3 m out at full width, wrapped round).
 double g_curveMaxArc = 100 * M_PI / 180;
 double g_wideCurveMaxArc = 150 * M_PI / 180;   // an ultrawide's (grabthat::kWideAspect): SCREEN_SPIN_MAX_WIDE_DEG, so it fits round you
+// How far round (radians) an automatic curve may bend it: CapCurve's arc.
+double CurveCapArc(const Screen &s) {
+    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
+    return pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+}
+
 void CapCurve(Screen &s) {
     if (s.curveSet > 0) return;   // (a radius set by hand is the user's, however far round it bends)
-    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
-    const double cap = pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+    const double cap = CurveCapArc(s);
     if (s.curve > 0 && s.metres / s.curve > cap) s.curve = s.metres / cap;
 }
 
@@ -1288,13 +1296,19 @@ void ToggleCurve(Screen &s) {
 // After a curved screen moved (a drag or a carry ended, grab that or a throw put it somewhere): its
 // radius becomes its distance from the head again, so it stays curved round you wherever it went. One
 // with a radius set by hand keeps it.
+// The radius FitCurve gives it at pose p, the head at `head` (edgesnap::FittedCurve: the edge snap's
+// preview judges the panel as it drops with it, vredgesnap.cpp).
+double FittedCurveAt(const Screen &s, const Mat &p, const Mat &head) {
+    const double d = std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3]);
+    return edgesnap::FittedCurve(s.curve, s.curveSet > 0, d, s.metres, CurveCapArc(s));
+}
+
 void FitCurve(Screen &s) {
     Mat head, p;
     if (s.curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return;
-    const double was = s.curve;
-    s.curve = std::max(0.5, double(std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3])));
-    CapCurve(s);
-    if (std::fabs(s.curve - was) < 0.01) return void(s.curve = was);
+    const double fitted = FittedCurveAt(s, p, head);
+    if (fitted == s.curve) return;
+    s.curve = fitted;
     ApplyCurve(s);
     PlaceChrome(s);
 }
@@ -1363,7 +1377,7 @@ bool ModeVisible() {
 void ApplyAlpha(const Screen &s) {
     vr::VROverlay()->SetOverlayAlpha(s.overlay, s.alpha);
     for (const auto &[k, sub] : s.subs) vr::VROverlay()->SetOverlayAlpha(sub.overlay, s.alpha);
-    bool active[kControls] = {s.hover[kBarPart] || s.barPressMs >= 0 || s.drag == Drag::Move || s.drag == Drag::Roll || BarMenuOn(ScreenIndexOf(s)),
+    bool active[kControls] = {s.hover[kBarPart] || s.barPressMs >= 0 || s.drag == Drag::Move || s.drag == Drag::Roll || s.drag == Drag::Tilt || BarMenuOn(ScreenIndexOf(s)),
                               s.hover[kResizePart] || s.drag == Drag::Resize};
     for (const auto &[k, kind] : kHandControls) active[k] = active[k] || (s.handHover >> int(kind) & 1);
     const auto controls = s.Controls();
@@ -1777,20 +1791,7 @@ void AnnounceOverlay(const char *key) { SendPointer(std::string("overlay ") + ke
 
 // Where a device's ray meets the screen's plane, in the screen's x (right) and y (up),
 // metres from its centre.
-bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y) {
-    const double o[3] = {d.m[0][3], d.m[1][3], d.m[2][3]}, dir[3] = {-d.m[0][2], -d.m[1][2], -d.m[2][2]};
-    const double c[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-    double n[3], ax[3], ay[3];
-    Column(p, 2, n), Column(p, 0, ax), Column(p, 1, ay);
-    const double denom = Dot3(dir, n);
-    if (std::fabs(denom) < 1e-4) return false;
-    const double co[3] = {c[0] - o[0], c[1] - o[1], c[2] - o[2]};
-    const double t = Dot3(co, n) / denom;
-    if (t <= 0) return false;
-    const double rel[3] = {o[0] + dir[0] * t - c[0], o[1] + dir[1] * t - c[1], o[2] + dir[2] * t - c[2]};
-    *x = Dot3(rel, ax), *y = Dot3(rel, ay);
-    return true;
-}
+bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y) { return posemath::RayOnPlane(p, d, x, y); }
 
 // Roll: a rotation about the screen's own front axis (counterclockwise as you see it).
 Mat RollZ(double rad) { return posemath::RollZ<Mat>(rad); }
@@ -1892,14 +1893,17 @@ vr::TrackedDeviceIndex_t WristOnLaser(const Screen &s, const Mat &d, const Mat &
     return kNone;
 }
 
-// A resize starts: a floating window in the room remembers how it meets the head now (FaceAfterResize).
+// A resize starts: a floating window in the room remembers how it meets the head now (FaceAfterResize),
+// and its size is kept (a joined panel slides its neighbours only if this resize changed it: vrresizeslide.cpp).
 void BeginResizeFacing(Screen &s, const Mat &p) {
+    ResizeBegan(s, ScreenIndexOf(s));
     Mat head;
     s.resizeFacing = s.floating && s.pinned == kNone && DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head);
     if (s.resizeFacing) s.resizeTurn = FacingTurn(p, head);
 }
 
 bool HandRay(uint32_t d);
+uint64_t g_dragGen = 0;   // the last drag's number (Screen::dragGen)
 void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
     if (mode == Drag::Resize && (s.glueTo >= 0 || s.sizeLocked)) return;   // (sized by what it's glued to, or its size locked: UpdateCorner)
     if (s.layoutHeld) return;   // (Move All Windows has it till it's let go: another laser on its corner or bar)
@@ -1917,6 +1921,7 @@ void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
     }
     s.drag = mode;
     s.dragDevice = dev;
+    s.dragGen = ++g_dragGen;
     if (mode == Drag::Resize) BeginResizeFacing(s, p);
     else s.resizeFacing = false;
     // A hand ray carrying it by the bar keeps it facing you (user, 2026-10-13: "the display should remain
@@ -1944,6 +1949,8 @@ void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
         if (!LaserPose(dev, &l) || !RollLever(s, l) || !RollLaserAngle(s, l, &s.rollAngle, &s.rollRadius))
             s.drag = Drag::None, s.dragDevice = kNone;
     }
+    // the bar menu's Tilt: its row about the edge nearest the centre row (vrtilt.cpp)
+    if (mode == Drag::Tilt && !TiltBegin(s, ScreenIndexOf(s), dev)) s.drag = Drag::None, s.dragDevice = kNone;
     if (s.drag != Drag::None)
         std::printf("screen %d: %s by the %s%s\n", ScreenIndexOf(s) + 1, DragName(mode), DeviceLabel(dev).c_str(),
                     vr::VROverlay()->IsDashboardVisible() ? " (Steam menu open)" : "");
@@ -2040,7 +2047,8 @@ void SendStretch(Screen &s) {
 // Stop moving where it is (a command took over).
 void EndDrag(Screen &s) {
     if (s.drag != Drag::None) std::printf("screen %d: %s ended\n", ScreenIndexOf(s) + 1, DragName(s.drag));
-    const bool moved = s.drag != Drag::None;
+    // (a tilt keeps its curve: fitting it again would move the corners its hinge holds)
+    const bool moved = s.drag != Drag::None && s.drag != Drag::Tilt, tilted = s.drag == Drag::Tilt;
     // (a floating window's last resize may be answered after the release: its corner stays kept a while)
     if (s.drag == Drag::Resize) s.keepUntil = g_tick + 45;
     else s.keepX = -1, s.keepY = 1;
@@ -2053,8 +2061,11 @@ void EndDrag(Screen &s) {
     s.carryMode = 0;
     s.dockOn = -1;
     s.pinTarget = s.onWrist = kNone;
+    s.snapNow = s.kdeSpot = {};   // (its glow fades: UpdateSnapGlow)
+    SwapForget(ScreenIndexOf(s));   // (a swap it was over: FinishDrag took it first)
     LightBar(s, false);
     ApplyAlpha(s);
+    if (tilted) TiltEnded(ScreenIndexOf(s));
     if (moved) FitCurve(s);
 }
 
@@ -2109,7 +2120,24 @@ long g_arrangeAt = -1;  // g_tick to run it at, -1 = not pending
 
 void ArrangeDesktopSoon() { g_arrangeAt = g_tick + 45; }  // about half a second
 
+// A PC's KDE layout follows its panels the same way (#19): `ft-layout remote pc-layout N...` once a
+// move of one of its display panels (a monitor's or a virtual monitor's, not a window's) has settled,
+// and once one's stream has gone live (pclayoutqueue.h), for those panels' PCs only.
+pclayoutqueue::Queue g_pcLayouts;
+
+void PcLayoutSoon(int index) { g_pcLayouts.Moved(index + 1, g_tick); }
+
+void ArrangeAfterMove(const Screen &s) {
+    if (s.Desktop()) ArrangeDesktopSoon();
+    else if (s.remote && !IsWindowPanel(s)) PcLayoutSoon(ScreenIndexOf(s));
+}
+
 void UpdateArrange() {
+    if (const auto due = g_pcLayouts.Due(g_tick); !due.empty()) {
+        std::vector<std::string> args = {"remote", "pc-layout"};
+        for (int n : due) args.push_back(std::to_string(n));
+        RunLayout(args);
+    }
     if (g_arrangeAt < 0 || g_tick < g_arrangeAt) return;
     g_arrangeAt = -1;
     RunLayout("scale");
@@ -2149,8 +2177,17 @@ void FinishDrag(Screen &s, int index) {
     const bool moved = s.drag == Drag::Move, resized = s.drag == Drag::Resize, all = s.layoutHeld;
     const vr::TrackedDeviceIndex_t target = s.pinTarget;
     const int dockOn = s.dockOn;
+    const edgesnap::Join snapped = s.snapNow;
+    const SwapDrop swap = SwapTake(index);   // (armed over another's middle: vrpanelswap.cpp)
     EndDrag(s);
+    // a move by hand let go: swapped with the panel it was dropped on the middle of, else joined where it
+    // snapped, or not joined (onto a wrist, the head or a screen: neither)
+    const bool inRoom = target == kNone && dockOn < 0;
+    if (moved && !all && !(inRoom && SwapDropped(s, index, swap))) SnapDropped(s, index, inRoom ? snapped : edgesnap::Join{});
     if (resized && TileTiled(index)) return TileResized(s, index);
+    // joined: never turned to face you on its own, and if its size changed, its neighbours slide to stay
+    // joined and it goes back on its join (vrresizeslide.cpp)
+    if (resized && ResizeLetGo(s, index)) s.resizeFacing = false;
     if (resized) FaceAfterResize(s, index);
     Mat p;
     if (!moved || (all && TileAnchored(index))) return;   // (Move All Windows: a tile's back in its place, the tiles' where they went)
@@ -2172,7 +2209,7 @@ void FinishDrag(Screen &s, int index) {
                   std::to_string(s.dockY) + " " + std::to_string(s.dockGX) + " " + std::to_string(s.dockGY));
         return;
     }
-    if (s.Desktop()) ArrangeDesktopSoon();
+    ArrangeAfterMove(s);   // KWin's outputs, or the PC's KDE layout, follow where it was let go
     if (target != kNone && ScreenPose(s, &p) && PinAt(s, target, p)) {
         if (target == vr::k_unTrackedDeviceIndex_Hmd) std::printf("screen %d: pinned to the head\n", index + 1);
         else if (target == kDashboard)
@@ -2199,7 +2236,7 @@ void TogglePinView(Screen &s, int index, const char *by) {
     } else {
         return void(std::printf("screen %d: the pin button: no head pose\n", index + 1));
     }
-    if (s.Desktop()) ArrangeDesktopSoon();   // KWin's outputs: pinned screens go last
+    ArrangeAfterMove(s);   // KWin's outputs (pinned screens go last), or its PC's KDE layout
 }
 
 // Placement's In the Room: off the dashboard (a tile, or pinned to it), the head or a wrist, left in the
@@ -2212,7 +2249,7 @@ void PlaceInRoom(Screen &s, int index, const char *by) {
     EndDrag(s);
     SetAbsolute(s, p);
     std::printf("screen %d: left in the room where it is (its bar's menu, %s)\n", index + 1, by);
-    if (s.Desktop()) ArrangeDesktopSoon();
+    ArrangeAfterMove(s);
 }
 
 // Placement's On Dashboard (user, 2026-11-27: "floating in world displays but justified to when the dashboard
@@ -2226,7 +2263,7 @@ void PinToDash(Screen &s, int index, const char *by) {
     Mat p;
     if (!ScreenPose(s, &p) || !PinAt(s, kDashboard, p)) return;
     std::printf("screen %d: pinned to the dashboard where it is%s (%s)\n", index + 1, s.dashWait ? ", when it first opens" : "", by);
-    if (s.Desktop()) ArrangeDesktopSoon();
+    ArrangeAfterMove(s);
 }
 
 void RememberPlace(int i, Screen &s);       // (how far out a sent-away panel goes: by SendBack)
@@ -2266,7 +2303,7 @@ void UpdateGuides() {
     const Screen *carried = nullptr;
     Mat d, p, head;
     for (auto &[i, s] : g_screens)
-        if (s.drag == Drag::Move && !s.layoutHeld && DevicePose(s.dragDevice, &d) && ScreenPose(s, &p)) {
+        if (s.drag == Drag::Move && !s.layoutHeld && DevicePose(s.dragDevice, &d) && GripPose(s, &p)) {   // (as CheckWristAim)
             carried = &s;
             break;
         }
@@ -2401,7 +2438,7 @@ Mat ToggleCarryPose(const Screen &s, const double at[3], const Mat &head) {
 // where the ray meets it now (or its plane, off its edge), and carryTurn keeps it turned as it is.
 void Regrab(Screen &s, const double eye[3], const double dir[3], const Mat &head) {
     Mat p;
-    if (!ScreenPose(s, &p)) return;
+    if (!GripPose(s, &p)) return;   // (snapped to an edge: where the carry has it, not the snap: vredgesnap.cpp)
     double u, v, t;
     const double n[3] = {p.m[0][2], p.m[1][2], p.m[2][2]}, w[3] = {p.m[0][3] - eye[0], p.m[1][3] - eye[1], p.m[2][3] - eye[2]};
     if (RayOnSurface(s, p, RayMat(eye, dir), &u, &v, &t)) {
@@ -2468,8 +2505,8 @@ void UpdateToggleCarry(Screen &s) {
     if (mode != s.carryMode) {
         Regrab(s, eye, dir, head);
         Mat p;
-        if ((mode == 1 || mode == 2) && ScreenPose(s, &p)) s.carryPlane = p;
-        if (mode == 2 && ScreenPose(s, &p)) {
+        if ((mode == 1 || mode == 2) && GripPose(s, &p)) s.carryPlane = p;
+        if (mode == 2 && GripPose(s, &p)) {
             for (int k = 0; k < 3; ++k) s.carryAt[k] = p.m[k][3];
             s.carryTurn = Mul(Inverse(FacingPose(s.carryAt, head)), p);
             for (int k = 0; k < 3; ++k) s.carryTurn.m[k][3] = 0;
@@ -2524,9 +2561,18 @@ void UpdateToggleCarry(Screen &s) {
         for (int k = 0; k < 3; ++k) at[k] = eye[k] + dir[k] * t;
         p = ToggleCarryPose(s, at, head);
     }
+    // snapped to a neighbour's edge, but not while Alt turns it about its centre (the carry's ray, plane and
+    // turn stay the hand's: vredgesnap.cpp)
+    const Mat raw = p;   // (the wrist's aim goes by it, not the snap)
+    if (mode != 2) {
+        SnapMove(s, ScreenIndexOf(s), edgesnap::Move::MetaCarry, &p);
+    } else {   // Alt turns it: no snap, no KDE glow, and a question waiting is forgotten, so letting Alt go asks
+        s.snapNow = s.kdeSpot = {};   // again wherever it is (#20)
+        KdeSpotForget();
+    }
     SetAbsolute(s, p);
     Mat d;
-    if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, p);
+    if (DevicePose(s.dragDevice, &d)) CheckWristAim(s, d, raw);
 }
 
 // Pose p with its roll undone, so its bottom edge is level, about the point pivotLocal (in it), facing
@@ -2553,6 +2599,7 @@ void CarrySet(Screen &s, const Mat &l) {
     Mat head;
     if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     SetAbsolute(s, l);
+    s.snapNow = s.kdeSpot = {};   // (put at l: the carry goes on from there, not from an edge snap's grip)
     if (s.carryMode == 1 || s.carryMode == 2) s.carryPlane = l;
     double eye[3], dir[3];
     if (s.carryMode != 2 && CarryRay(s.dragDevice, eye, dir)) return Regrab(s, eye, dir, head);
@@ -2573,10 +2620,15 @@ void UpdateDrag(Screen &s, int index) {
             const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
             p = Mul(FacingPose(at, head), s.dragTurn);
         }
+        // snapped to a neighbour's edge (vredgesnap.cpp): dragRel stays the hand's, so it lets go 5 cm off it.
+        // Only the panel's place takes the snap: the wrist's aim goes by where the hand has it (#20)
+        const Mat raw = p;
+        SnapMove(s, index, IsHandController(s.dragDevice) || s.dragFacing ? edgesnap::Move::LaserDrag : edgesnap::Move::Mouse3D, &p);
         SetAbsolute(s, p);
-        CheckWristAim(s, d, p);
+        CheckWristAim(s, d, raw);
         return;
     }
+    if (s.drag == Drag::Tilt) return UpdateTilt(s, index);   // (vrtilt.cpp)
     if (s.drag == Drag::Roll) {
         // Like turning a knob: the screen turns as far as the laser has gone around its centre.
         double a;
@@ -3631,6 +3683,7 @@ bool HoldsThroughWord(int side) {
 handinput::Panel InputPanel(const Screen &s, int index, const Mat &p) {
     handinput::Panel P;
     P.index = index, P.pose = p, P.width = s.metres, P.height = s.heightMetres(), P.curve = s.curve;
+    if (s.snapNow.on()) P.grip = s.snapRaw, P.hasGrip = true;   // (an edge snap's: where the carry has it)
     P.pxW = s.width, P.pxH = s.height;
     P.floating = s.floating;
     P.cropX = s.cropX, P.cropY = s.cropY, P.cropW = s.cropW, P.cropH = s.cropH, P.titleH = s.titleH;
@@ -3674,6 +3727,7 @@ void StartHandDrag(Screen &s, int side, handinput::Zone zone) {
     }
     s.drag = mode;
     s.dragDevice = kHandHolder[side];
+    s.dragGen = ++g_dragGen;
     if (mode == Drag::Resize) BeginResizeFacing(s, p);
     else s.resizeFacing = false;
     s.onWrist = kNone;
@@ -4411,7 +4465,7 @@ void AnimateGrabMoves() {
             continue;
         }
         FitCurve(s);
-        if (s.Desktop()) ArrangeDesktopSoon();
+        ArrangeAfterMove(s);   // (a throw, push or flick landed: KWin's outputs, or its PC's KDE layout)
         it = g_grabMoves.erase(it);
     }
 }
@@ -4526,7 +4580,9 @@ void EndFarStretch(const char *why) {
         } else if (!FarTile(s, g_far.panel)) {
             FitCurve(s);
             if (!s.remote) ArrangeDesktopSoon();
+            else if (!IsWindowPanel(s)) PcLayoutSoon(g_far.panel);   // (a PC display panel: its PC's KDE layout follows)
         }
+        if (!FarTile(s, g_far.panel)) ResizeLetGo(s, g_far.panel);   // (joined: its neighbours slide)
         // a tile: that size on the grid from now on, the others making room (as a corner's resize let go)
         if (FarTile(s, g_far.panel)) TileResized(s, g_far.panel);
         else ForgetIfPlacedFar(g_far.panel, s);   // (out there, that's its size now)
@@ -4598,6 +4654,7 @@ void UpdateFarStretch(int64_t t) {
         }
         fh_event("screens", "far-stretch", "done", -1, i + 1, "far stretch: screen %d, both fists", i + 1);
         g_far.panel = i, g_far.sep0 = g_far.sep = sep, g_far.w0 = s->metres;
+        ResizeBegan(*s, i);
         g_far.px0 = s->stretchW > 0 ? s->stretchW : PictureW(*s), g_far.py0 = s->stretchW > 0 ? s->stretchH : PictureH(*s);
         g_far.held.clear();
         g_grabMoves.erase(i);
@@ -5693,6 +5750,14 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
     UpdateResizeVisuals();
 
     std::set<int> letGo, thrown;   // panels a hand let go of, and ones thrown, this tick
+    // a let-go's rewind (Settle, just after its GrabEnd, this tick): the drop is decided from where it
+    // settles, once, so one join is kept (#20)
+    std::map<int, Mat> rewound;
+    std::set<int> settled;
+    std::set<int> throwing;   // (thrown or pushed as it's let go: not a drop, so no swap)
+    for (const handinput::Event &e : g_handInput.events())
+        if (e.type == handinput::Event::Settle) rewound[e.panel] = e.to;
+        else if (e.type == handinput::Event::Throw) throwing.insert(e.panel);
     for (const handinput::Event &e : g_handInput.events()) {
         if (e.type == handinput::Event::Spin) {   // the lazy susan by hand: swept left, the panel on the right comes (next)
             char reply[96];
@@ -5726,7 +5791,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 break;
             case handinput::Event::Spin: break;   // (handled above)
             case handinput::Event::Settle:   // a let-go's rewind (handinput Params::rewindMs): just after its GrabEnd
-                if (s.drag == Drag::None && s.pinned == kNone) SetAbsolute(s, e.to);
+                // (its GrabEnd put it there already; one whose drag ended otherwise: the drop decided again where
+                // it settles, snapped or not, so the pose and the join agree)
+                if (!settled.count(e.panel) && s.drag == Drag::None && s.pinned == kNone) SnapSettle(s, e.panel, e.to);
                 break;
             case handinput::Event::Scroll:
                 s.inputMs = s.useMs = NowMs();
@@ -5789,6 +5856,11 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                     }
                     ApplyAlpha(s);
                 } else {
+                    if (const auto r = rewound.find(e.panel); r != rewound.end() && s.pinned == kNone) {
+                        SnapRewound(s, e.panel, r->second);   // (where it settles, snapped there or not: the drop's)
+                        settled.insert(e.panel);
+                    }
+                    if (throwing.count(e.panel) || e.lost) SwapForget(e.panel);   // (not a drop: thrown, or the hand lost)
                     FinishDrag(s, e.panel);
                     letGo.insert(e.panel);
                 }
@@ -5828,7 +5900,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
             ApplyCurve(s);
         }
-        SetAbsolute(s, c.pose);
+        Mat p = c.pose;   // (snapped to a neighbour's edge: the carry keeps its own pose, vredgesnap.cpp)
+        SnapMove(s, c.panel, edgesnap::HandCarry(c.kind == handinput::Carry::Stretch), &p);   // (both hands: no snap)
+        SetAbsolute(s, p);
     }
     UpdateSteamTouches(g_handInput.carries());
     const auto &hovered = g_handInput.hovered();
@@ -6059,6 +6133,8 @@ bool ft_vr_init(void) {
     num("GRAB_BAR_PADDING_X", g_barPaddingX, 0, barhit::kMaxPaddingCm);
     num("GRAB_BAR_PADDING_Y", g_barPaddingY, 0, barhit::kMaxPaddingCm);
     g_barInside = handcut::Setting("GRAB_BAR_INSIDE", "0") == "1";
+    if (const auto glow = handcut::Setting("SNAP_GLOW_COLOR", ""); !glow.empty() && !SetSnapGlowColor(glow.c_str()))
+        std::fprintf(stderr, "frametop.conf: SNAP_GLOW_COLOR must be #RRGGBB; using cyan\n");
     g_barPreview.enabled = handcut::Setting("GRAB_BAR_PREVIEW", "0") == "1";
     g_barPreview.always = handcut::Setting("GRAB_BAR_PREVIEW_ALWAYS", "0") == "1";
     g_barPreview.haptics = handcut::Setting("GRAB_BAR_HAPTICS", "1") == "1";
@@ -6535,8 +6611,57 @@ struct Parked {
     Mat dashRel;
     recentre::Stood from;        // Screen's
     double curveSet;             // its curve radius set by hand (Screen's: the curve above is at it)
+    edgesnap::Join join;         // its edge snap's join (a PC monitor's panel hidden: its stream stops, #23)
+    double height;               // metres high, as it was shown (a joined row closes over it while it's hidden)
 };
 std::map<int, Parked> g_parked;
+
+extern "C++" {
+namespace ftvr {
+// The remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden, its stream
+// stopped, #23), where they were, their joins added to *joins: every one parked, a panel removed since too
+// (vrjoins.cpp's PutAwayPanels keeps those still a PC's, the ghosts).
+std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins) {
+    std::vector<edgesnap::Panel<Mat>> out;
+    for (const auto &[i, k] : g_parked) {
+        if (!k.alone || k.pinned != kNone || k.dashWait || g_screens.count(i)) continue;
+        edgesnap::Panel<Mat> p;
+        p.id = i, p.pose = k.pose, p.width = k.metres, p.height = k.height, p.curve = k.curve;
+        out.push_back(p);
+        if (joins && k.join.on()) (*joins)[i] = k.join;
+    }
+    return out;
+}
+bool ParkedJoin(int index, edgesnap::Join *j) {
+    const auto k = g_parked.find(index);
+    if (k == g_parked.end() || g_screens.count(index)) return false;
+    if (j) *j = k->second.join;
+    return true;
+}
+
+bool SetParkedJoin(int index, const edgesnap::Join &j) {
+    const auto k = g_parked.find(index);
+    if (k == g_parked.end() || g_screens.count(index)) return false;
+    k->second.join = j.on() ? j : edgesnap::Join{};
+    return true;
+}
+
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep, bool *kept) {
+    if (g_screens.count(index)) return false;   // (its panel's there: `place` places it)
+    const auto had = g_parked.find(index);
+    const Parked *old = had == g_parked.end() ? nullptr : &had->second;
+    if (kept) *kept = keep && old;
+    Parked k{};
+    k.pose = pose, k.metres = metres, k.curve = curve, k.pinned = kNone, k.pinRel = Identity(), k.alone = true;
+    k.pinMode = levelpin::Rigid, k.universe = UniverseNow(), k.curveSet = 0, k.join = old ? old->join : edgesnap::Join{}, k.height = height;
+    // (keep: this run's place stays, as a hidden panel's ghost whatever its old flags: parkkeep.h)
+    Parked out = parkkeep::Parked(old, k, keep, kNone);
+    if (keep && old) out.pinMode = levelpin::Rigid;
+    g_parked[index] = out;
+    return true;
+}
+}  // namespace ftvr
+}
 
 bool ft_vr_remote_create(int index, const char *label, double metres, bool *restored) {
     *restored = false;
@@ -6575,11 +6700,17 @@ bool ft_vr_remote_create(int index, const char *label, double metres, bool *rest
         }
         if (k.dashWait) s.dashWait = true, s.dashHasRel = k.dashHasRel, s.dashRel = k.dashRel;
         s.alone = k.alone;
+        s.join = k.join;   // (the joins to it stayed with the panels they're on)
         g_parked.erase(pk);
         UpdateVisibility();
         *restored = true;
     }
     return true;
+}
+
+void ft_vr_remote_live(int index) {
+    // its PC awake, its output at its live size: the PC's layout goes again (its centre panel told with it)
+    if (g_vr && g_screens.count(index)) g_pcLayouts.Live(index + 1, g_tick);
 }
 
 void ft_vr_remote_named(int index, const char *host, const char *app) {
@@ -6746,10 +6877,12 @@ void ft_vr_screen_destroy(int index) {
     auto it = g_screens.find(index);
     if (it == g_screens.end()) return;
     if (g_cutterState == 1) g_cutter.DropPanel(index);
+    SwapForget(index);   // (a swap it was over: one made again at this index starts afresh)
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
-                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet};
+                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet, s.join,
+                                                        s.heightMetres()};
     TileGone(index);
     ForgetAppScale(index);
     g_chromePool.Release(index);
@@ -7383,10 +7516,12 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && IsWindowPanel(s) && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
+                ResizeWheeled(s, index);   // (joined: its neighbours slide once it rests, if its size changed)
                 ScaleWindowPanel(s, ev.data.scroll.ydelta);
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && s.floating && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
                 s.keepX = s.cornerX, s.keepY = s.cornerY;   // (this corner stays put: the tab stays under the laser)
+                ResizeWheeled(s, index);   // (its new size comes with ft-floatd's answer)
                 SendFloat("density " + std::to_string(index + 1) + (ev.data.scroll.ydelta > 0 ? " 1" : " -1"));
             }
         }
@@ -7429,7 +7564,8 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             handle(&e, data);
         }
         // A carrying controller that goes away drops its screen.
-        if (ev.eventType == vr::VREvent_TrackedDeviceDeactivated) EndDragsBy(ev.trackedDeviceIndex);
+        if (ev.eventType == vr::VREvent_TrackedDeviceDeactivated)
+            SwapForgetBy(ev.trackedDeviceIndex), EndDragsBy(ev.trackedDeviceIndex);   // (not a drop: no swap)
         // The hands' controllers swapped (or one took a role): which hand each is, asked again (HandOf)
         if (ev.eventType == vr::VREvent_TrackedDeviceRoleChanged) ForgetHands();
         g_roomView.Event(ev.eventType);
@@ -7461,6 +7597,9 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateControls();
     UpdateGuides();
     UpdateCarryGlow();
+    UpdateSnapGlow();
+    UpdateResizeSlide();
+    UpdateHiddenSlides();
     UpdateCarryAids();
     UpdateCutouts();
     UpdateCatcher();
@@ -7536,6 +7675,10 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
             }
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
+        }
+        if (!std::strcmp(key, "SNAP_GLOW_COLOR")) {   // the edge snaps' glow (vredgesnap.cpp)
+            if (!SetSnapGlowColor(word)) return (void)std::snprintf(reply, size, "error handsetting SNAP_GLOW_COLOR #RRGGBB");
+            return (void)std::snprintf(reply, size, "ok %s %s", key, word);
         }
         if (!std::strcmp(key, "RESIZE_BOTH")) {
             if (std::strcmp(word, "0") != 0 && std::strcmp(word, "1") != 0) return (void)std::snprintf(reply, size, "error handsetting RESIZE_BOTH 0|1");
@@ -7896,6 +8039,11 @@ void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *r
         std::snprintf(reply, size, "ok");
         return;
     case vrcmd::Up: {
+        // "up lost": the hand or its ray went, not a drop: a swap the hand ray's drag armed isn't made (sent
+        // before the button's release, which comes the long way round, through SteamVR: vrpanelswap.cpp)
+        if (!std::strcmp(parsed.word, "lost"))
+            for (const auto &[i, s] : g_screens)
+                if (s.drag != Drag::None && OurPointer(s.dragDevice) > 0) SwapForget(i);
         if ((g_press.buttons & ButtonBit(BTN_LEFT)) && g_press.device != kNone && !IsHandController(g_press.device) &&
             !IsHandHolder(g_press.device))
             g_press.upAt = g_tick + 9;

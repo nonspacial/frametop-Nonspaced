@@ -95,11 +95,21 @@ class Start(unittest.TestCase):
 
 
 class Screens:
-    def __init__(self):
-        self.asked = []
+    """ft-screens' socket, answering as screens/vrcommand.cpp does: "head" (its Head case) "ok X Y Z YAW", or
+    with the headset off "error no head pose (headset off?)", which Socket.ask raises; then "get 1" (its Get
+    case) screen 1's pose, size, curve and pin, here 2 m ahead, flat, facing you. A bare "ok" is no answer it
+    gives to either: remote_anchor, which #50's centre asks on a `remote set`, read it as a pose."""
+    def __init__(self, head=True):
+        self.asked, self.head = [], head
 
     def ask(self, text, timeout=10.0):
         self.asked.append(text)
+        if text == "head":
+            if not self.head:
+                raise RuntimeError("error no head pose (headset off?)")
+            return "ok 0.0000 1.6000 0.0000 0.00"
+        if text == "get 1":
+            return "ok 0.0000 1.6000 -2.0000  1.00000 0.00000 0.00000  0.00000 1.00000 0.00000  0.00000 0.00000 1.00000  1.2000 0.6750 0.000 none"
         return "ok"
 
 
@@ -256,7 +266,15 @@ class Command(test_windows.WindowTest):
         self.assertEqual((self.displays()[-1]["scale"], self.displays()[-1]["pc_app"]), (1.25, "foot"))
 
     def test_remote_set_leaves_a_windows_scale_to_this(self):
+        self.remote_set_leaves_a_windows_scale(head=True)
+
+    def test_remote_set_with_the_headset_off(self):
+        # no head pose: #50's centre still goes (from where the layout was arranged), and the size is set
+        self.remote_set_leaves_a_windows_scale(head=False)
+
+    def remote_set_leaves_a_windows_scale(self, head):
         n = self.opened("--size", "1280x800")
+        self.screens.head = head
         self.run_window("scale", n, "1.5")
         for kv in ("scale=2", "scale=own", "mode=own"):
             with self.assertRaisesRegex(RuntimeError, "a window"):
@@ -264,6 +282,10 @@ class Command(test_windows.WindowTest):
         self.m.remote_command(["set", "linuxpc-window-55aa10", "size=1000x702"])
         d = self.displays()[-1]
         self.assertEqual((d["size"], d["asked_size"], d["scale"]), ([1002, 702], [1000, 702], 1.5))
+        # its PC's centre told (#50), from the head, or with the headset off from where screen 1 is
+        asked = [a for a in self.screens.asked if a.split()[0] in ("head", "get", "centre")]
+        self.assertEqual(asked[:2 if head else 3], ["head", "centre linuxpc.be7eb2c7 none 101"] if head
+                         else ["head", "get 1", "centre linuxpc.be7eb2c7 none 101"])
 
     def test_the_hosts_port_set_again_keeps_them(self):
         n = self.opened("--size", "1280x800")

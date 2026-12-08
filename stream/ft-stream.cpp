@@ -70,8 +70,10 @@
 //     buffers W H FORMAT MODIFIER OFFSET STRIDE    with the three buffers' dmabuf fds
 //                           (SCM_RIGHTS), single plane, FORMAT and MODIFIER in hex
 //     frame I               ring buffer I holds a new picture (the GPU is done with it)
-// It exits when ft-screens closes its end. A Remote Monitor is released then ("Disconnect
-// Monitor"); an existing display holds nothing on the host.
+// It exits when ft-screens closes its end or says "quit". A Remote Monitor is released ("Disconnect
+// Monitor") only when its panel goes ("quit end") or ft-screens is gone, never when it starts over
+// ("quit", a reroute): the host keeps it for the new launch (stream/hostrelease.h). An existing
+// display holds nothing on the host.
 //
 // The host's sound plays here, and with "mic": true on its host in the layout (Frametop Remote
 // Displays: Send my microphone) the Frame's microphone goes back to the host's virtual one; see
@@ -86,6 +88,7 @@
 #include "../conf/ftsock.h"
 #include "host.h"
 #include "hostinput.h"
+#include "hostrelease.h"
 #include "route_settings.h"
 #include "streamkeys.h"
 #include "sharedclip.h"
@@ -997,6 +1000,10 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     int64_t lastReport = MonoNs(), cpu0 = CpuNs(), lastShown = 0, allHeldSince = -1;
     int64_t micCheck = 0;
     int shown = 0, dropped = 0, rested = 0, lastSent = -1;
+    // ft-screens' last word: "quit end" (its panel goes, so this stream ends on purpose) or "quit" (it
+    // starts over); and whether it closed its end without one (it's gone)
+    hostrelease::Quit quit = hostrelease::Quit::kNone;
+    bool viewerGone = false;
     while (!g_stop) {
         pollfd p[3] = {{dec.fd, POLLIN | POLLPRI | POLLOUT, 0}, {g_wake, POLLIN, 0}, {viewer.fd, POLLIN, 0}};
         if (poll(p, 3, 50) > 0 && (p[0].revents & POLLERR)) usleep(1000);
@@ -1037,14 +1044,18 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
                 if (i >= 0 && i < 3) owned[i] = false;
             } else if (msg.rfind("attention ", 0) == 0) {
                 g_hidden = msg == "attention hidden";
-            } else if (msg == "quit") {
+            } else if (const auto q = hostrelease::QuitWord(msg); q != hostrelease::Quit::kNone) {
                 g_stop = 1;
+                quit = hostrelease::Later(quit, q);
             }
         }
         // ft-screens closed its end. (Asking again here once lost whatever came in between:
         // a "release" lost so kept a buffer from the ring for good, and after three the
         // panel froze, 2026-10-07.)
-        if (!open) break;
+        if (!open) {
+            viewerGone = true;
+            break;
+        }
         g_audio.Claim(g_host, MonoNs());
         g_hostin.Tick(MonoNs(), live);
         g_clip.Tick(MonoNs(), [] { return HostFlag(g_host, "clipboard"); });
@@ -1140,9 +1151,34 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     if (!ended) pad.Off();  // its buttons come up on the host (a lost connection drops it anyway)
     LiStopConnection();
     dec.Close();
-    if (appId == kRemoteMonitor) {
+    // ft-screens' last word, read here too when the SIGTERM after it ended the loop first.
+    for (std::string msg; quit != hostrelease::Quit::kEnd;) {
+        if (!viewer.Read(&msg, false)) {
+            viewerGone = true;
+            break;
+        }
+        if (msg.empty()) break;
+        quit = hostrelease::Later(quit, hostrelease::QuitWord(msg));
+    }
+    // Its panel gone on purpose (the headset off, disconnected, put away, removed): its client says so, so
+    // Frametop's Vibepollo releases its monitor and, for its last client, puts the desk layout back now,
+    // not after the grace a lost stream waits (#15). Never for a stream that starts over (new settings, a
+    // resize, a reroute): the host keeps a Remote Monitor for the launch that follows (hostrelease.h).
+    hostrelease::Exit leaving;
+    leaving.remoteMonitor = appId == kRemoteMonitor;
+    leaving.display = appId == kFrametopDisplay;
+    leaving.quit = quit;
+    leaving.viewerGone = viewerGone;
+    leaving.hostEnded = ended != 0;
+    leaving.rerouted = g_rerouted;
+    if (hostrelease::SaysDisconnect(leaving)) {
         code = client.Launch(cfg, kDisconnectMonitor, false, &message);
-        std::printf("release monitor: %d %s\n", code, message.c_str());
+        std::printf("%s: %d %s\n", leaving.remoteMonitor ? "release monitor" : "ended on purpose, told the host", code, message.c_str());
+    } else if (leaving.remoteMonitor) {
+        std::printf("its monitor kept on the host: %s\n", g_rerouted                             ? "moving to a direct address"
+                    : quit == hostrelease::Quit::kRestart ? "starting over"
+                    : ended                               ? "the host ended it"
+                                                          : "lost");
     }
     g_clip.Close();  // a sync under way ends within seconds (the host says no now)
     return ended > 1 ? 1 : 0;

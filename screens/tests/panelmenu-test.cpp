@@ -156,6 +156,27 @@ int main() {
 
     check("rotate and move all are held, the rest clicked", panelmenu::Held(Item::Rotate) && panelmenu::Held(Item::MoveAll) &&
           !panelmenu::Held(Item::Curve) && !panelmenu::Held(Item::Reset) && !panelmenu::Held(Item::BarPosition));
+    // Tilt (#24): a tile beside Rotate, held, only in a row above or below the centre row (Kind::tilts)
+    {
+        panelmenu::Kind above = desktop, aboveWindow = floating;
+        above.tilts = aboveWindow.tilts = true;
+        const auto a = panelmenu::Main(above), w = panelmenu::Main(aboveWindow);
+        check("tilt: not in the centre row", !has(d, Item::Tilt) && !has(f, Item::Tilt));
+        check("tilt: a tile right after rotate, above or below it", a.size() == d.size() + 1 && a[1].item == Item::Rotate && a[2].item == Item::Tilt &&
+                                                                       panelmenu::Tile(Item::Tilt) && w[2].item == Item::Tilt && w[3].item == Item::Dock);
+        check("tilt: held, labelled Tilt", panelmenu::Held(Item::Tilt) && panelmenu::Label({Item::Tilt}) == "Tilt" && !panelmenu::Toggle(Item::Tilt) &&
+                                              !panelmenu::StaysOpen(Item::Tilt, above));
+        // Astra F7: its plan (its whole row's) built only for a page that can show the row, not each tick
+        // while Placement or the edges are open; a Scale page without scales is the main one.
+        panelmenu::Kind scaled = desktop;
+        scaled.scales = true;
+        check("tilt: only the main page shows it", panelmenu::ShowsTilt(panelmenu::Page::Main, desktop, false) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Placement, desktop, true) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Edges, desktop, true) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Edges, desktop, false) &&
+                                                       !panelmenu::ShowsTilt(panelmenu::Page::Scale, scaled, true) &&
+                                                       panelmenu::ShowsTilt(panelmenu::Page::Scale, desktop, true));
+    }
     check("the toggles", panelmenu::Toggle(Item::Curve) && panelmenu::Toggle(Item::StayShown) && panelmenu::Toggle(Item::CentreDisplay) && !panelmenu::Toggle(Item::MoveAll) &&
           !panelmenu::Toggle(Item::Reset));
     // Lock Size (user, 2026-11-29): every panel's, a checked row under Bar Position, above Reset's rule.

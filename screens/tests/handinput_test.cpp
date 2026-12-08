@@ -1521,6 +1521,51 @@ void TestStretchHands() {
     CHECK(r.Count(Event::GrabEnd) == 2 && r.Last(Event::GrabEnd)->lost);
 }
 
+// A panel an edge snap holds elsewhere than the hand has it (vr.cpp's SnapMove: Panel::grip is where the
+// carry put it, pose where it shows, snapped 3 cm lower): the other hand letting go of a stretch takes the
+// carry up again from the grip, not the snapped pose, so the panel isn't left skewed by the snap (#20
+// review). Returns where the right hand's carry has it after; `snapped` false: no snap (pose is the grip).
+Mat RegrabAfterStretch(bool snapped) {
+    Rig r;
+    auto put = [&](const Mat &carry) {
+        r.panels[0].pose = carry;
+        if (snapped) r.panels[0].pose.m[1][3] -= 0.03f, r.panels[0].grip = carry, r.panels[0].hasGrip = true;
+    };
+    for (int k = 0; k < 5; ++k) r.Frame({KnucklesAt(-0.5, 0, 0.01, false, 1), KnucklesAt(0.5, 0, 0.01, true, 2)});
+    const double l[3] = {-0.5, 0, -0.49}, rr[3] = {0.5, 0, -0.49};
+    r.synth.Pinch(0, true, r.t, l, 1);
+    r.synth.Pinch(1, true, r.t, rr, 2);
+    r.Frame({KnucklesAt(-0.5, 0, 0.01, false, 1), KnucklesAt(0.5, 0, 0.01, true, 2)});
+    for (int k = 1; k <= 20; ++k) {
+        const int j = std::min(k, 10);
+        r.Frame({KnucklesAt(-0.5 - 0.01 * j, 0, 0.01, false, 1), KnucklesAt(0.5 + 0.01 * j, 0, 0.01, true, 2)});
+    }
+    if (r.carries.size() != 1) return Mat{};
+    put(r.carries[0].pose), r.panels[0].width = r.carries[0].width;
+    r.synth.Pinch(0, false, r.t, l, 1);
+    {
+        SynthHand o = KnucklesAt(-0.6, 0, 0.01, false, 1);
+        o.open = 1;
+        r.Frame({o, KnucklesAt(0.6, 0, 0.01, true, 2)}), r.Frame({o, KnucklesAt(0.6, 0, 0.01, true, 2)});
+    }
+    Mat last{};
+    for (int k = 1; k <= 20; ++k) {
+        const int j = std::min(k, 10);
+        if (!r.carries.empty()) put(r.carries[0].pose), last = r.carries[0].pose;
+        r.Frame({KnucklesAt(-0.6, 0, 0.01, false, 1), KnucklesAt(0.6, 0.01 * j, 0.01, true, 2)});
+    }
+    if (!r.carries.empty()) last = r.carries[0].pose;
+    return last;
+}
+
+void TestRegrabFromTheGrip() {
+    const Mat plain = RegrabAfterStretch(false), snapped = RegrabAfterStretch(true);
+    CHECK(plain.m[1][1] > 0.5);   // (the run carried it)
+    // the carry goes on from where the hand had it: the same as with no snap, not 3 cm lower
+    NEAR(snapped.m[1][3], plain.m[1][3], 0.005);
+    NEAR(snapped.m[0][3], plain.m[0][3], 0.005);
+}
+
 // Holding through tracking loss (Params::holdLostMs, 2026-10-10): a bar grab carried right at
 // 0.6 m/s (2 cm a frame) loses its hand for `gap` frames mid-carry (or gets glitch frames, or its
 // pinch flickers up), and the hand comes back where it would be. Returns the largest step the panel
@@ -5729,6 +5774,7 @@ int main(int argc, char **argv) {
     TestGrabResize();
     TestGrabResizeCorners();
     TestStretchHands();
+    TestRegrabFromTheGrip();
     TestLetGoStill();
     TestHoldThroughLoss();
     TestForgivingZones();

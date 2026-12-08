@@ -104,6 +104,7 @@ void CarryFollowEnd() {
         SpinForget(i);
         const auto it = g_screens.find(i);
         if (it != g_screens.end() && it->second.Desktop()) screens = true;
+        else if (it != g_screens.end()) ArrangeAfterMove(it->second);   // (a PC's display panel: its KDE layout)
     }
     if (screens) ArrangeDesktopSoon();   // KWin's outputs follow where the screens are
     f.on = f.lockOnly = false, f.rel.clear();
@@ -257,6 +258,7 @@ static void CarryCycle(int step) {
     Screen &old = g_screens[ci], &s = g_screens[next];
     const vr::TrackedDeviceIndex_t dev = old.dragDevice;
     std::printf("screen %d: carry_toggle: %s to screen %d\n", ci + 1, step > 0 ? "Tab" : "Shift+Tab", next + 1);
+    SwapForget(ci);   // (going on to the next isn't a drop: no swap)
     FinishDrag(old, ci), ForgetIfPlacedFar(ci, old);
     Mat p;
     if (g_carryFollow.on && ScreenPose(old, &p)) g_carryFollow.rel[ci] = Mul(inv, p);
@@ -340,6 +342,7 @@ static void CarrySpace(bool face) {
         SpinForget(i);
         if (frame) g_carryFollow.rel[i] = Mul(inv, l);
         if (s.Desktop()) screens = true;
+        else ArrangeAfterMove(s);   // (a PC's display panel: its KDE layout)
     }
     if (screens) ArrangeDesktopSoon();
     std::printf("carry_toggle: %d panel(s) %s (Space%s)\n", n, face ? "facing you" : "levelled", face ? " twice" : "");
@@ -352,9 +355,11 @@ struct CarryUndo {
     Mat pose;
 };
 static std::map<int, CarryUndo> g_carryUndo;
+static std::map<int, edgesnap::Join> g_carryUndoJoins;   // every panel's join when it began (edge snapping)
 
 static void NoteCarryUndo() {
     g_carryUndo.clear();
+    g_carryUndoJoins = JoinsNow();
     for (auto &[i, s] : g_screens) {
         Mat p;
         if (s.visible && s.pinned == kNone && ScreenPose(s, &p)) g_carryUndo[i] = {p};
@@ -362,6 +367,11 @@ static void NoteCarryUndo() {
 }
 
 static void CarryUndoAll() {
+    // the joins as they were too: the let-go below would join it where it snapped, and break its
+    // neighbours' joins to it, and ft-layout hears only how they end up
+    HoldJoinKeeping();
+    for (auto &[i, s] : g_screens)
+        if (s.toggleCarry) s.snapNow = s.kdeSpot = {}, SwapForget(i);   // (nor a swap)
     CarryLetGo("Backspace: back as it was");
     CarryFollowEnd();
     bool screens = false;
@@ -373,9 +383,12 @@ static void CarryUndoAll() {
         SetAbsolute(s, u.pose);
         SpinForget(i);
         if (s.Desktop()) screens = true;
+        else ArrangeAfterMove(s);   // (a PC's display panel: its KDE layout)
     }
+    RestoreJoins(g_carryUndoJoins);
+    KeepHeldJoins();
     if (screens) ArrangeDesktopSoon();
-    g_carryUndo.clear();
+    g_carryUndo.clear(), g_carryUndoJoins.clear();
 }
 
 

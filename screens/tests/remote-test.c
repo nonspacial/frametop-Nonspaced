@@ -32,7 +32,15 @@
 #include "remote.h"
 
 int ft_vr_modifiers(uint32_t f, uint64_t *o, int m) { (void)f, (void)o, (void)m; return 0; }
-bool ft_vr_screen_present(int i, const void *k, const struct ft_dmabuf *b) { (void)i, (void)k, (void)b; return true; }
+// The order the stream-live hooks ran in, all three on one line: "R101 " an input boundary
+// (ft_screens_remote_reset, by number), "L100 " the live hook (ft_vr_remote_live, by index), "P100 " a picture
+// (ft_vr_screen_present, by index: what a row shown again waits for, vrhideslide.cpp's slidewait)
+static char g_order[512];
+static void order(char what, int n) {
+    const size_t at = strlen(g_order);
+    if (at + 8 < sizeof g_order) snprintf(g_order + at, sizeof g_order - at, "%c%d ", what, n);
+}
+bool ft_vr_screen_present(int i, const void *k, const struct ft_dmabuf *b) { (void)k, (void)b, order('P', i); return true; }
 void ft_vr_forget(const void *k) { (void)k; }
 enum ft_attention ft_vr_screen_attention(int i) { (void)i; return FT_HIDDEN; }
 static int g_destroyed;
@@ -40,12 +48,15 @@ void ft_vr_screen_destroy(int i) { (void)i, ++g_destroyed; }
 bool ft_vr_remote_create(int i, const char *l, double m, bool *r) { (void)i, (void)l, (void)m; *r = false; return true; }
 static char g_named[256];   // the last ft_vr_remote_named: "INDEX HOST APP" (the index is the number - 1)
 void ft_vr_remote_named(int i, const char *h, const char *a) { snprintf(g_named, sizeof g_named, "%d %s %s", i, h, a); }
+static char g_live[64];     // each ft_vr_remote_live: "INDEX " (a PC monitor's stream gone live: its centre asked, #50)
+void ft_vr_remote_live(int i) { snprintf(g_live + strlen(g_live), sizeof g_live - strlen(g_live), "%d ", i); order('L', i); }
 
 // compositor.c's hook (ft_screens_remote_reset): each index it was told of, in order, as "101 102 ..."
 static char g_resets[256];
 void ft_screens_remote_reset(int i) {
     const size_t at = strlen(g_resets);
     snprintf(g_resets + at, sizeof g_resets - at, "%s%d", at ? " " : "", i + 1);
+    order('R', i + 1);
 }
 
 static char g_scaled[64];   // the last ft_vr_remote_scale: "INDEX SCALE WxH", "!" for an answer
@@ -84,7 +95,9 @@ static int fake_stream(const char *host, const char *app) {
     }
     if (!strcmp(app, "hang")) signal(SIGTERM, SIG_IGN), alarm(10);  // gone in the end, even if nothing kills it
     else signal(SIGTERM, on_term);
-    const bool slow = !strcmp(app, "slow"), ring = !strcmp(app, "ring"), stall = !strcmp(app, "stall") || ring;
+    // "display:slow" and "display:ring": a PC monitor's stream (ft_vr_remote_live's) that does as "slow" or "ring"
+    const char *kind = !strncmp(app, "display:", 8) ? app + 8 : app;
+    const bool slow = !strcmp(kind, "slow"), ring = !strcmp(kind, "ring"), stall = !strcmp(kind, "stall") || ring;
     if (slow) {   // (what ft-screens says meanwhile waits in the socket, as it would for ft-stream's connection)
         send(3, "state connecting", 16, MSG_NOSIGNAL);
         usleep(200000);
@@ -149,6 +162,15 @@ static int fake_stream(const char *host, const char *app) {
         else if (!strncmp(m, "key ", 4) && strstr(m, " touch")) note("tkey", getpid(), host, app);   // (a touch modifier's)
         else if (!strncmp(m, "key ", 4)) note("key", getpid(), host, app);
         else if (!strncmp(m, "peerkey ", 8)) note("Key", getpid(), host, app);
+        else if (!strcmp(m, "quit")) note("quit", getpid(), host, app);   // (to start over)
+        else if (!strcmp(m, "quit end")) note("Quit", getpid(), host, app);   // (its panel goes)
+    }
+    // what came before the SIGTERM it read too, as ft-stream does on its way out
+    for (char m[256]; open;) {
+        const ssize_t n = recv(3, m, sizeof m - 1, MSG_DONTWAIT);
+        if (n <= 0) break;
+        m[n] = 0;
+        if (!strcmp(m, "quit") || !strcmp(m, "quit end")) note(m[4] ? "Quit" : "quit", getpid(), host, app);
     }
     note("term", getpid(), host, app);
     usleep(300000);  // its Disconnect Monitor
@@ -199,6 +221,8 @@ struct proc {
     // f: focus, b: blur, B: a blur keeping Shift and Alt, m: move, l: leave, p and r: a button
     // pressed and raised, s: scroll, k: key, K: peerkey, t: a touch modifier's key, in order
     char said[32];
+    // how it was asked to end: q "quit" (to start over), Q "quit end" (its panel goes), 0 neither
+    char quit;
     // The "stall" and "ring" apps' keys and buffers given back, in order: "d42 u42 R0 "
     char wire[256];
 };
@@ -233,6 +257,7 @@ static void read_log(void) {
         else if (p && (!strcmp(what, "reaped") || !strcmp(what, "killed"))) p->gone = t, p->killed = what[0] == 'k';
         else if (p && what[0] == '~' && strlen(p->wire) + strlen(what) < sizeof p->wire - 1)
             strcat(strcat(p->wire, what + 1), " ");
+        else if (p && (!strcmp(what, "quit") || !strcmp(what, "Quit"))) p->quit = what[0];
         else if (p && strstr(" focus blur Blur move leave press raise scroll key Key tkey ", spaced(what)) &&
                  strlen(p->said) < sizeof p->said - 1)
             p->said[strlen(p->said)] = what[0];
@@ -319,6 +344,54 @@ static bool named(void) {
     EXPECT(!strcmp(g_named, "100 192.0.2.7 display:X"));
     start(101, "192.0.2.7", "display:Y", 60);
     EXPECT(!strcmp(g_named, "100 192.0.2.7 display:Y"));
+    return true;
+}
+
+// A PC monitor's stream gone live says so once (its PC's centre panel asked again if unknown: #50);
+// a window's or a Mac's doesn't.
+static bool live(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    start(102, "192.0.2.8", "monitor", 60);
+    start(103, "192.0.2.9", "window:0x3", 60);
+    run(400);
+    EXPECT(strstr(g_live, "100 ") && strstr(g_live, "101 ") && !strstr(g_live, "102 "));
+    EXPECT(strlen(g_live) == strlen("100 101 "));   // once each while live
+    return true;
+}
+
+// A PC monitor's stream going live runs the three hooks in one order: its input boundary first (what
+// ft-screens holds there goes from then on, the touch's owed keys reset), then the live hook (its PC's centre
+// panel asked if still unknown, #50), and only then its pictures (a row shown again while it waited opens on
+// the first one, #23's slidewait). One that takes input before it's live ("input", as Moonlight's connection
+// comes up) has its boundary there: a touch's key pressed meanwhile stays held through "live", and live
+// itself resets nothing again. Going live again after a restart runs them again, in the same order.
+static bool monitor_live(void) {
+    start(101, "192.0.2.7", "display:slow", 60);
+    start(102, "192.0.2.8", "display:ring", 60);
+    run(100);                                   // 102: live, its buffers on their way; 101: connecting
+    EXPECT(!strncmp(g_order, "R102 L101 ", 10));   // (102 = index 101: its boundary, then its live hook)
+    ft_remote_touch_key(100, 42, true);         // 101 isn't up yet: nowhere
+    run(250);                                   // 101's "input"
+    EXPECT(strstr(g_order, "R101 ") && !strstr(g_order, "L100 "));
+    ft_remote_touch_key(100, 42, true);         // the touch presses its own again, now it goes
+    run(300);                                   // 101's "state live"; 102's pictures
+    const char *r102 = strstr(g_order, "R102 "), *l101 = strstr(g_order, "L101 "), *p101 = strstr(g_order, "P101 ");
+    const char *r101 = strstr(g_order, "R101 "), *l100 = strstr(g_order, "L100 ");
+    EXPECT(r102 && l101 && p101 && r102 < l101 && l101 < p101);   // boundary, live, then the first picture
+    EXPECT(r101 && l100 && r101 < l100 && !strstr(r101 + 5, "R101 "));   // live reset nothing held since "input"
+    EXPECT(!strcmp(g_live, "101 100 "));         // once each
+    ft_remote_touch_key(100, 42, false);        // its release goes
+    run(100);
+    cmd("remote 101 stop");
+    run(800);
+    read_log();
+    const struct proc *slow = g_nprocs == 2 ? &g_procs[strcmp(g_procs[0].app, "display:slow") ? 1 : 0] : NULL;
+    EXPECT(slow && !strcmp(slow->app, "display:slow") && !strcmp(slow->said, "tt"));
+    // started again: the end's boundary, then the new stream's boundary and live hook, in order once more
+    g_order[0] = 0, g_live[0] = 0;
+    start(101, "192.0.2.7", "display:X", 60);
+    run(200);
+    EXPECT(!strcmp(g_order, "R101 L100 ") && !strcmp(g_live, "100 "));
     return true;
 }
 
@@ -792,6 +865,27 @@ static bool apple_backend(void) {
     return true;
 }
 
+// A panel that goes (`remote N stop`: the headset off, disconnected, put away) tells its ft-stream so ("quit
+// end": a PC monitor's stream then tells its host it ended on purpose, #15); one that starts over (new
+// settings, or `remote N stop again`: a host's or a route's) says only "quit".
+static bool end_or_again(void) {
+    start(101, "192.0.2.7", "display:X", 60);
+    run(300);
+    start(101, "192.0.2.7", "display:X", 30);   // new settings
+    run(1200);
+    cmd("remote 101 stop again");
+    start(101, "192.0.2.7", "display:X", 60);
+    run(1200);
+    cmd("remote 101 stop");
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 3);
+    EXPECT(g_procs[0].quit == 'q');
+    EXPECT(g_procs[1].quit == 'q');
+    EXPECT(g_procs[2].quit == 'Q');
+    return true;
+}
+
 int main(int argc, char **argv) {
     if (argc > 8 && !strcmp(argv[1], "stream")) {
         snprintf(g_log, sizeof g_log, "%s/events.log", getenv("XDG_RUNTIME_DIR"));
@@ -819,11 +913,12 @@ int main(int argc, char **argv) {
         {"other host", other_host},      {"hung ft-stream", hung},       {"focus and blur", focus_blur},
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
-        {"named for its tile", named},
+        {"named for its tile", named}, {"live", live},
         {"apple backend", apple_backend},   {"touch keys and resets", touch_keys_and_resets},
         {"input before live", input_before_live}, {"full socket", full_socket},
         {"release where pressed", release_where_pressed}, {"owed buffers", owed_buffers},
         {"refocus", refocus}, {"guarded alt", guarded_alt}, {"guarded peer alt", guarded_peer_alt}, {"what took", what_took},
+        {"a PC monitor going live", monitor_live}, {"its end or starting over", end_or_again},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

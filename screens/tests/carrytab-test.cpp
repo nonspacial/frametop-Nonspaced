@@ -2,9 +2,9 @@
 // the next panel on the right, Shift+Tab to the left. Shift is a keyboard's, or a touch's on the carried
 // panel's target (vrmods.cpp's ShiftOn, the rule its Ctrl and Alt modes follow), never a touch's on another
 // target. It read only a keyboard's Shift, and a touch's Shift+Tab went right.
-// Built with vrcarry.cpp and vrmods.cpp; what they use of the rest of vr.cpp is stubbed here: three panels in
-// the room, ahead of a head at the origin, and the touch holding what this test says (compositor.c's
-// ft_screens_touch_holds, through touchmods.h).
+// Built with vrcarry.cpp and vrmods.cpp; what they use of the rest of vr.cpp (and of the KDE layout's joins
+// and swap) is stubbed here: three panels in the room, ahead of a head at the origin, and the touch holding
+// what this test says (compositor.c's ft_screens_touch_holds, through touchmods.h).
 #include "../vrpanel.h"
 #include "../vrcarry.h"
 #include "../touchmods.h"
@@ -48,6 +48,13 @@ Mat RayMat(const double *, const double *) { return Identity(); }
 void BarCarry(Screen &, const char *) {}
 void CarrySet(Screen &, const Mat &) {}
 void SendPointer(const std::string &) {}
+// (the KDE layout's: vr.cpp's, vrjoins.cpp's and vrpanelswap.cpp's, which a carry's Tab doesn't reach here)
+void ArrangeAfterMove(const Screen &) {}
+void SwapForget(int) {}
+std::map<int, edgesnap::Join> JoinsNow() { return {}; }
+void RestoreJoins(const std::map<int, edgesnap::Join> &) {}
+void HoldJoinKeeping() {}
+void KeepHeldJoins() {}
 }  // namespace ftvr
 
 using namespace ftvr;

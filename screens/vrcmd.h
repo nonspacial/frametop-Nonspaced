@@ -9,7 +9,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+
+#include "centrepanel.h"   // (kKeep)
+#include "posemath.h"      // (kTiltMaxDeg)
 
 namespace vrcmd {
 
@@ -22,14 +26,15 @@ enum Verb {
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, Join, Joins, KdeSpotSet, Tilt, Centre, Park,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
 
 // Every argument any branch scans, named as in ft_vr_command.
 struct Cmd {
-    int n = 0;
+    int n = 0;                            // the screen; centre: the PC's centre panel (0: none, Screen 1; kKeep)
+    int to = 0;                           // join: the panel it's joined to (-1: none)
     double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, w = 0;
     char word[16] = {}, hand[16] = {};
     float r[12] = {};
@@ -45,12 +50,15 @@ struct Cmd {
     int ms = 0;                           // hold
     int k0 = 0;                           // sub
     int on = 0;                           // minimized
-    int seq = 0;                          // pulled
+    int seq = 0;                          // pulled; kdespot: its question's generation (-1: none)
     int gx = 0, gy = 0;                   // torn
     char mod[16] = {}, b1[16] = {}, b2[16] = {}, b3[16] = {};  // windowdrag
     double da = 0, db = 0;                // carryturn
     char appId[128] = {};                 // floatapp: the window's app (ft-floatd's desktop file name); `on`: "asked"
-    const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ")
+    char host[64] = {};                   // centre: the PC (ft-layout's key for it)
+    bool slide = false;                   // conceal, reveal: "slide", a user's own hide or show: joined rows slide (#23)
+    const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ");
+                                          // centre: the PC's display panels (screen numbers, after the centre's)
 };
 
 // Which of ft_vr_command's handlers (vrcommand.cpp's, or one beside its state) runs a verb: one per
@@ -62,6 +70,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 inline Group GroupOf(Verb v) {
     switch (v) {
     case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock:
+    case Join: case Joins: case KdeSpotSet: case Tilt: case Centre: case Park:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -87,8 +96,35 @@ inline Group GroupOf(Verb v) {
     return NoGroup;
 }
 
+constexpr long kMaxScreen = 100000;   // an overflow guard: ft-screens numbers its panels far below this (remote displays from 101)
+
+// One or more screen numbers (1 to kMaxScreen; none too, with `none`), separated by spaces, and nothing else.
+inline bool ScreenNumbers(const char *s, bool none = false) {
+    int count = 0;
+    while (*s) {
+        while (*s == ' ') ++s;
+        if (!*s) break;
+        if (*s < '1' || *s > '9') return false;
+        char *end = nullptr;
+        if (std::strtol(s, &end, 10) > kMaxScreen || (*end && *end != ' ')) return false;
+        s = end, ++count;
+    }
+    return count > 0 || none;
+}
+
 inline Verb Parse(const char *cmd, Cmd &c) {
     float *r = c.r;
+    // "park N X Y Z YAW PITCH ROLL METRES HEIGHT CURVE": a PC monitor's panel hidden with its monitor put
+    // away has no stream and so no panel: its place kept (as `place` takes it), a ghost its row closes over
+    // until it's shown (#23); w the width, da the height, db the curve; word "keep": a place it has already
+    // stays (a display connected again, the headset back on: #23)
+    if (char more; !std::strncmp(cmd, "park ", 5)) {
+        c.word[0] = 0;
+        const int got = std::sscanf(cmd, "park %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %15s %c", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch,
+                                    &c.roll, &c.w, &c.da, &c.db, c.word, &more);
+        if (got == 10 || (got == 11 && !std::strcmp(c.word, "keep"))) return Park;
+        c.word[0] = 0;
+    }
     if (std::sscanf(cmd, "place %d %lf %lf %lf %lf %lf %lf", &c.n, &c.x, &c.y, &c.z, &c.yaw, &c.pitch, &c.roll) == 7)
         return Place;
     if (std::sscanf(cmd, "width %d %lf", &c.n, &c.w) == 2) return Width;
@@ -103,6 +139,42 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (c.got >= 2) return Pin;
     if (std::sscanf(cmd, "unpin %15s", c.word) == 1) return Unpin;
     if (std::sscanf(cmd, "get %d", &c.n) == 1) return Get;
+    // "join N TO REL POINT": joined to panel TO (edgesnap.h's names); "join N none": not joined; "joins": every join
+    if (std::sscanf(cmd, "join %d %d %15s %15s", &c.n, &c.to, c.word, c.hand) == 4) return Join;
+    if (std::sscanf(cmd, "join %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "none")) return c.to = -1, Join;
+    if (std::strcmp(cmd, "joins") == 0) return Joins;
+    // "tilt N DEGREES": N's row tilted that far toward you (negative: away) about its hinge, as the bar
+    // menu's Tilt would; "tilt N face": facing you again (tiltrow.h). `word` is "face" or empty.
+    if (std::sscanf(cmd, "tilt %d %15s", &c.n, c.word) == 2 && !std::strcmp(c.word, "face")) return Tilt;
+    if (char more; std::sscanf(cmd, "tilt %d %lf %c", &c.n, &c.pitch, &more) == 2 && std::fabs(c.pitch) <= posemath::kTiltMaxDeg)
+        return c.word[0] = 0, Tilt;
+    // "kdespot N TO REL POINT [gen G]" or "kdespot N none [gen G]": ft-layout kde-spot's answer (the KDE
+    // layout's snap point) to the question of generation G (seq; -1 without one: no question's)
+    if (!std::strncmp(cmd, "kdespot ", 8)) {
+        c.seq = -1;
+        int got = std::sscanf(cmd, "kdespot %d %d %15s %15s gen %d", &c.n, &c.to, c.word, c.hand, &c.seq);
+        if (got >= 4) return KdeSpotSet;
+        got = std::sscanf(cmd, "kdespot %d %15s gen %d", &c.n, c.word, &c.seq);
+        if (got >= 2 && !std::strcmp(c.word, "none")) return c.to = -1, KdeSpotSet;
+        c.seq = 0;
+    }
+    // "centre HOST C M...": PC HOST's display panels are M (all of them), going by its primary monitor's panel
+    // C ("none": Screen 1; "keep": as it was, ft-layout couldn't ask the PC), as ft-layout tells it
+    // (centrepanel.h). Screen numbers from 1; none at all only with keep (the PC has no display panels).
+    if (!std::strncmp(cmd, "centre ", 7)) {
+        int at = 0, end = 0;
+        if (std::sscanf(cmd, "centre %63[A-Za-z0-9._:-]%n %15s %n", c.host, &end, c.word, &at) == 2 && cmd[end] == ' ' && at > 0) {
+            char *last = nullptr;
+            const long n = std::strtol(c.word, &last, 10);
+            const bool keep = !std::strcmp(c.word, "keep");
+            if (ScreenNumbers(cmd + at, keep)) {
+                if (keep) return c.n = centrepanel::kKeep, c.rest = cmd + at, Centre;
+                if (!std::strcmp(c.word, "none")) return c.n = 0, c.rest = cmd + at, Centre;
+                if (last && !*last && n > 0 && n <= kMaxScreen) return c.n = int(n), c.rest = cmd + at, Centre;
+            }
+        }
+        c.word[0] = c.host[0] = 0;
+    }
     if (std::strncmp(cmd, "screens", 7) == 0) return Screens;
     if (std::strcmp(cmd, "universe") == 0) return Universe;
     // "recentre", or "recentre N DEGREES": the screen the rest go by, and where the layout has it round you
@@ -119,7 +191,14 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "gesture %15s %lf", c.hand, &c.w) == 2) return Gesture;
     if (std::strcmp(cmd, "gamepadpill") == 0) return GamepadPill;
     if (std::strncmp(cmd, "concealed", 9) == 0) return Concealed;
-    if (std::sscanf(cmd, "conceal %15s", c.word) == 1 || std::sscanf(cmd, "reveal %15s", c.word) == 1) return ConcealReveal;
+    // "conceal N|all [slide]", "reveal N|all [slide]": slide, the user's own (ft-layout hide, Frametop Settings), so
+    // the joined rows close up or open out (#23); a profile's or desktopless mode's slides nothing
+    if (!std::strncmp(cmd, "conceal ", 8) || !std::strncmp(cmd, "reveal ", 7)) {
+        char extra[16] = {}, more = 0;
+        const int got = std::sscanf(std::strchr(cmd, ' ') + 1, "%15s %15s %c", c.word, extra, &more);
+        c.slide = got == 2 && !std::strcmp(extra, "slide");
+        if (got == 1 || c.slide) return ConcealReveal;
+    }
     if (!std::strncmp(cmd, "hide", 4) || !std::strncmp(cmd, "show", 4) || !std::strncmp(cmd, "toggle", 6))
         return HideShowToggle;
     if (std::sscanf(cmd, "pause %15s", c.word) == 1) return Pause;
@@ -162,7 +241,10 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "carry take %d", &c.n) == 1) return CarryTake;
     if (std::sscanf(cmd, "carryturn %lf %lf", &c.da, &c.db) == 2) return CarryTurn;
     if (std::sscanf(cmd, "carry %d", &c.n) == 1) return Carry;
-    if (std::strcmp(cmd, "up") == 0) return Up;
+    // "up", or "up lost": the pointer helper's release of a hand ray's press, lost when the hand or the ray
+    // went (not a drop: a swap armed isn't made, vrpanelswap.cpp)
+    if (std::strcmp(cmd, "up") == 0) return c.word[0] = 0, Up;
+    if (std::strcmp(cmd, "up lost") == 0) return std::strcpy(c.word, "lost"), Up;
     if (std::sscanf(cmd, "windowdrag %15s %15s %15s %15s", c.mod, c.b1, c.b2, c.b3) == 4) return WindowDrag;
     if (std::sscanf(cmd, "pulled %d %lf %lf %d", &c.n, &c.x, &c.y, &c.seq) >= 3) return Pulled;   // (no SEQ: 0, refused)
     if (!std::strncmp(cmd, "spin ", 5)) return Spin;

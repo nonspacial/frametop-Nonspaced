@@ -40,14 +40,17 @@ int main() {
         {"hold 5 250", Hold}, {"unfloat 5", Unfloat}, {"pose 5 1 0 0 0 0 1 0 1.6 0 0 1 -1", Pose},
         {"sub 5 1 10 20 300 200", Sub}, {"sub 5 1 off", Sub}, {"minimized 5 1", Minimized},
         {"moving 5 1", Moving}, {"torn 5 100 200", Torn}, {"carry toggle", CarryToggle}, {"carry take 5", CarryTake},
-        {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up},
+        {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up}, {"up lost", Up},
         {"windowdrag meta move resize none", WindowDrag}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
         {"shift 0.25 -1.5 30", Shift}, {"shift back", ShiftBack}, {"recentre 1 0.00", Recentre},
         {"arrangedfrom", ArrangedFrom}, {"arrangedfrom 0.5000 1.6000 -0.2000 25.00", ArrangedFrom},
         {"anchor focused toggle", Anchor}, {"stay 2 on", Stay}, {"tile left", Tile}, {"tiles", Tiles},
         {"tiles set 1 tile 0 0 0 1 1 1 0", Tiles}, {"floatapp 5 org.kde.dolphin", FloatApp},
         {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
-        {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock},
+        {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock}, {"join 2 1 right top", Join}, {"join 2 none", Join},
+        {"joins", Joins}, {"kdespot 2 1 above right", KdeSpotSet}, {"kdespot 2 none", KdeSpotSet},
+        {"kdespot 2 1 above right gen 3", KdeSpotSet}, {"kdespot 2 none gen 3", KdeSpotSet},
+        {"tilt 4 15", Tilt}, {"tilt 4 face", Tilt}, {"centre 192.0.2.7:0 102 101 102 103", Centre}, {"centre pc none 111 112", Centre}, {"centre pc keep", Centre},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -105,10 +108,33 @@ int main() {
     check("curve 1 maybe: neither", V("curve 1 maybe") == Unknown);
     check("curve with a long word: %7s stops at 7, so not off", V("curve 1 offoffoff") == Unknown);
     check("pin with one word is no pin", V("pin all") == Unknown);
+    // the pointer helper's release of a hand ray's press: "up lost" when the hand or the ray went (no swap: #21)
+    check("up: not lost", Parse("up", c) == Up && c.word[0] == 0);
+    check("up lost", Parse("up lost", c) == Up && !std::strcmp(c.word, "lost"));
+    check("up with another word: unknown", V("up high") == Unknown);
     check("head is a prefix: headset is head", V("headset") == Head);
     check("reach is the whole word", V("reach") == Reach && V("reaches") == Unknown && V("reach 1") == Unknown && GroupOf(Reach) == ReadoutGroup);
     check("screens and state are prefixes", V("screens please") == Screens && V("statex") == State);
     check("concealed before conceal", V("concealed 2") == Concealed);
+    // a user's own hide slides the rows (#23): "conceal N slide", "reveal N slide"; without it (a profile,
+    // desktopless) nothing slides
+    c = {};
+    check("conceal 2: no slide", Parse("conceal 2", c) == ConcealReveal && !std::strcmp(c.word, "2") && !c.slide);
+    check("conceal 2 slide", Parse("conceal 2 slide", c) == ConcealReveal && !std::strcmp(c.word, "2") && c.slide);
+    check("reveal all slide", Parse("reveal all slide", c) == ConcealReveal && !std::strcmp(c.word, "all") && c.slide);
+    check("...not the last command's", Parse("reveal 3", c) == ConcealReveal && !c.slide);
+    // a hidden PC monitor's panel with no stream: its place kept, a ghost for its row (#23)
+    c = {};
+    check("park 101 x y z yaw pitch roll metres height curve",
+          Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2", c) == Park && c.n == 101 && near(c.x, 0.5) && near(c.yaw, 10) &&
+              near(c.pitch, -5) && near(c.w, 1.536) && near(c.da, 0.864) && near(c.db, 2) && GroupOf(Park) == PanelGroup);
+    c = {};
+    check("park ... keep: a place it has already stays (#23)", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 keep", c) == Park &&
+                                                                               !std::strcmp(c.word, "keep"));
+    check("...without it, none", Parse("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2", c) == Park && !c.word[0]);
+    check("park with another word: unknown", V("park 101 0.5 1.6 -2 10 -5 0 1.536 0.864 2 maybe") == Unknown);
+    check("park needs every number", V("park 101 0.5 1.6 -2 10 -5 0 1.5 0.8") == Unknown && V("park 101 a 1.6 -2 10 -5 0 1.5 0.8 0") == Unknown);
+    check("conceal 2 with another word: unknown", V("conceal 2 sideways") == Unknown && V("conceal 2 slide more") == Unknown);
     check("hide, show, toggle are prefixes", V("hidex") == HideShowToggle && V("toggled") == HideShowToggle);
     check("hold needs its two numbers", V("hold 1 2") == Hold && V("hold") == Unknown);
     check("spindistance is no spin; spin needs its space", V("spindistance x") == Unknown && V("spin") == Unknown);
@@ -177,6 +203,32 @@ int main() {
                                                        Parse("sizelock 3 off", t) == SizeLock && !std::strcmp(t.word, "off")); }
     check("sizelock: on or off is needed", V("sizelock 3") == Unknown && V("sizelock 3 maybe") == Unknown);
     check("groups: a hand-set curve and the size lock are panels'", GroupOf(CurveSet) == PanelGroup && GroupOf(SizeLock) == PanelGroup);
+    { Cmd t; check("join: panel, the one it's joined to, where and at which snap point",
+                   Parse("join 3 101 above left", t) == Join && t.n == 3 && t.to == 101 && !std::strcmp(t.word, "above") && !std::strcmp(t.hand, "left")); }
+    { Cmd t; check("join none: not joined", Parse("join 3 none", t) == Join && t.n == 3 && t.to == -1); }
+    check("join: a place and a point, or none", V("join 3") == Unknown && V("join 3 2 above") == Unknown && V("join 3 nothing") == Unknown);
+    { Cmd t; check("kdespot: the screen, the one under it, above or below, the snap point",
+                   Parse("kdespot 2 1 above right", t) == KdeSpotSet && t.n == 2 && t.to == 1 && !std::strcmp(t.word, "above") && !std::strcmp(t.hand, "right")); }
+    { Cmd t; check("kdespot none", Parse("kdespot 2 none", t) == KdeSpotSet && t.to == -1 && t.seq == -1); }
+    { Cmd t; check("centre: the PC, its centre panel, then its display panels", Parse("centre 192.0.2.7:0 102 101 102 103", t) == Centre &&
+                   !std::strcmp(t.host, "192.0.2.7:0") && t.n == 102 && t.rest && !std::strcmp(t.rest, "101 102 103")); }
+    { Cmd t; check("centre none: Screen 1", Parse("centre pc none 111 112", t) == Centre && t.n == 0 && t.rest && !std::strcmp(t.rest, "111 112")); }
+    { Cmd t; check("centre keep: the PC didn't answer, its panels alone (none: no panels)", Parse("centre pc keep 111", t) == Centre &&
+                   t.n == centrepanel::kKeep && !std::strcmp(t.rest, "111") && Parse("centre pc keep", t) == Centre && !*t.rest); }
+    check("centre: a PC, a screen, none or keep, and screen numbers", V("centre 102 101") == Unknown && V("centre pc 102") == Unknown &&
+          V("centre pc x 101") == Unknown && V("centre pc 0 101") == Unknown && V("centre pc 102 101 x") == Unknown &&
+          V("centre pc 102 -1") == Unknown && V("centrex pc 1 2") == Unknown && V("centre") == Unknown && V("centre pc") == Unknown &&
+          V("centre pc 102 100001") == Unknown && V("centre pc 100001 101") == Unknown && V("centre p/c none 101") == Unknown);
+    { Cmd t; check("kdespot: the question's generation, said back", Parse("kdespot 2 1 below left gen 12", t) == KdeSpotSet && t.to == 1 &&
+                                                                         !std::strcmp(t.hand, "left") && t.seq == 12 &&
+                                                                         Parse("kdespot 2 none gen 13", t) == KdeSpotSet && t.to == -1 && t.seq == 13); }
+    { Cmd t; check("kdespot without one: none to match", Parse("kdespot 2 1 below left", t) == KdeSpotSet && t.seq == -1); }
+    check("groups: joins are panels'", GroupOf(Join) == PanelGroup && GroupOf(Joins) == PanelGroup && GroupOf(KdeSpotSet) == PanelGroup);
+    { Cmd t; check("tilt: panel and degrees toward you", Parse("tilt 4 -12.5", t) == Tilt && t.n == 4 && near(t.pitch, -12.5) && !t.word[0]); }
+    { Cmd t; check("tilt face: facing you again", Parse("tilt 4 face", t) == Tilt && t.n == 4 && !std::strcmp(t.word, "face")); }
+    check("tilt: degrees or face, no more than a hold's 75, nothing after", V("tilt 4") == Unknown && V("tilt 4 up") == Unknown &&
+                                                                             V("tilt 4 75") == Tilt && V("tilt 4 -76") == Unknown && V("tilt 4 10 x") == Unknown);
+    check("groups: tilt is a panel's", GroupOf(Tilt) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 
     // Which handler runs each verb (ft_vr_command's dispatch): every verb has one, Unknown none.

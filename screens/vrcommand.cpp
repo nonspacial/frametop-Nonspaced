@@ -50,6 +50,17 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     float(&r)[12] = parsed.r;
     const int got = parsed.got;
     switch (verb) {
+    case vrcmd::Park: {
+        // a PC monitor's panel hidden with its monitor put away, no stream (#23): its place kept
+        if (n < 1 || !(parsed.w > 0 && parsed.da > 0 && parsed.db >= 0))
+            return (void)std::snprintf(reply, size, "error park <screen> x y z yaw pitch roll metres height curve");
+        const bool keep = !std::strcmp(word, "keep");   // (a place it has already stays)
+        bool kept = false;
+        if (!ParkHidden(n - 1, PanelPose(x, y, z, yaw, pitch, roll), parsed.w, parsed.da, parsed.db, keep, &kept))
+            return (void)std::snprintf(reply, size, "error screen %d has its panel: place it", n);
+        std::snprintf(reply, size, kept ? "ok kept" : "ok");
+        return;
+    }
     case vrcmd::Place: {
         Screen *s = Find(n);
         if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
@@ -166,6 +177,50 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
             if (s.pinned != kNone && ScreenPose(s, &p)) SetAbsolute(s, p);
         });
         std::snprintf(reply, size, found ? "ok" : "error no such screen");
+        return;
+    }
+    case vrcmd::Join: {
+        // a panel's join (edgesnap.h): ft-layout gives back the ones the layout file kept
+        edgesnap::Join j;
+        if (parsed.to >= 0) {
+            j.to = parsed.to - 1;
+            if (!edgesnap::Parse(word, &j.rel) || !edgesnap::Parse(hand, &j.point) || !edgesnap::Fits(j.rel, j.point))
+                return (void)std::snprintf(reply, size, "error join <screen> <screen> left|right|above|below <snap point>, or none");
+        }
+        if (!SetJoin(n - 1, j)) return (void)std::snprintf(reply, size, "error no such screen, or joined to itself");
+        std::snprintf(reply, size, "ok");
+        return;
+    }
+    case vrcmd::Joins:
+        std::snprintf(reply, size, "%s", JoinsReply().c_str());
+        return;
+    case vrcmd::Tilt: {
+        // the bar menu's Tilt, at once (vrtilt.cpp): refused in the centre row
+        std::string why;
+        const bool ok = word[0] ? TiltFace(n - 1, "command", &why) : TiltBy(n - 1, pitch, "command", &why);
+        if (!ok) return (void)std::snprintf(reply, size, "error %s", why.c_str());
+        std::snprintf(reply, size, "ok");
+        return;
+    }
+    case vrcmd::Centre: {
+        // a PC's centre panel (centrepanel.h), from ft-layout: its display panels' swaps and slides go from it
+        int centre = -1;
+        std::vector<int> members;
+        if (!centrepanel::FromWord(n, parsed.rest, &centre, &members))
+            return (void)std::snprintf(reply, size, "error centre: the centre panel isn't one of its PC's panels");
+        TellCentre(parsed.host, centre, members);
+        std::snprintf(reply, size, "ok");
+        return;
+    }
+    case vrcmd::KdeSpotSet: {
+        edgesnap::Join j;
+        if (parsed.to >= 0) {
+            j.to = parsed.to - 1;
+            if (!edgesnap::Parse(word, &j.rel) || !edgesnap::Parse(hand, &j.point))
+                return (void)std::snprintf(reply, size, "error kdespot <screen> <screen> above|below left|centre|right, or none");
+        }
+        if (!SetKdeSpot(n - 1, j, parsed.seq)) return (void)std::snprintf(reply, size, "error kdespot: no such screen, or not above or below");
+        std::snprintf(reply, size, "ok");
         return;
     }
     case vrcmd::Get: {
@@ -331,8 +386,12 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
         const Screen *one = std::strcmp(word, "all") ? Find(std::atoi(word)) : nullptr;
         if (std::strcmp(word, "all") && (!one || one->floating))
             return (void)std::snprintf(reply, size, "error no screen %s", word);
-        EachScreen(word, [&](Screen &s) { s.alone = hide; });
+        std::vector<int> each;
+        EachScreen(word, [&](Screen &s) { s.alone = hide, each.push_back(ScreenIndexOf(s)); });
         UpdateVisibility();
+        // the user's own hide or show: joined rows close up or open out, and KDE follows (#23, vrhideslide.cpp)
+        if (parsed.slide)
+            for (int i : each) SlideHidden(i, !hide);
         std::snprintf(reply, size, "ok");
         return;
     }
@@ -352,6 +411,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
             if (on != g_paused)
                 std::printf("%s\n", on ? "paused for a VR game: everything hidden, KWin slowed down" : "resumed");
             if (on && !g_paused) {   // a carry doesn't go on through a game (the helper would keep the laser)
+                for (const auto &[i, o] : g_screens)
+                    if (o.toggleCarry) SwapForget(i);   // (a game took it, not a drop: no swap)
                 CarryLetGo("paused");
                 LayoutLetGo("paused");
                 CarryFollowEnd();
@@ -431,6 +492,20 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //                             device->screen transform (rows of a 3x4). The dashboard not seen yet
 //                             this run: "ok waiting for the dashboard to open" (it goes on when it does)
 //   unpin <screen|all>
+//   join <screen> <screen> left|right|above|below top|centre|bottom|left|right   joined to that one: beside
+//                             it at its top edge, centre or bottom edge, or above or below it at its left
+//                             edge, centre or right edge (edgesnap.h; it isn't moved). join <screen> none
+//   kdespot <screen> <screen> above|below left|centre|right [gen G], or kdespot <screen> none [gen G]   (ft-layout
+//                    kde-spot's answer to question G) where the KDE layout rule puts a dragged desktop screen: its
+//                    glow on the one under it. Only the answer to the question waiting now is taken
+//   centre <pc> <screen>|none|keep [<screen>...]   (ft-layout) PC <pc>'s display panels, all of them, go by
+//                    its primary monitor's panel (none: Screen 1; keep: as it was, the PC not asked): their
+//                    swaps and resizes' slides go out from it (centrepanel.h)
+//   tilt <screen> <degrees>|face   its joined row tilted that far toward you (negative: away), about its
+//                    edge nearest the centre row, the rows further out riding along, or facing you again:
+//                    the bar menu's Tilt at once (vrtilt.cpp, tiltrow.h). "error ..." in the centre row
+//   joins         -> "ok N:TO:REL:POINT ... glow N:TO:REL:POINT kde TO:REL:POINT"   each join; the snap a hand
+//                    has now and the KDE layout's snap point on the desktop screen under it ("-": none)
 //   get <screen>  -> "ok x y z  xx xy xz  yx yy yz  zx zy zz  width height curve pin
 //                     [12 numbers: device->screen, when pinned]"   (pin: none|left|right|head|dashboard)
 //   screens       -> "ok <count> <index>:<pixels w>x<h>:<metres> ..."
@@ -447,7 +522,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   wrist <degrees>           a pinned screen shows while you see its front within this
 //   gesture <left|right> <degrees>   the gesture mode: look within this of that controller
 //   hide | show | toggle      the manual switch (see g_manual)
-//   conceal <screen|all> | reveal <screen|all>   a screen hidden on its own, whatever the mode
+//   conceal <screen|all> [slide] | reveal <screen|all> [slide]   a screen hidden on its own, whatever the mode;
+//                 slide: the user's own, so its joined row closes up or opens out (#23)
 //   concealed     -> "ok [<screen> ...]"   the screens hidden on their own
 //   controllers always|outside_games|dashboard   when controllers' lasers work the screens
 //   steamvrmode <gamepad 0|1> <theater app id|0> 0 [<steam page in theater 0|1> [<game in theater app id|0>]]   ft-dashpatch:

@@ -7,8 +7,10 @@
 #include "barhit.h"
 #include "barside.h"
 #include "battery.h"
+#include "centrepanel.h"
 #include "dashanchor.h"
 #include "dashtiles.h"
+#include "edgesnap.h"
 #include "fillround.h"
 #include "gsforward.h"
 #include "handinput.h"
@@ -58,7 +60,7 @@ inline Mat PanelPose(double x, double y, double z, double yawDeg, double pitchDe
     return posemath::PanelPose<Mat>(x, y, z, yawDeg, pitchDeg, rollDeg);
 }
 
-enum class Drag { None, Move, Resize, Roll };
+enum class Drag { None, Move, Resize, Roll, Tilt };   // (Tilt: a row tilted from the bar menu, vrtilt.cpp)
 enum class Mode { Always, Dashboard, Gesture, Toggle };
 enum class Lasers { Always, OutsideGames, Dashboard };
 enum class InGames { Visible, Hide };
@@ -70,7 +72,7 @@ constexpr double kMinWidth = 0.15;
 constexpr double kFade = 10;         // degrees over which a pinned screen fades out
 constexpr double kRollSnap = 2.5;    // degrees from level where rolling snaps level
 constexpr double kRollTap = 3;       // degrees: Rotate pressed and turned less than this is a click (levels it),
-constexpr double kRollTapM = 0.015;  // ...or less than this far round (metres, at its lever: RollLever)
+constexpr double kRollTapM = posemath::kLeverTapM;  // ...or less than this far round (metres, at its lever: RollLever)
 constexpr float kChromeIdle = 0.55f; // the controls' opacity without a laser on them
 constexpr long kControlsLinger = 35; // ticks (~0.4 s) the controls stay after a laser leaves
 constexpr long kAimLinger = 25;      // ticks (~0.3 s) a panel keeps the laser on after the aim leaves it
@@ -224,6 +226,12 @@ struct Screen {
     // (Ctrl held): it moves in carryPlane's plane; 2 (Alt held): it turns about its centre, at carryAt.
     bool toggleCarry = false;
     bool layoutHeld = false;      // Move All Windows is held from its menu: every panel goes with it (vrlayoutgrab.cpp)
+    // Edge snapping (edgesnap.h, vredgesnap.cpp): joined to a neighbour (the panel's index, its snap point),
+    // kept from the last time it was let go snapped (or told: `join`); and while a hand moves it, the snap
+    // it has now and the KDE layout's snap point on the panel under it (the glow's).
+    edgesnap::Join join, snapNow, kdeSpot;
+    Mat snapRaw{};                // ...while snapNow is on: where the hand has it (a re-grab starts there: GripPose)
+    uint64_t dragGen = 0;         // each drag's own number (StartDrag, StartHandDrag): a swap's hover is one drag's (vrpanelswap.cpp)
     int carryMode = 0;
     double carryDist = 0, carryAt[3] = {};
     double carryEye[3] = {};      // the sphere's centre (no modifier): the eyes when the carry or this mode began
@@ -349,6 +357,7 @@ void SetAbsolute(Screen &s, const Mat &pose, uint64_t universe = 0);
 void ApplyCurve(const Screen &s);
 void CapCurve(Screen &s);
 void FitCurve(Screen &s);
+double FittedCurveAt(const Screen &s, const Mat &p, const Mat &head);   // the radius FitCurve gives it at pose p
 void SetCurveRadius(Screen &s, double radius);        // a radius set by hand, 0 = automatic (`curveset`)
 double CurveFor(const Screen &s, double automatic);   // the radius a curve of `automatic` gets: the one set by hand, if any
 void KeepCorner(Screen &s, double oldW, double oldH);
@@ -501,6 +510,126 @@ void SizeLockKnown(int i, const std::string &key);   // its key now: locked, if 
 void SizeLockGone(int i);
 bool SetSizeLock(int i, bool on, const char *by);   // false: no such panel
 void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, with nothing to aim at
+// vredgesnap.cpp: edge snapping (edgesnap.h). SnapMove, just before SetAbsolute on a hand's move: *p, where
+// the hand has the panel, snapped to a neighbour's edge within 5 cm (`how` that doesn't snap, or none near:
+// as it is). SnapDropped, on the drop (after EndDrag): the panel is joined at `snapped` (none: not joined),
+// placed on it again (its curve may have been fitted), and joins to it that no longer hold are broken; the
+// layout file keeps them (`ft-layout join`). UpdateSnapGlow, each tick: the snap point's short bars.
+void SnapMove(Screen &s, int index, edgesnap::Move how, Mat *p);
+void SnapDropped(Screen &s, int index, const edgesnap::Join &snapped);
+void UpdateSnapGlow();
+// A let-go's rewind (hand input's Settle) to `to`: the drop decided again there, snapped or not, so the
+// pose and the join agree.
+void SnapSettle(Screen &s, int index, const Mat &to);
+// ...or, before its drop (FinishDrag), the panel put at `to` snapped there or not: the drop decides from it.
+void SnapRewound(Screen &s, int index, const Mat &to);
+// Where the hand has it: snapped, the pose before the snap; else where it is. A carry taken up again
+// (Meta+A's Ctrl or Alt, hand input's Panel::grip) starts there.
+bool GripPose(const Screen &s, Mat *out);
+int SnappingNow();   // the panel a hand has snapped now (its glow and `joins`'s), or -1
+// Every panel's join now, and back to those (a cancelled carry: vrcarry.cpp). Between HoldJoinKeeping and
+// KeepHeldJoins, what changes isn't told to ft-layout until the end, once, as it is then.
+std::map<int, edgesnap::Join> JoinsNow();
+void RestoreJoins(const std::map<int, edgesnap::Join> &was);
+void HoldJoinKeeping();
+void KeepHeldJoins();
+bool SetJoin(int index, const edgesnap::Join &j);   // `join`: false, no such panel (or j's isn't)
+bool SetKdeSpot(int index, const edgesnap::Join &j, int gen);   // `kdespot`, ft-layout's answer to question `gen`: false, no such panel (or j's isn't)
+void KdeSpotForget();   // a question waiting for it is forgotten: its answer is late (a drop, a two-hand turn)
+std::string JoinsReply();                           // `joins`
+bool SetSnapGlowColor(const char *hex);             // SNAP_GLOW_COLOR, #RRGGBB: false, not one
+// The panels a snap can go to (in the room, shown, not tiles or glued or pinned), as the snap sees them;
+// and after panels moved without a hand (a tilt): their joins kept where they still hold, broken where
+// not, and the layout file told.
+std::vector<edgesnap::Panel<Mat>> RoomPanels();
+void JoinsAfterMove(const std::vector<int> &moved);
+// vrtilt.cpp: the bar menu's Tilt (tiltrow.h). TiltOffered: panel i's row can tilt (not the centre row).
+// TiltBegin, from StartDrag's Drag::Tilt: false, it can't (why printed). UpdateTilt each tick while held;
+// TiltClick: let go without turning it; TiltEnded, from EndDrag: its joins kept or broken. TiltFace (a
+// click, a fingertip's tap, `tilt N face`) and TiltBy (`tilt N DEGREES`): at once; false, it can't (*why).
+bool TiltOffered(int i);
+bool TiltBegin(Screen &s, int i, vr::TrackedDeviceIndex_t dev);
+void UpdateTilt(Screen &s, int i);
+bool TiltClick(int i);
+void TiltEnded(int i);
+bool TiltFace(int i, const char *by, std::string *why = nullptr);
+bool TiltBy(int i, double towardDeg, const char *by, std::string *why = nullptr);
+uint32_t SnapGlowColor();
+// ...for a swap: the panels a snap can go to but panel `index`, how a snap sees panel `index` at p, and
+// the joins of `changed` to ft-layout, in one run.
+std::vector<edgesnap::Panel<Mat>> SnapOthers(int index);
+edgesnap::Panel<Mat> SnapPanelAt(int index, const Screen &s, const Mat &p);
+void KeepJoins(const std::vector<int> &changed);
+// vrpanelswap.cpp: swapping two panels (panelswap.h). SwapHover, from SnapMove on each hand's move: true
+// while the panel is over another's inner half (no edge snap then), arming a swap after half a second;
+// SwapArmed, the panel it would swap with now (-1: none). SwapTake as a move is let go (before EndDrag,
+// whose SwapForget forgets the drag's hover; a release that isn't a deliberate drop calls it first: no
+// swap), and
+// SwapDropped after it: the two swapped and their joined
+// neighbours placed again (false: no swap, dropped as it is). UpdateSwapGlow (from UpdateSnapGlow): the
+// target's dim glow.
+struct SwapDrop {
+    int with = -1;      // the panel to swap with (-1: none armed)
+    Mat from{};         // where the dropped panel was when the hand took it
+    double fromCurve = 0;   // ...and its curve then (EndDrag has refitted it by the drop)
+};
+bool SwapHover(Screen &s, int index, edgesnap::Move how, const Mat &raw);
+int SwapArmed(int index);
+SwapDrop SwapTake(int index);
+void SwapForget(int index);
+void SwapForgetBy(vr::TrackedDeviceIndex_t dev);   // ...for the panels device `dev` drags (it went away)
+void SwapRestart(int index);   // a two-hand turn begun: the hover starts again (where its drag began kept)
+bool SwapDropped(Screen &s, int index, const SwapDrop &d);
+void UpdateSwapGlow();
+// vrjoins.cpp: what a swap and a resize's slide share. HeadPoint, where the head is; FreePanels, the panels
+// a snap can go to but `index` (-1: all) that no hand has; CentrePanelsFor, the centre panels a swap or slide
+// from panel `index` goes by (centrepanel.h: its own, a PC's display panel's its PC's primary monitor's
+// panel, else Screen 1; -1 none in the room; with standIn, one hidden on its own stood in for by the panel
+// of its layout joined to it nearest its centre point, beside it first, #23), its own's centre point in out
+// (none: the head at eye);
+// TellCentre, PC host's display panels and their centre panel (`centre`, from ft-layout; -1: Screen 1;
+// centrepanel::kKeep: as it was; a display panel's stream gone live sends its PC's layout again, which
+// tells it: vr.cpp's ft_vr_remote_live); JudgeLater, joins with an end hidden, judged once both are shown (JudgeDeferred, each
+// tick: joinslide::Judge).
+bool HeadPoint(double out[3]);
+std::vector<edgesnap::Panel<Mat>> FreePanels(int index);
+centrepanel::Centres CentrePanelsFor(int index, const double eye[3], double out[3], bool standIn = true);
+void TellCentre(const std::string &host, int centre, const std::vector<int> &members);
+void JudgeLater(const std::map<int, edgesnap::Join> &deferred);
+void JudgeDeferred();
+// vrhideslide.cpp: a panel hidden on its own (`conceal N slide`) closes its joined row up toward the centre
+// panel, and shown again (`reveal N slide`) opens it back out (#23, joinslide.h's HideSlide); KDE follows.
+void SlideHidden(int index, bool shown);
+// ...each tick: a panel shown again before its picture was up slides once it is (slidewait.h, #23).
+void UpdateHiddenSlides();
+// vr.cpp: the remote panels parked hidden on their own (a PC monitor's panel put away while it's hidden: its
+// stream stopped, so ft-screens keeps only its place), a removed one's too; their joins added to *joins.
+std::vector<edgesnap::Panel<Mat>> ParkedHidden(std::map<int, edgesnap::Join> *joins);
+// vr.cpp: a parked panel's join (false: none parked there, or its panel's back), and setting it: a swap
+// re-points one, ft-layout gives it back (`join`), and showing it takes it (#23). ParkHidden: `park`,
+// a PC monitor's panel hidden with no stream since this run began kept at pose (#23); false, its
+// panel's there.
+bool ParkedJoin(int index, edgesnap::Join *j);
+bool SetParkedJoin(int index, const edgesnap::Join &j);
+bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep = false, bool *kept = nullptr);
+// vrjoins.cpp: a re-placing's join for panel i, on its panel or, put away, where it's parked (#23);
+// false, neither.
+bool TakeJoin(int i, const edgesnap::Join &j);
+// vrjoins.cpp: ParkedHidden's that are still a PC's display panels (one removed since isn't): the ghosts.
+std::vector<edgesnap::Panel<Mat>> PutAwayPanels(std::map<int, edgesnap::Join> *joins);
+// vrjoins.cpp: every panel hidden on its own a joined row closes over, as ghosts (a hide's slide, a resize's,
+// a swap: joinslide::WithGhosts), PutAwayPanels' among them, their joins added to *joins.
+std::vector<edgesnap::Panel<Mat>> GhostPanels(std::map<int, edgesnap::Join> *joins);
+// vrresizeslide.cpp: a joined panel resized slides its neighbours (joinslide.h). ResizeBegan, a user's
+// resize starting (it as it was then). ResizeLetGo, that resize let go (FinishDrag, the fists' stretch):
+// true when the panel's joined, so the caller doesn't turn it to face you (that would pull it off its join);
+// if its size changed, its group slides on the next tick, with any other let go with it (a grab between two). ResizeWheeled, before a wheel's step of its size: it slides once
+// that rests, if the size changed. A size still settling (an answer, a picture) is watched, and slides
+// again once it rests and differs. UpdateResizeSlide, each tick.
+void ResizeBegan(const Screen &s, int index);
+bool ResizeLetGo(Screen &s, int index);
+void ResizeWheeled(Screen &s, int index);
+void UpdateResizeSlide();
 // vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();
@@ -550,6 +679,8 @@ void LayoutPlaced(int i);  // a command places panel i
 // ---------------------------------------------------------------- vr.cpp's, for the layout's carry
 
 void ArrangeDesktopSoon();   // KWin's outputs follow where the screens are, in a moment
+void PcLayoutSoon(int index);   // panel index's PC's KDE layout follows its display panels, in a moment (#19)
+void ArrangeAfterMove(const Screen &s);   // whichever of those its move ends in (none for others)
 void SpinForget(int i);      // out of the lazy susan's turn, where it is
 bool HeldElsewhere(const Screen &s, int i);
 bool StepOnItsWay(Screen &s, int i, const Mat &step);
@@ -592,7 +723,7 @@ void ArrangedFromFollows(const universefix::Switch &sw, universefix::Kind from);
 void BarPressed(Screen &s, vr::TrackedDeviceIndex_t dev, double along);   // its bar pressed: it waits (BarHold)
 void BarCarry(Screen &s, const char *why);   // its waiting press becomes a move now
 void BarHold(Screen &s);   // each tick: a waiting press held or moved enough starts the move
-vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting or carrying (kNone: none)
+vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting or carrying, or a Tilt held (kNone: none)
 bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // The next event on one of our overlays (false: none), a bar's press seen first: a carry's wheel pushes
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and

@@ -319,12 +319,18 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     unsigned long long modifier;
     int i;
     if (strncmp(msg, "state ", 6) == 0) {
+        const bool was_live = strncmp(r->state, "live", 4) == 0;
         snprintf(r->state, sizeof r->state, "%.95s", msg + 6);
         wlr_log(WLR_INFO, "remote %d (%s): %s", r->index + 1, r->client, r->state);
         // Live: a program that doesn't say "input" takes it from here on. One that did (ft-stream: Moonlight
         // takes input before the first picture) keeps what ft-screens holds there since (a touch's
         // Shift pressed between the two was forgotten here, and its release never sent).
         if (strncmp(r->state, "live", 4) == 0) r->failures = 0, takes_input(r, "live");
+        // a PC monitor's stream live (the PC awake): its PC's KDE layout again, which tells its centre panel (#19, #50). After its
+        // input boundary above; a panel shown again while it waited opens its row on the first picture, later
+        // (vrhideslide.cpp's slidewait, #23)
+        if (!was_live && strncmp(r->state, "live", 4) == 0 && (!strncmp(r->app, "display:", 8) || !strcmp(r->app, "monitor")))
+            ft_vr_remote_live(r->index);
         // On its way out by itself: its exit gets FT_REMOTE_QUIT_MS, as a stop's does. One that
         // hung there (the decoder's close, Disconnect Monitor) used to hold every display of its
         // host for good.
@@ -460,9 +466,13 @@ static bool start_stream(struct remote *r) {
     return true;
 }
 
-// Asks a running ft-stream to end (it releases a Remote Monitor on the way out).
-static void stop_stream(struct remote *r) {
-    if (r->fd >= 0) send(r->fd, "quit", 4, MSG_NOSIGNAL | MSG_DONTWAIT);   // (past what waits: that goes nowhere now)
+// Asks a running ft-stream to end. `end`: its panel goes ("quit end": the headset off, disconnected, put
+// away, removed), so its stream tells its host it ended on purpose ("Disconnect Monitor": a Remote Monitor
+// released, and #15: the PC's desk layout comes back without the grace a lost stream waits); else it
+// starts over ("quit": new settings, a route), says nothing of the kind, and the host keeps a Remote
+// Monitor for the launch after (stream/hostrelease.h).
+static void stop_stream(struct remote *r, bool end) {
+    if (r->fd >= 0) send(r->fd, end ? "quit end" : "quit", end ? 8 : 4, MSG_NOSIGNAL | MSG_DONTWAIT);   // (past what waits: that goes nowhere now)
     disconnect(r);
     if (r->pid <= 0) return;
     kill(r->pid, SIGTERM);
@@ -503,7 +513,7 @@ void ft_remote_init(struct wl_event_loop *loop, bool vr) {
     for (int i = 0; i < FT_REMOTE_MAX; ++i) g_remotes[i].fd = -1, g_remotes[i].shown = -1;
 }
 
-static void drop(struct remote *r);
+static void drop(struct remote *r, bool end);
 
 // Every stream ends and none starts again: a remote stays unused, so a restart that was waiting
 // (a display given new settings, its old stream not reaped yet) doesn't start one after this.
@@ -511,9 +521,9 @@ void ft_remote_shutdown(void) {
     for (int i = 0; i < FT_REMOTE_MAX; ++i) {
         struct remote *r = &g_remotes[i];
         if (r->used) {
-            drop(r);  // the panel goes before its textures
+            drop(r, true);  // the panel goes before its textures
         } else {
-            stop_stream(r);
+            stop_stream(r, false);
             forget_ring(r);
         }
     }
@@ -760,9 +770,10 @@ static bool window_gone(const struct remote *r) {
     return !strncmp(r->app, "window:", 7) && !strncmp(r->state, "lost 404 no window 0x", 21);
 }
 
-// The panel goes, its textures after it; the remote keeps its pid until the exit is reaped.
-static void drop(struct remote *r) {
-    stop_stream(r);
+// The panel goes, its textures after it; the remote keeps its pid until the exit is reaped. `end`: as
+// stop_stream's.
+static void drop(struct remote *r, bool end) {
+    stop_stream(r, end);
     ft_vr_screen_destroy(r->index);
     forget_ring(r);
     r->used = false;
@@ -780,7 +791,7 @@ bool ft_remote_child(pid_t pid, int status) {
         if (r->fd >= 0) readable(r->fd, 0, r);  // what it said last ("lost 404 ...") is the back-off's
         disconnect(r);
         if (r->used && window_gone(r)) {
-            drop(r);
+            drop(r, false);
             wlr_log(WLR_INFO, "remote %d: its window closed on the host, the panel goes", r->index + 1);
         } else if (r->used && !r->restart_at) {
             schedule_restart(r);
@@ -825,9 +836,11 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
     const int index = number - 1;
     struct remote *r = find(index);
     if (strcmp(word, "stop") == 0) {
+        // "stop again": ft-layout starts it over at once (a host's or a route's new settings)
+        const bool again = strstr(cmd, " stop again") != NULL;
         if (!r) return snprintf(reply, size, "error no remote screen %d", number), true;
-        drop(r);
-        wlr_log(WLR_INFO, "remote %d: stopped", number);
+        drop(r, !again);
+        wlr_log(WLR_INFO, "remote %d: stopped%s", number, again ? " to start over" : "");
         return snprintf(reply, size, "ok"), true;
     }
     if (strcmp(word, "info") == 0) {
@@ -895,7 +908,7 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
             return snprintf(reply, size, "error SteamVR made no panel (too many overlays?)"), true;
         *r = (struct remote){.used = true, .index = index, .fd = -1, .shown = -1, .attention = -1};
     } else {
-        stop_stream(r);  // new settings: it starts over once the old one has gone
+        stop_stream(r, false);  // new settings: it starts over once the old one has gone
     }
     memcpy(r->client, c.client, sizeof r->client);
     memcpy(r->host, c.host, sizeof r->host);
