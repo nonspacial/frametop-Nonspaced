@@ -225,14 +225,16 @@ def sync(host, log, request=None):
         log(f"{name}: monitors not changed: {e}")
 
 
-def wait_on(host, ids, log, request=None, timeout=5.0, step=0.5, force=False):
-    """Whether the host's monitors `ids` are on, asked until they are or `timeout` seconds have
-    passed: a panel shown again (#23, Sol S2) asks for its monitor's stream only once the plan and the
-    VR layout have it on, else the PC refuses the stream. True at once for a host whose monitors
-    aren't Frametop's (the switch off), unless `force` (the switch just turned off: the PC putting
-    them back, Sol #23 round 2, S9)."""
-    if (not controls(host) and not force) or not ids or host.get("kind", "vibepollo") != "vibepollo":
-        return True
+# How long a show waits for its monitor to be on before asking for its stream (seconds).
+ON_WAIT_S = 5.0
+
+
+def on_of(host, ids, log, request=None, timeout=None, step=0.5):
+    """Which of the host's monitors `ids` are on, asked until they all are or `timeout` seconds
+    (ON_WAIT_S) have passed; each on its own, so one unplugged holds back only its own panel's show
+    (Sol, #23 round 3, S15). The ones not on are logged."""
+    timeout = ON_WAIT_S if timeout is None else timeout
+    want, on = set(ids), set()
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -240,13 +242,23 @@ def wait_on(host, ids, log, request=None, timeout=5.0, step=0.5, force=False):
         except (OSError, ValueError):
             status, answer = 0, None
         if status == 200 and isinstance(answer, dict):
-            on = {m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("on")}
-            if set(ids) <= on:
-                return True
+            on = want & {m.get("id") for m in answer.get("monitors") or [] if isinstance(m, dict) and m.get("on")}
+            if on == want:
+                return on
         if time.monotonic() >= deadline:
-            log(f"{host.get('name')}: {', '.join(ids)} not on yet")
-            return False
+            log(f"{host.get('name')}: {', '.join(sorted(want - on))} not on yet")
+            return on
         time.sleep(step)
+
+
+def wait_on(host, ids, log, request=None, timeout=None, step=0.5, force=False):
+    """Whether the host's monitors `ids` are all on (on_of): a panel shown again (#23, Sol S2) asks for
+    its monitor's stream only once the plan and the VR layout have it on, else the PC refuses the
+    stream. True at once for a host whose monitors aren't Frametop's (the switch off), unless `force`
+    (the switch just turned off: the PC putting them back, Sol #23 round 2, S9)."""
+    if (not controls(host) and not force) or not ids or host.get("kind", "vibepollo") != "vibepollo":
+        return True
+    return on_of(host, ids, log, request, timeout, step) == set(ids)
 
 
 def _drop_plan(host, request=None):

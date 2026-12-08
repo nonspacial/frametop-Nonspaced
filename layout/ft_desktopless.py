@@ -453,15 +453,21 @@ def turn_off(layout):
     shown = (show_screens(layout, before) if frame else []) + show_displays(layout, hosts, before)
     layout["desktopless"] = kept(s, False)
     L.save_layout(layout)
-    conceal(sock, shown, False)
-    # KWin's outputs follow: a scale pass while the mode hid the Frame's screens turned theirs off
-    # (ft_layout.disabled_screens), and bare reveals don't turn them on (Sol, #23 round 2, S14)
-    L.kwin_follow()
-    if frame:
-        # (after the screens show: a window whose screen is still hidden docks onto the first that shows)
-        dock()
+    shown_again(sock, shown, frame)
     write_seen({})
     L.log("desktopless off: the windows are back on their desktops")
+
+
+def shown_again(sock, numbers, frame):
+    """The panels `numbers` the mode hid shown again (the mode off, or the Frame out of it): revealed,
+    then KWin's outputs following, since a scale pass while the mode hid the Frame's screens turned
+    theirs off (ft_layout.disabled_screens) and a bare reveal doesn't turn them on (Sol, #23 S14);
+    then, `frame`, the Frame's windows dock, after the screens show (a window whose screen is still
+    hidden docks onto the first that shows)."""
+    conceal(sock, numbers, False)
+    L.kwin_follow()
+    if frame:
+        dock()
 
 
 def dock():
@@ -734,8 +740,7 @@ def set_frame(layout, on):
         s["frame"] = False
         shown = show_screens(layout, s.get("before", {}))
         L.save_layout(layout)
-        conceal(sock, shown, False)
-        dock()
+        shown_again(sock, shown, True)
         L.log("desktopless: the Frame's desktop is out: its windows are back on the screens")
 
 

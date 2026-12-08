@@ -840,12 +840,13 @@ def _set_hidden(which, hidden):
         send_pc_layouts(hosts)  # off the VR layout's off list,
         # and on, before its stream is asked for (Sol S2); not on in time, it's hidden again and stays to
         # show (round 2): the PC told so, and the file left as it was, so the next show starts again
+        # (each monitor on its own: one unplugged holds back only its own panel, Sol round 3, S15)
         failed = []
         for h in hosts:
             mine = [num for num in back if host_of[num] is h]
             ids = [ft_hostmonitors.monitor_of(remotes[num]) for num in mine if ft_hostmonitors.monitor_of(remotes[num])]
-            if not ft_hostmonitors.wait_on(h, ids, log):
-                failed += mine
+            ready = set(ids) if not ids or not ft_hostmonitors.controls(h) else ft_hostmonitors.on_of(h, ids, log)
+            failed += [num for num in mine if ft_hostmonitors.monitor_of(remotes[num]) not in (ready | {None})]
         if failed:
             for num in failed:
                 remotes[num]["hidden"] = True

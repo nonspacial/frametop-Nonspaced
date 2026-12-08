@@ -559,16 +559,24 @@ class Desktopless(unittest.TestCase):
         self.assertFalse(self.d.migrate(layout))
         self.assertIs(layout["hosts"][0]["displays"][0]["hidden"], True)
 
-    def test_off_turns_the_frames_outputs_back_on(self):
+    def test_the_frames_outputs_come_back_on_before_its_windows_dock(self):
         """The mode hid the Frame's screens, and a scale pass meanwhile turned their outputs off (Sol, #23
-        round 2, S14): off, KWin's outputs follow, the shown screens' on again."""
-        self.d.command(["on"])
-        followed = []
-        old = self.m.kwin_follow
-        self.m.kwin_follow = lambda: followed.append(1)
-        self.addCleanup(setattr, self.m, "kwin_follow", old)
-        self.d.command(["off"])
-        self.assertEqual(followed, [1])
+        round 2, S14): turning the mode off, or the Frame out of it (round 3), KWin's outputs follow, the
+        shown screens' on again, before the windows dock onto them."""
+        for off in (["off"], ["frame", "off"]):
+            self.d.command(["on"])
+            done = []
+            for name in ("kwin_follow",):
+                old = getattr(self.m, name)
+                setattr(self.m, name, lambda: done.append("outputs"))
+                self.addCleanup(setattr, self.m, name, old)
+            old_dock = self.d.dock
+            self.d.dock = lambda: done.append("dock")
+            self.addCleanup(setattr, self.d, "dock", old_dock)
+            self.d.command(off)
+            self.assertEqual(done, ["outputs", "dock"], off)
+            self.d.command(["frame", "on"])
+            self.d.command(["off"])
 
     def test_on_records_the_pcs_it_holds(self):
         self.d.command(["on"])

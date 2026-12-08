@@ -696,8 +696,8 @@ class WhenItIsSent(unittest.TestCase):
         layout["hosts"][0]["displays"][0]["hidden"] = True
         self.m.save_layout(layout)
         asked = []
-        self.addCleanup(setattr, hm, "wait_on", hm.wait_on)
-        hm.wait_on = lambda host, ids, log, request=None, **kw: (asked.append(ids), self.events.append("on?"), True)[2]
+        self.addCleanup(setattr, hm, "on_of", hm.on_of)
+        hm.on_of = lambda host, ids, log, request=None, **kw: (asked.append(ids), self.events.append("on?"), set(ids))[2]
         self.m.set_hidden("101", False)
         self.assertEqual(self.events, ["plans", "layout", "on?", "start 101", "placed", "layout"])
         self.assertEqual(asked, [["DP-2"]])
@@ -713,8 +713,8 @@ class WhenItIsSent(unittest.TestCase):
         self.m.save_layout(layout)
         self.screens.running = [102, 103, 104]
         answers = [False, True]
-        self.addCleanup(setattr, hm, "wait_on", hm.wait_on)
-        hm.wait_on = lambda host, ids, log, request=None, **kw: (self.events.append("on?"), answers.pop(0))[1]
+        self.addCleanup(setattr, hm, "on_of", hm.on_of)
+        hm.on_of = lambda host, ids, log, request=None, **kw: (self.events.append("on?"), set(ids) if answers.pop(0) else set())[1]
         self.m.set_hidden("101", False)
         self.assertNotIn("start 101", self.events)
         self.assertIs(self.m.load_layout()["hosts"][0]["displays"][0]["hidden"], True)
@@ -723,6 +723,25 @@ class WhenItIsSent(unittest.TestCase):
         self.events.clear()
         self.m.set_hidden("101", False)
         self.assertEqual(self.events, ["plans", "layout", "on?", "start 101", "placed", "layout"])
+
+    def test_show_all_starts_each_panel_whose_monitor_comes_on(self):
+        """show all with the Samsung's and the S90D's panels hidden, the Samsung unplugged meanwhile (Sol,
+        #23 round 3, S15): the S90D, on, streams and shows; only the Samsung stays hidden, to show again."""
+        layout = self.m.load_layout()
+        for d in layout["hosts"][0]["displays"][:2]:
+            d["hidden"] = True
+        self.m.save_layout(layout)
+        self.screens.running = [103, 104]
+        self.pc.reply["monitors"][0]["on"] = False   # DP-2 doesn't come on
+        self.addCleanup(setattr, hm, "ON_WAIT_S", hm.ON_WAIT_S)
+        hm.ON_WAIT_S = 0.05
+        self.m.set_hidden("all", False)
+        self.assertIn("start 102", self.events)
+        self.assertNotIn("start 101", self.events)
+        displays = self.m.load_layout()["hosts"][0]["displays"]
+        self.assertEqual([d.get("hidden") for d in displays[:2]], [True, None])
+        self.assertIn("reveal 102 slide", self.screens.words)
+        self.assertNotIn("reveal 101 slide", self.screens.words)
 
     def test_connect_and_the_switch_wait_for_a_hide_or_show(self):
         """Connect and the monitors switch read and save the layout under the hide and show lock (Sol, #23

@@ -155,6 +155,7 @@
 #include "windowdrag.h"
 #include "trackwatch.h"
 #include "universefix.h"
+#include "parkkeep.h"
 #include "remoteaway.h"
 #include "steampanels.h"
 #include "../frunner/reserve.h"
@@ -6570,16 +6571,16 @@ bool SetParkedJoin(int index, const edgesnap::Join &j) {
 
 bool ParkHidden(int index, const Mat &pose, double metres, double height, double curve, bool keep, bool *kept) {
     if (g_screens.count(index)) return false;   // (its panel's there: `place` places it)
-    if (kept) *kept = false;
-    if (keep && g_parked.count(index)) {   // (this run's place stays)
-        if (kept) *kept = true;
-        return true;
-    }
-    const edgesnap::Join join = g_parked.count(index) ? g_parked.at(index).join : edgesnap::Join{};
+    const auto had = g_parked.find(index);
+    const Parked *old = had == g_parked.end() ? nullptr : &had->second;
+    if (kept) *kept = keep && old;
     Parked k{};
     k.pose = pose, k.metres = metres, k.curve = curve, k.pinned = kNone, k.pinRel = Identity(), k.alone = true;
-    k.pinMode = levelpin::Rigid, k.universe = UniverseNow(), k.curveSet = 0, k.join = join, k.height = height;
-    g_parked[index] = k;
+    k.pinMode = levelpin::Rigid, k.universe = UniverseNow(), k.curveSet = 0, k.join = old ? old->join : edgesnap::Join{}, k.height = height;
+    // (keep: this run's place stays, as a hidden panel's ghost whatever its old flags: parkkeep.h)
+    Parked out = parkkeep::Parked(old, k, keep, kNone);
+    if (keep && old) out.pinMode = levelpin::Rigid;
+    g_parked[index] = out;
     return true;
 }
 }  // namespace ftvr

@@ -214,6 +214,13 @@ class Sending(unittest.TestCase):
         self.assertIn("eDP-2", self.said[-1])
         self.assertTrue(hm.wait_on(pc(monitors=False), ["eDP-2"], self.said.append, never), "the switch off: not Frametop's")
 
+    def test_on_of_says_which_monitors_came_on(self):
+        """Each monitor on its own (Sol, #23 round 3, S15): those on, once asked, up to the wait."""
+        reply = (200, {"monitors": [{"id": "eDP-2", "on": True}, {"id": "DP-1", "on": False}]})
+        got = hm.on_of(pc(), ["eDP-2", "DP-1"], self.said.append, lambda *a, **kw: reply, timeout=0.05, step=0.01)
+        self.assertEqual(got, {"eDP-2"})
+        self.assertIn("DP-1", self.said[-1])
+
     def test_only_a_host_with_the_switch_on_is_asked(self):
         hm.sync(pc(monitors=False), self.said.append, self.request)
         hm.sync(pc(kind="sunshine"), self.said.append, self.request)
